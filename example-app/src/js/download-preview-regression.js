@@ -230,7 +230,7 @@ export function attachDownloadPreviewRegressionHarness() {
       await InAppBrowser.close({ id: webViewId });
       webViewId = null;
 
-      if (!isActive()) {
+      if (!isActive() || runCancelled) {
         return;
       }
       setStatus(

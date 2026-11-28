@@ -27,7 +27,12 @@ esac
 flows="${*:-network low-memory kill}"
 
 app_id="${APP_ID:-app.capgo.inappbrowser}"
-port="${MAESTRO_DOWNLOAD_SERVER_PORT:-8796}"
+default_port=8796
+port="${MAESTRO_DOWNLOAD_SERVER_PORT:-$default_port}"
+if [ "$port" != "$default_port" ]; then
+  echo "MAESTRO_DOWNLOAD_SERVER_PORT must be $default_port until the example app harness reads a custom port" >&2
+  exit 2
+fi
 log_dir="${MAESTRO_FAILURE_LOG_DIR:-/tmp/maestro-download-failures}"
 maestro_bin="${MAESTRO_BIN:-$HOME/.maestro/bin/maestro}"
 adb_bin="${ADB:-adb}"

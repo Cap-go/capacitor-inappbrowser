@@ -34,40 +34,45 @@ async function openSession() {
     finishRequested: false,
     listeners: [],
   };
-  session.listeners.push(
-    await InAppBrowser.addListener("downloadCompleted", (event) => session.completed.push(event)),
-    await InAppBrowser.addListener("downloadFailed", (event) => session.failed.push(event)),
-    await InAppBrowser.addListener("closeEvent", (event) => session.closed.push(event)),
-    await InAppBrowser.addListener("messageFromWebview", (event) => {
-      const message = event.detail;
-      if (!message) {
-        return;
-      }
-      if (message.type === "alive") {
-        session.alive.push(message);
-      } else if (message.type === "server") {
-        session.server = message.state;
-      } else if (message.type === "finish") {
-        session.finishRequested = true;
-      }
-    }),
-  );
-  const { id } = await InAppBrowser.openWebView({
-    url: `${serverUrl()}/page`,
-    title: "Download failure page",
-    toolbarType: ToolBarType.NAVIGATION,
-    backgroundColor: BackgroundColor.WHITE,
-    visibleTitle: true,
-    showReloadButton: false,
-    enabledSafeBottomMargin: true,
-    handleDownloads: true,
-    downloadPreview: "none",
-  });
-  session.id = id;
-  await waitUntil(() => session.alive.length > 0, 20_000, "the first page heartbeat");
-  session.loadId = session.alive[0].loadId;
-  await waitUntil(() => session.server !== null, 20_000, "the server state reported by the page");
-  return session;
+  try {
+    session.listeners.push(
+      await InAppBrowser.addListener("downloadCompleted", (event) => session.completed.push(event)),
+      await InAppBrowser.addListener("downloadFailed", (event) => session.failed.push(event)),
+      await InAppBrowser.addListener("closeEvent", (event) => session.closed.push(event)),
+      await InAppBrowser.addListener("messageFromWebview", (event) => {
+        const message = event.detail;
+        if (!message) {
+          return;
+        }
+        if (message.type === "alive") {
+          session.alive.push(message);
+        } else if (message.type === "server") {
+          session.server = message.state;
+        } else if (message.type === "finish") {
+          session.finishRequested = true;
+        }
+      }),
+    );
+    const { id } = await InAppBrowser.openWebView({
+      url: `${serverUrl()}/page`,
+      title: "Download failure page",
+      toolbarType: ToolBarType.NAVIGATION,
+      backgroundColor: BackgroundColor.WHITE,
+      visibleTitle: true,
+      showReloadButton: false,
+      enabledSafeBottomMargin: true,
+      handleDownloads: true,
+      downloadPreview: "none",
+    });
+    session.id = id;
+    await waitUntil(() => session.alive.length > 0, 20_000, "the first page heartbeat");
+    session.loadId = session.alive[0].loadId;
+    await waitUntil(() => session.server !== null, 20_000, "the server state reported by the page");
+    return session;
+  } catch (error) {
+    await cleanupSession(session);
+    throw error;
+  }
 }
 
 const clickLink = (session, linkId) =>
@@ -299,22 +304,46 @@ export function attachDownloadFailureRegressionHarness() {
 
   const run = async (label, scenario) => {
     const generation = ++runGeneration;
+    let runCancelled = false;
+    let finishScenario;
+    const scenarioSettled = new Promise((resolve) => {
+      finishScenario = resolve;
+    });
     setButtonsDisabled(true);
     syncMaestroNativeRunning(true);
     setStatus(`${label} running`, "");
+    const safeSetStatus = (line, extra = "") => {
+      if (runCancelled || generation !== runGeneration) {
+        return;
+      }
+      setStatus(line, extra);
+    };
     let timeoutId = null;
     const timeout = new Promise((_, reject) => {
-      timeoutId = globalThis.setTimeout(() => reject(new Error(`${label} timed out`)), RUN_TIMEOUT_MS);
+      timeoutId = globalThis.setTimeout(() => {
+        runCancelled = true;
+        reject(new Error(`${label} timed out`));
+      }, RUN_TIMEOUT_MS);
     });
+    const scenarioPromise = (async () => {
+      try {
+        await scenario(safeSetStatus);
+      } finally {
+        finishScenario();
+      }
+    })();
     try {
-      await Promise.race([scenario(setStatus), timeout]);
+      await Promise.race([scenarioPromise, timeout]);
     } catch (error) {
-      if (generation === runGeneration) {
+      if (!runCancelled && generation === runGeneration) {
         setStatus(`${label} failed`, error instanceof Error ? error.message : String(error));
       }
       throw error;
     } finally {
       globalThis.clearTimeout(timeoutId);
+      if (runCancelled) {
+        await scenarioSettled;
+      }
       if (generation === runGeneration) {
         setButtonsDisabled(false);
         syncMaestroNativeRunning(false);
