@@ -110,9 +110,12 @@ async function closeAndAssertGone(session) {
   await InAppBrowser.close({ id });
   session.id = null;
   await waitUntil(() => session.closed.length >= 1, 15_000, "closeEvent after close");
-  const beatsAfterClose = session.alive.length;
-  await sleep(1500);
-  if (session.alive.length > beatsAfterClose + 1) {
+  // Heartbeats already queued on the bridge when the webview closed may still arrive, so let them drain first.
+  // A webview that really leaked keeps beating every second, so it cannot stay silent for the second window.
+  await sleep(2000);
+  const beatsAfterDrain = session.alive.length;
+  await sleep(2500);
+  if (session.alive.length > beatsAfterDrain) {
     throw new Error("the page kept sending heartbeats after close, the webview leaked");
   }
 }
