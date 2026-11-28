@@ -4,10 +4,16 @@ appId: app.capgo.inappbrowser
 - extendedWaitUntil:
     visible: 'Maestro Ready'
     timeout: 240000
+- scrollUntilVisible:
+    element:
+      text: "Run Deep Link Prevented \\(Maestro\\)"
+    timeout: 20000
 - tapOn:
-    text: 'Run Deep Link Prevented (Maestro)'
+    text: "Run Deep Link Prevented \\(Maestro\\)"
     retryTapIfNoChange: true
-- extendedWaitUntil:
-    visible: 'Event OK: capgo-maestro-deeplink://blocked'
-    timeout: 120000
+# Status line sits below the fold after download failure harness buttons were added.
+- scrollUntilVisible:
+    element:
+      text: 'Event OK: capgo-maestro-deeplink://blocked'
+    timeout: 180000
 - assertVisible: 'Event OK: capgo-maestro-deeplink://blocked'
