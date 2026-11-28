@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { InAppBrowser, ToolBarType, BackgroundColor } from "@capgo/capacitor-inappbrowser";
 import { syncMaestroNativeRunning, syncMaestroNativeStatus, warnCleanup, waitUntil } from "./download-preview-regression.js";
+import { resolveMaestroTestServerHost } from "./maestro-loopback-host.js";
 
 // Failure cases for downloadPreview: 'none' (Cap-go/capacitor-inappbrowser#793):
 //   network failure  - the server drops the connection mid-download, the plugin must emit downloadFailed
@@ -15,7 +16,7 @@ const SERVER_PORT = 8796;
 const RUN_TIMEOUT_MS = 150_000;
 
 const serverUrl = () => {
-  const host = Capacitor.getPlatform() === "android" ? "10.0.2.2" : "127.0.0.1";
+  const host = resolveMaestroTestServerHost(Capacitor.getPlatform());
   return `http://${host}:${SERVER_PORT}`;
 };
 

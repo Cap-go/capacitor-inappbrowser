@@ -25,7 +25,10 @@ const state = {
   chaos: 'none',
 };
 const t0 = Date.now();
-const log = (message) => console.log(`[server +${((Date.now() - t0) / 1000).toFixed(1)}s] ${message}`);
+const sanitizeLogMessage = (message) =>
+  String(message ?? '').replace(/[\r\n\u2028\u2029]/g, ' ').slice(0, 500);
+const log = (message) =>
+  console.log(`[server +${((Date.now() - t0) / 1000).toFixed(1)}s] ${sanitizeLogMessage(message)}`);
 
 const pdfBytes = (size) => {
   const header = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n');
@@ -103,7 +106,8 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname === '/chaos' && req.method === 'POST') {
-    state.chaos = url.searchParams.get('name') || 'unnamed';
+    const chaosName = url.searchParams.get('name') || 'unnamed';
+    state.chaos = sanitizeLogMessage(chaosName).slice(0, 64);
     log(`chaos delivered: ${state.chaos}`);
     res.end('ok');
     return;
