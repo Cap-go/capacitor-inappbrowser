@@ -121,6 +121,7 @@ deliver_low_memory() {
   # Wait until the server is really streaming the slow file to the app.
   found=""
   for _ in $(seq 1 360); do
+    # shellcheck disable=SC2046 # intentional word splitting into "<inflight> <bytes>"
     set -- $(slow_state)
     if [ "${1:-0}" -ge 1 ] 2>/dev/null && [ "${2:-0}" -ge 120000 ] 2>/dev/null; then
       found=1
@@ -165,6 +166,21 @@ deliver_low_memory() {
   curl -fsS -X POST "$base/chaos?name=$name" >/dev/null
 }
 
+# One attempt of a flow: fresh server, optional low memory watcher, the maestro run. Sets attempt_status.
+run_attempt() {
+  start_server "$1-$platform" || {
+    attempt_status=1
+    return 0
+  }
+  if [ "$1" = low-memory ]; then
+    deliver_low_memory &
+    watcher_pid=$!
+  fi
+  (cd "$repo_root" && "$maestro_bin" test $device_args -e "APP_ID=${app_id}" "$2") 2>&1 | tee "$3"
+  attempt_status=${PIPESTATUS[0]}
+  stop_watcher
+}
+
 overall=0
 for flow in $flows; do
   flow_file=".maestro/download-failure-${flow}-${platform}.yaml"
@@ -174,17 +190,18 @@ for flow in $flows; do
     continue
   fi
   echo "== $platform $flow"
-  start_server "$flow-$platform" || {
-    overall=1
-    continue
-  }
-  if [ "$flow" = low-memory ]; then
-    deliver_low_memory &
-    watcher_pid=$!
+  maestro_log="$log_dir/maestro-$flow-$platform.log"
+  : >"$maestro_log"
+  run_attempt "$flow" "$flow_file" "$maestro_log"
+  status=$attempt_status
+  # Same single retry as the deep link and preview none runners: one retry, only on IOSDriverTimeoutException.
+  # The driver fails to start before the flow touches the app, so a fresh server and watcher make the retry a clean run.
+  if [ "$status" -ne 0 ] && grep -q 'IOSDriverTimeoutException' "$maestro_log"; then
+    echo "Maestro iOS download failure run ($flow) failed with IOSDriverTimeoutException. Retrying once..."
+    sleep 5
+    run_attempt "$flow" "$flow_file" "$maestro_log"
+    status=$attempt_status
   fi
-  (cd "$repo_root" && "$maestro_bin" test $device_args -e "APP_ID=${app_id}" "$flow_file") 2>&1 | tee "$log_dir/maestro-$flow-$platform.log"
-  status=${PIPESTATUS[0]}
-  stop_watcher
   echo "== $platform $flow maestro exit=$status"
   echo "-- server log ($flow):"
   cat "$log_dir/server-$flow-$platform.log"
