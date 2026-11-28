@@ -6,11 +6,11 @@ let harnessAttached = false;
 let harnessAttachPending = false;
 let activeRunGeneration = 0;
 
-const warnCleanup = (what) => (error) => {
+export const warnCleanup = (what) => (error) => {
   console.warn(`[download-preview-regression] ${what} failed during cleanup:`, error);
 };
 
-async function waitUntil(predicate, timeoutMs, label, intervalMs = 50) {
+export async function waitUntil(predicate, timeoutMs, label, intervalMs = 50) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) {
@@ -29,7 +29,7 @@ function withMaestroNativeHarness(callback) {
   callback(harness);
 }
 
-function syncMaestroNativeRunning(running) {
+export function syncMaestroNativeRunning(running) {
   withMaestroNativeHarness((harness) => {
     if (typeof harness.setRunning === "function") {
       harness.setRunning(Boolean(running));
@@ -37,7 +37,7 @@ function syncMaestroNativeRunning(running) {
   });
 }
 
-function syncMaestroNativeStatus(message, details = "") {
+export function syncMaestroNativeStatus(message, details = "") {
   withMaestroNativeHarness((harness) => {
     if (typeof harness.setStatus === "function") {
       harness.setStatus(message, details);

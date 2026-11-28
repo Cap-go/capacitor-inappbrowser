@@ -136,7 +136,8 @@ body {
 }
 
 .maestro-btn-download-preview-none,
-.maestro-btn-download-preview-invalid {
+.maestro-btn-download-preview-invalid,
+.maestro-btn-download-failure {
   background: #0f766e;
 }
 

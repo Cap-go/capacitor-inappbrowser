@@ -23,17 +23,20 @@ appId: app.capgo.inappbrowser
     timeout: 3000
 - assertVisible: 'RESULT download completed handledBy=none,none.*'
 - tapOn: 'Finish test'
-- extendedWaitUntil:
-    visible: 'Event OK: download-preview-none handledBy=none,none files=preview-none.*\.txt'
-    timeout: 60000
+# The status line sits below the fold on iOS, scroll to it.
 - scrollUntilVisible:
     element:
-      text: "Run Download Preview Invalid \\(Maestro\\)"
-    timeout: 20000
+      text: 'Event OK: download-preview-none handledBy=none,none files=preview-none.*\.txt'
+    timeout: 60000
+# The previous scroll leaves the Invalid button under the status bar, so pull the page down a little first.
+- swipe:
+    start: 50%, 35%
+    end: 50%, 60%
 - tapOn:
     text: "Run Download Preview Invalid \\(Maestro\\)"
     retryTapIfNoChange: true
 # Failure case: an invalid value rejects with the plugin's own message, with and without handleDownloads.
+# After the tap the status line is on screen, so only wait for it (scrolling would move past it).
 - extendedWaitUntil:
     visible: 'Event OK: downloadPreview rejected with and without handleDownloads'
     timeout: 60000
