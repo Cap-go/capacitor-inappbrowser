@@ -17,6 +17,7 @@ export const DOWNLOAD_LIFECYCLE_STATUS = {
   cancelled: "Lifecycle OK: cancelled",
   failed: "Lifecycle OK: failed",
   killArmed: "Lifecycle OK: kill armed",
+  blobNavigation: "Lifecycle OK: blob page replaced",
 };
 
 const state = { attached: false, pending: false, webViewId: null };
@@ -88,7 +89,8 @@ function startedDownloadId(events, webViewId) {
 function assertSingleTerminal(events, downloadId, expectedType) {
   const terminals = terminalEvents(events, downloadId);
   assert(terminals.length === 1, `expected one terminal event, got ${terminals.map((entry) => entry.type).join(",") || "none"}`);
-  assert(terminals[0].type === expectedType, `expected ${expectedType}, got ${terminals[0].type}`);
+  const unexpectedError = terminals[0].event.error ? ` (${terminals[0].event.error})` : "";
+  assert(terminals[0].type === expectedType, `expected ${expectedType}, got ${terminals[0].type}${unexpectedError}`);
   const terminalIndex = events.indexOf(terminals[0]);
   const lateProgress = events.slice(terminalIndex + 1).filter((entry) => entry.event.downloadId === downloadId);
   assert(lateProgress.length === 0, `got ${lateProgress.length} events after ${expectedType}`);
@@ -194,6 +196,37 @@ const scenarios = {
     return `${DOWNLOAD_LIFECYCLE_STATUS.failed}`;
   },
 
+  // Replaces the document while its blob producer is still sending chunks. The old download must end with
+  // exactly one downloadCancelled, and the blob download the new document starts must still complete.
+  async blobNavigation(recorder) {
+    const webViewId = await openDownloadPage("blobnav");
+    await waitUntil(() => firstStarted(recorder.events, webViewId), 20_000, "blob downloadStarted");
+    const replacedId = startedDownloadId(recorder.events, webViewId);
+    assert(terminalEvents(recorder.events, replacedId).length === 0, "blob download ended before the page was replaced");
+    await InAppBrowser.executeScript({ id: webViewId, code: "window.location.href = '/page/blobnext';" });
+    await waitUntil(
+      () => terminalEvents(recorder.events, replacedId).length > 0,
+      15_000,
+      "terminal event for the replaced page's blob download",
+    );
+    await waitUntil(
+      () => recorder.events.some((entry) => entry.type === "started" && entry.event.downloadId !== replacedId),
+      20_000,
+      "blob downloadStarted from the new page",
+    );
+    const nextId = recorder.events.find((entry) => entry.type === "started" && entry.event.downloadId !== replacedId).event
+      .downloadId;
+    await waitUntil(() => terminalEvents(recorder.events, nextId).length > 0, 30_000, "terminal event for the new page's blob download");
+    await sleep(QUIET_WINDOW_MS);
+
+    assertSingleTerminal(recorder.events, replacedId, "cancelled");
+    assertSingleTerminal(recorder.events, nextId, "completed");
+    const failures = recorder.events.filter((entry) => entry.type === "failed");
+    assert(failures.length === 0, `unexpected downloadFailed: ${failures.map((entry) => entry.event.error).join("; ")}`);
+    await InAppBrowser.close({ id: webViewId }).catch(() => {});
+    return `${DOWNLOAD_LIFECYCLE_STATUS.blobNavigation}`;
+  },
+
   // Leaves the transfer running on purpose. The Maestro flow kills the app right after this status shows.
   async killArmed(recorder) {
     const webViewId = await openDownloadPage("kill");
@@ -221,6 +254,7 @@ export function attachDownloadLifecycleRegressionHarness() {
     cancelled: document.getElementById("maestro-run-download-lifecycle-cancel"),
     failed: document.getElementById("maestro-run-download-lifecycle-fail"),
     killArmed: document.getElementById("maestro-run-download-lifecycle-kill"),
+    blobNavigation: document.getElementById("maestro-run-download-lifecycle-blob-nav"),
   };
 
   if (!status || Object.values(buttons).some((button) => !button)) {

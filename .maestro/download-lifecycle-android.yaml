@@ -35,6 +35,14 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: 'Lifecycle OK: failed'
     timeout: 90000
+# Page replacement during a chunked blob download: the old download gets exactly one downloadCancelled,
+# and the blob download started by the new page still completes.
+- tapOn:
+    text: 'DL Blob Nav'
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible: 'Lifecycle OK: blob page replaced'
+    timeout: 90000
 # App kill during download: kill the process while bytes are flowing, relaunch, and the plugin must work again.
 - tapOn:
     text: 'DL Kill'

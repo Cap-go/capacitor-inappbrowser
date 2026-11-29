@@ -55,6 +55,20 @@ enum BlobDownloadSupport {
         return size
     }
 
+    /// A start belongs to the current document only when it carries the generation the producer was injected with.
+    /// A missing or older value means the document that ran the producer was already replaced.
+    static func isCurrentDocument(payloadGeneration: Any?, currentGeneration: Int) -> Bool {
+        guard let generation = (payloadGeneration as? NSNumber)?.intValue else {
+            return false
+        }
+        return generation == currentGeneration
+    }
+
+    /// Sessions started by a document older than `currentGeneration` lost their page-side producer.
+    static func sessionIdsFromReplacedDocument(_ sessionGenerations: [String: Int], currentGeneration: Int) -> [String] {
+        sessionGenerations.filter { $0.value < currentGeneration }.map(\.key).sorted()
+    }
+
     /// Creates the empty destination file, then opens it for writing.
     /// `FileHandle(forWritingTo:)` throws when the file does not exist yet, and
     /// `uniqueDownloadDestination(for:)` only reserves the path without creating it.
@@ -101,6 +115,7 @@ private struct BlobDownloadSession {
     let mimeType: String?
     let fileHandle: FileHandle
     let expectedSize: Int64?
+    let documentGeneration: Int
     var bytesWritten: Int64 = 0
     var lastProgressEmit: TimeInterval = 0
     var cancelRequested = false
@@ -559,6 +574,8 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     private var downloadRecordsById: [String: ManagedDownloadRecord] = [:]
     private var blobDownloadSessions: [String: BlobDownloadSession] = [:]
     private var rejectedBlobDownloadSessionIds: Set<String> = []
+    // Incremented when the main document is replaced so in-flight blob producers from the old page can be cancelled.
+    private var blobDocumentGeneration = 0
     private var previewItemURL: URL?
 
     func setHeaders(headers: [String: String]) {
@@ -1075,6 +1092,25 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         rejectedBlobDownloadSessionIds.removeAll()
     }
 
+    private func cancelBlobDownloadsFromReplacedDocument() {
+        blobDocumentGeneration += 1
+        let replacedSessionIds = BlobDownloadSupport.sessionIdsFromReplacedDocument(
+            blobDownloadSessions.mapValues(\.documentGeneration),
+            currentGeneration: blobDocumentGeneration
+        )
+        for sessionId in replacedSessionIds {
+            guard let session = abortBlobDownloadSession(sessionId: sessionId, deleteFile: true) else {
+                continue
+            }
+            // The old document is gone, so there is no page to signal. Remember the id so a late
+            // finish or abort still queued from that document is ignored instead of reported again.
+            rejectedBlobDownloadSessionIds.insert(sessionId)
+            if session.endingGuard.trySetEnding("cancelled") {
+                emitDownloadCancelled(downloadId: session.downloadId, sourceURL: session.sourceURL)
+            }
+        }
+    }
+
     private func signalBlobDownloadRejected(sessionId: String, reason: String) {
         guard !sessionId.isEmpty else {
             return
@@ -1195,6 +1231,16 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 throw NSError(domain: "InAppBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "Blob download session id is missing"])
             }
 
+            // A start queued by a document that was replaced after the producer was injected has no
+            // producer left to finish it: drop it without a start event, as Android does.
+            guard BlobDownloadSupport.isCurrentDocument(
+                payloadGeneration: jsonPayload["documentGeneration"],
+                currentGeneration: blobDocumentGeneration
+            ) else {
+                signalBlobDownloadRejected(sessionId: sessionId, reason: "Blob download page was replaced")
+                return
+            }
+
             if blobDownloadSessions[sessionId] != nil {
                 shouldSignalRejection = false
                 throw NSError(domain: "InAppBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "Blob download session already exists"])
@@ -1220,7 +1266,8 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 sourceURL: sourceURL,
                 mimeType: jsonPayload["mimeType"] as? String,
                 fileHandle: fileHandle,
-                expectedSize: expectedSize
+                expectedSize: expectedSize,
+                documentGeneration: blobDocumentGeneration
             )
             blobDownloadSessions[sessionId] = session
             emitDownloadStarted(downloadId: downloadId, sourceURL: sourceURL)
@@ -1414,7 +1461,8 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             "fallbackMimeType": fallbackMimeType,
             "fallbackFileName": fallbackFileName,
             "legacyMaxBytes": BlobDownloadSupport.maxLegacyBytes,
-            "chunkSize": BlobDownloadSupport.chunkBytes
+            "chunkSize": BlobDownloadSupport.chunkBytes,
+            "documentGeneration": blobDocumentGeneration
         ]
 
         guard JSONSerialization.isValidJSONObject(params),
@@ -1431,6 +1479,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
           const fallbackFileName = params.fallbackFileName;
           const legacyMaxBytes = params.legacyMaxBytes;
           const chunkSize = params.chunkSize;
+          const documentGeneration = params.documentGeneration;
           const matchingLink = Array.from(document.querySelectorAll('a[download]')).find(function(link) { return link.href === blobUrl; });
           const bridge = (window.mobileApp && window.mobileApp.startBlobDownload && window.mobileApp.appendBlobDownloadChunk && window.mobileApp.finishBlobDownload)
             ? window.mobileApp
@@ -1442,6 +1491,15 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
           if (!window.__capgoBlobDownloadRejections) {
             window.__capgoBlobDownloadRejections = {};
           }
+          // Once the page is being replaced, native cancels the session on commit and owns its ending event.
+          // Teardown aborts the FileReader, so stop here instead of sending an empty chunk or an abort.
+          let pageHidden = false;
+          window.addEventListener('pagehide', function() { pageHidden = true; }, { once: true });
+          const ensurePageNotHidden = function() {
+            if (pageHidden) {
+              throw new Error('Blob download page was replaced');
+            }
+          };
           const blobDownloadRejectionReason = function(id) {
             return window.__capgoBlobDownloadRejections && window.__capgoBlobDownloadRejections[id];
           };
@@ -1455,6 +1513,10 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             return new Promise(function(resolve, reject) {
               const reader = new FileReader();
               reader.onloadend = function() {
+                if (reader.error) {
+                  reject(reader.error);
+                  return;
+                }
                 const dataUrl = reader.result || '';
                 resolve(String(dataUrl).split(',').pop() || '');
               };
@@ -1463,6 +1525,22 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
               };
               reader.readAsDataURL(chunk);
             });
+          };
+          // Starting a main-frame navigation stops the page's in-flight loads, which fails a chunk read that is
+          // in progress even though the blob is still readable. Retry it: if the navigation does replace the page,
+          // pagehide stops the producer, and if it does not (a download or a failed load), the transfer goes on.
+          const readChunkWithRetry = async function(chunk) {
+            let lastError = null;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              ensurePageNotHidden();
+              try {
+                return await readChunkAsBase64(chunk);
+              } catch (error) {
+                lastError = error;
+                await new Promise(function(resolve) { setTimeout(resolve, 50); });
+              }
+            }
+            throw lastError;
           };
 
           return (async function() {
@@ -1480,16 +1558,19 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 fileName: fileName,
                 sourceUrl: blobUrl,
                 mimeType: blob.type || fallbackMimeType,
-                size: blob.size
+                size: blob.size,
+                documentGeneration: documentGeneration
               }));
               await new Promise(function(resolve) { setTimeout(resolve, 0); });
               ensureBlobDownloadNotRejected(sessionId);
               for (let offset = 0; offset < blob.size; offset += chunkSize) {
                 ensureBlobDownloadNotRejected(sessionId);
-                const base64 = await readChunkAsBase64(blob.slice(offset, offset + chunkSize));
+                const base64 = await readChunkWithRetry(blob.slice(offset, offset + chunkSize));
+                ensurePageNotHidden();
                 ensureBlobDownloadNotRejected(sessionId);
                 bridge.appendBlobDownloadChunk(JSON.stringify({ sessionId: sessionId, base64: base64 }));
               }
+              ensurePageNotHidden();
               ensureBlobDownloadNotRejected(sessionId);
               bridge.finishBlobDownload(JSON.stringify({ sessionId: sessionId }));
               return;
@@ -1509,6 +1590,10 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             }));
           })().catch(function(error) {
             const reason = String((error && error.message) || error || 'Blob download failed');
+            if (pageHidden) {
+              console.error('Blob download stopped because the page was replaced', error);
+              return;
+            }
             if (blobDownloadRejectionReason(sessionId)) {
               delete window.__capgoBlobDownloadRejections[sessionId];
               if (bridge && bridge.acknowledgeBlobDownloadRejection) {
@@ -1529,6 +1614,9 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             console.error('Failed to capture blob download', error);
           });
         })(\(paramsJson));
+        // The producer reports its own outcome over the bridge. Ending on undefined keeps evaluateJavaScript
+        // from failing on the returned Promise, which used to emit a stray downloadFailed for every blob.
+        undefined;
         """
 
         DispatchQueue.main.async {
@@ -4032,6 +4120,12 @@ extension WKWebViewController: WKNavigationDelegate {
         }
         emit("browserPageLoadStart")
     }
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // The main document was replaced (navigation or reload), so the page-side blob producer died
+        // with it and finish or abort never arrive. Same-document navigations do not commit.
+        cancelBlobDownloadsFromReplacedDocument()
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if !didpageInit && self.capBrowserPlugin?.isPresentAfterPageLoad == true {
             // Only inject preShowScript if it wasn't already injected at document start

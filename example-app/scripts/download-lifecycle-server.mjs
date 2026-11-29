@@ -17,6 +17,14 @@ const scenarios = {
   fail: { size: 256 * 1024, chunks: 8, delayMs: 200, dropAfterChunks: 2 },
 };
 
+// Blob pages build the file in page memory, so the in-app browser streams it through the blob producer.
+// blobnav: large, so the harness can replace the document while the producer is still sending chunks.
+// blobnext: small, starts its own blob download on load to prove the new document is not cancelled.
+const blobPages = {
+  blobnav: { size: 64 * 1024 * 1024, autoClick: false },
+  blobnext: { size: 256 * 1024, autoClick: true },
+};
+
 function fillBuffer(size) {
   const line = Buffer.from('capgo download lifecycle e2e payload\n');
   const out = Buffer.alloc(size);
@@ -42,6 +50,46 @@ function pageHtml(kind) {
 </html>`;
 }
 
+function blobPageHtml(kind) {
+  const page = blobPages[kind];
+  // Only values from the fixed blobPages table reach the HTML, never request text.
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download Lifecycle ${kind}</title>
+  </head>
+  <body style="font-family: sans-serif; padding: 24px">
+    <h1>Download Lifecycle ${kind}</h1>
+    <!-- iOS: no download attribute, so the blob URL goes to the plugin's chunked blob producer instead of WKDownload.
+         Android: the download attribute makes WebView hand the blob URL to the DownloadListener, which runs the producer. -->
+    <a id="download-link" href="#">Download ${kind}</a>
+    <script>
+      (function () {
+        const size = ${page.size};
+        const bytes = new Uint8Array(size);
+        for (let index = 0; index < size; index += 1) {
+          bytes[index] = 97 + (index % 26);
+        }
+        const link = document.getElementById('download-link');
+        link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        if (/Android/i.test(navigator.userAgent)) {
+          link.download = 'capgo-lifecycle-${kind}.bin';
+        }
+        if (${page.autoClick}) {
+          window.addEventListener('load', function () {
+            window.setTimeout(function () {
+              link.click();
+            }, 300);
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>`;
+}
+
 function log(message) {
   process.stdout.write(`[download-lifecycle-server] ${new Date().toISOString()} ${message}\n`);
 }
@@ -62,6 +110,14 @@ const server = createServer((req, res) => {
     const pageKind = Object.keys(scenarios).find((key) => key === pageMatch[1]);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(pageHtml(pageKind));
+    return;
+  }
+
+  const blobPageMatch = /^\/page\/(blobnav|blobnext)$/.exec(url.pathname);
+  if (blobPageMatch) {
+    const blobPageKind = Object.keys(blobPages).find((key) => key === blobPageMatch[1]);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(blobPageHtml(blobPageKind));
     return;
   }
 
