@@ -338,7 +338,7 @@ export function attachDownloadFailureRegressionHarness() {
     try {
       await Promise.race([scenarioPromise, timeout]);
     } catch (error) {
-      if (!runCancelled && generation === runGeneration) {
+      if (generation === runGeneration) {
         setStatus(`${label} failed`, error instanceof Error ? error.message : String(error));
       }
       throw error;
