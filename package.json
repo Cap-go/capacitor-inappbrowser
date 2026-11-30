@@ -82,7 +82,7 @@
     "esbuild": "^0.28.0",
     "eslint": "^10.0.0",
     "husky": "^9.1.7",
-    "prettier": "3.8.4",
+    "prettier": "3.10.1",
     "prettier-plugin-java": "2.9.7",
     "rimraf": "^6.1.0",
     "rollup": "^4.53.2",
