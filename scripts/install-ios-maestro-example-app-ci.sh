@@ -57,8 +57,8 @@ log_phase() {
 # "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
 log_phase "simctl boot"
-if ! perl -e 'alarm shift; exec @ARGV' 150 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1; then
-  echo "Simulator bootstatus capped at 150s; continuing for Maestro."
+if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1; then
+  echo "Simulator bootstatus capped at 75s; continuing for Maestro."
 fi
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
 grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
