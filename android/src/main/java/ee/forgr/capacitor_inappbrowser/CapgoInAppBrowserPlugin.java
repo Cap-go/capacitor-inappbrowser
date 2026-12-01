@@ -87,10 +87,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     private boolean resolveClientCertificatePrompt(PluginCall call) {
         String mode = call.getString("clientCertificate");
-        if (mode == null) {
-            return Boolean.TRUE.equals(call.getBoolean("clientCertificatePrompt", false));
-        }
-        return "prompt".equalsIgnoreCase(mode);
+        return mode != null && "prompt".equalsIgnoreCase(mode);
     }
 
     public static final String CUSTOM_TAB_PACKAGE_NAME = "com.android.chrome"; // Change when in stable
