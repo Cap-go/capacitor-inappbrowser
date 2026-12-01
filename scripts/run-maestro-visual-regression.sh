@@ -60,6 +60,8 @@ print_timeline() {
     return 0
   fi
   echo "[timing] Maestro step timeline (${platform}):"
+  cat /tmp/maestro-ios-warmup.log 2>/dev/null || true
+  head -n 1 "$run_log" | cut -c1-150
   grep -E 'Selected device|runSingle|Install XCUITest runner|Launch app|Tap on|Assert|Run visual-regression|Apply configuration (COMPLETED|FAILED)' "$run_log" \
     | grep -v 'metadata' | grep -vE 'Apply configuration|RUNNING' | sed -e 's/ \[ *[A-Z]*\] / /' | cut -c1-150 || true
   runner_log="$(find "$debug_dir" -name 'xctest_runner_*.log' -maxdepth 5 2>/dev/null | sort | tail -n 1)"

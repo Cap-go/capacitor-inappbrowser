@@ -36,15 +36,22 @@ log_phase() {
   phase_started_at="$now"
 }
 
-# Warm the Maestro CLI (JVM and jar files) and xcodebuild while the simulator boots. A cold start of
-# both costs about a minute on a fresh CI VM, and the boot below is mostly waiting.
+# Warm the Maestro CLI (JVM and jar files) and xcodebuild in the background while the simulator
+# boots. Maestro starts both when it runs, and a cold start of each is slow on a fresh CI VM.
+# This never blocks the script; the timings land in /tmp/maestro-ios-warmup.log.
 (
+  timed() {
+    started="$(date +%s)"
+    "$@" >/dev/null 2>&1 || true
+    echo "warm-up $1 took $(($(date +%s) - started))s"
+  }
   maestro_bin="${HOME}/.maestro/bin/maestro"
   [ -x "$maestro_bin" ] || maestro_bin="$(command -v maestro || true)"
-  [ -z "$maestro_bin" ] || "$maestro_bin" --version
-  xcodebuild -version
-) >/dev/null 2>&1 &
-warmup_pid=$!
+  if [ -n "$maestro_bin" ]; then
+    timed "$maestro_bin" --version
+  fi
+  timed xcodebuild -version
+) >/tmp/maestro-ios-warmup.log 2>&1 &
 
 # Boot the simulator. The first boot of a device on a fresh CI VM spends most of its time in
 # "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
@@ -56,8 +63,6 @@ fi
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
 grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"
-wait "$warmup_pid" 2>/dev/null || true
-log_phase "warm-up wait"
 
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
 log_phase "simctl install"
