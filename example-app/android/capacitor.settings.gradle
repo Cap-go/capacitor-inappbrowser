@@ -2,7 +2,6 @@
 include ':capacitor-android'
 project(':capacitor-android').projectDir = new File('../node_modules/.bun/@capacitor+android@9.0.0+2e013bd82127cb03/node_modules/@capacitor/android/capacitor')
 
-
 include ':capacitor-camera'
 project(':capacitor-camera').projectDir = new File('../node_modules/.bun/@capacitor+camera@9.0.0+2e013bd82127cb03/node_modules/@capacitor/camera/android')
 
@@ -11,6 +10,3 @@ project(':capacitor-splash-screen').projectDir = new File('../node_modules/.bun/
 
 include ':capgo-capacitor-inappbrowser'
 project(':capgo-capacitor-inappbrowser').projectDir = new File('../node_modules/.bun/@capgo+capacitor-inappbrowser@file+..+ae87496d15aada87/node_modules/@capgo/capacitor-inappbrowser/android')
-
-include ':capgo-capacitor-updater'
-project(':capgo-capacitor-updater').projectDir = new File('../node_modules/.bun/@capgo+capacitor-updater@8.54.2+2e013bd82127cb03/node_modules/@capgo/capacitor-updater/android')
