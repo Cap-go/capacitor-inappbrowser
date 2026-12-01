@@ -62,6 +62,11 @@ print_timeline() {
   echo "[timing] Maestro step timeline (${platform}):"
   grep -E 'Selected device|runSingle|Install XCUITest runner|Launch app|Tap on|Assert|Run visual-regression|Apply configuration (COMPLETED|FAILED)' "$run_log" \
     | grep -v 'metadata' | grep -vE 'Apply configuration|RUNNING' | sed -e 's/ \[ *[A-Z]*\] / /' | cut -c1-150 || true
+  runner_log="$(find "$debug_dir" -name 'xctest_runner_*.log' -maxdepth 5 2>/dev/null | sort | tail -n 1)"
+  if [ -n "$runner_log" ]; then
+    echo "[timing] XCTest driver log:"
+    grep -E "Running tests|Test Suite 'Selected tests' started" "$runner_log" | cut -c1-120 || true
+  fi
 }
 
 run_flow() {
