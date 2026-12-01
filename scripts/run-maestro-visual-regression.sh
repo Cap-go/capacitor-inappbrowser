@@ -24,6 +24,7 @@ record_flow_path=".maestro/visual-regression-record.yaml"
 maestro_bin="${HOME}/.maestro/bin/maestro"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-${platform}-visual-regression.log"
+debug_dir="/tmp/maestro-${platform}-visual-regression-debug"
 
 if [ ! -x "$maestro_bin" ]; then
   maestro_bin="$(command -v maestro || true)"
@@ -40,11 +41,41 @@ else
   baseline_for_maestro="$(pwd)/${baseline_image}"
 fi
 
+# On iOS, target the simulator chosen by the workflow so Maestro never picks another booted device.
+maestro_cmd() {
+  if [ "$platform" = "ios" ] && [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
+    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
+  else
+    "$maestro_bin" "$@"
+  fi
+}
+
+# Print when each Maestro step ran (from the debug log) so slow steps show up in CI logs.
+print_timeline() {
+  if [ "$platform" != "ios" ]; then
+    return 0
+  fi
+  run_log="$(find "$debug_dir" -name maestro.log -path '*/.maestro/tests/*' -maxdepth 5 2>/dev/null | sort | tail -n 1)"
+  if [ -z "$run_log" ]; then
+    return 0
+  fi
+  echo "[timing] Maestro step timeline (${platform}):"
+  grep -E 'Selected device|runSingle|Install XCUITest runner|Launch app|Tap on|Assert|Run visual-regression|Apply configuration (COMPLETED|FAILED)' "$run_log" \
+    | grep -v 'metadata' | grep -vE 'Apply configuration|RUNNING' | sed -e 's/ \[ *[A-Z]*\] / /' | cut -c1-150 || true
+}
+
 run_flow() {
   set +e
-  "$maestro_bin" test -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  debug_args=""
+  if [ "$platform" = "ios" ]; then
+    rm -rf "$debug_dir"
+    debug_args="--debug-output $debug_dir"
+  fi
+  # shellcheck disable=SC2086
+  maestro_cmd test $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
+  print_timeline
   return "$status"
 }
 

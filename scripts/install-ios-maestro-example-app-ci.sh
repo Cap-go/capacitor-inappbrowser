@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install a prebuilt App.app on the selected simulator and open Simulator for Maestro.
+# Boot the selected simulator and install a prebuilt App.app for Maestro.
 set -euo pipefail
 
 if [ -z "${IOS_SIMULATOR_UDID:-}" ]; then
@@ -29,10 +29,31 @@ if [ -z "$app_bundle" ] || [ ! -d "$app_bundle" ]; then
   exit 1
 fi
 
+phase_started_at="$(date +%s)"
+log_phase() {
+  now="$(date +%s)"
+  echo "[timing] $1: $((now - phase_started_at))s"
+  phase_started_at="$now"
+}
+
+# Boot the simulator. The first boot of a device on a fresh CI VM spends most of its time in
+# "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
-if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b; then
-  echo "Simulator bootstatus capped at 75s; continuing for Maestro."
+log_phase "simctl boot"
+if ! perl -e 'alarm shift; exec @ARGV' 150 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1; then
+  echo "Simulator bootstatus capped at 150s; continuing for Maestro."
 fi
+# bootstatus prints one block of lines per second; keep the first and last non-empty lines.
+grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
+log_phase "simctl bootstatus"
 
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
-open -a Simulator --args -CurrentDeviceUDID "$IOS_SIMULATOR_UDID"
+log_phase "simctl install"
+
+# Maestro talks to the simulator through simctl and its XCTest driver, so the Simulator.app GUI is
+# not needed on CI. Rendering its window costs CPU on small runners. Set OPEN_SIMULATOR_APP=1 to
+# open it for local debugging.
+if [ "${OPEN_SIMULATOR_APP:-0}" = "1" ]; then
+  open -a Simulator --args -CurrentDeviceUDID "$IOS_SIMULATOR_UDID"
+  log_phase "open Simulator"
+fi
