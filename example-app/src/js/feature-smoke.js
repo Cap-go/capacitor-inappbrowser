@@ -516,6 +516,52 @@ async function verifyCookieClearing(ctx) {
   ctx.markStep("clearCookies and clearAllCookies");
 }
 
+async function verifyJavascriptCloseMessageOrdering(ctx) {
+  const sequence = [];
+  const messageHandle = await InAppBrowser.addListener("messageFromWebview", (event) => {
+    const detail = event.detail || {};
+    if (detail.type === "featureSmoke" && detail.step === "pre-close-message") {
+      sequence.push("message");
+    }
+  });
+  const closeHandle = await InAppBrowser.addListener("closeEvent", (event) => {
+    if (event.id === ctx.webviewId) {
+      sequence.push("close");
+    }
+  });
+  ctx.handles.push(messageHandle, closeHandle);
+
+  await InAppBrowser.executeScript({
+    id: ctx.webviewId,
+    code: `
+      window.mobileApp.postMessage({
+        detail: {
+          type: "featureSmoke",
+          step: "pre-close-message",
+          marker: "ordering-806"
+        }
+      });
+      window.mobileApp.close();
+    `,
+  });
+  await waitUntil(
+    "closeEvent after javascript close",
+    () => sequence.includes("close"),
+    10000,
+    () => `Timed out waiting for closeEvent; observed sequence: ${sequence.join(",")}`,
+  );
+  if (!sequence.includes("message")) {
+    throw new Error("messageFromWebview was not received for pre-close-message");
+  }
+  const messageIndex = sequence.indexOf("message");
+  const closeIndex = sequence.indexOf("close");
+  if (messageIndex > closeIndex) {
+    throw new Error(`closeEvent arrived before messageFromWebview (${sequence.join(",")})`);
+  }
+  ctx.webviewId = null;
+  ctx.markStep("javascript postMessage before close ordering");
+}
+
 async function closePrimaryWebview(ctx) {
   const closingId = ctx.webviewId;
   await InAppBrowser.close({ id: closingId });
@@ -536,7 +582,10 @@ async function runFeatureSmokeFlow(ctx) {
   await verifyHiddenPopup(ctx);
   await verifyPluginVersion(ctx);
   await verifyCookieClearing(ctx);
-  await closePrimaryWebview(ctx);
+  await verifyJavascriptCloseMessageOrdering(ctx);
+  if (ctx.webviewId) {
+    await closePrimaryWebview(ctx);
+  }
 }
 
 async function closeSmokeTarget(ctx, targetKey) {
