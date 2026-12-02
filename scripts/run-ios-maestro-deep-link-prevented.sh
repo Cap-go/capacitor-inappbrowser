@@ -6,6 +6,8 @@ maestro_bin="${HOME}/.maestro/bin/maestro"
 flow_path=".maestro/deep-link-prevented-ios.yaml"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-ios-deep-link.log"
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+trap 'sh "$script_dir/stop-ios-maestro-leftovers-ci.sh" >/dev/null 2>&1 || true' EXIT
 
 run_flow() {
   set +e

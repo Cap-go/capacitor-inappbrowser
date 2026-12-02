@@ -7,8 +7,9 @@
 # (capped) and installs the app.
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/ios-simulator-ci-lib.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ios-simulator-ci-lib.sh"
+. "$script_dir/ios-simulator-ci-lib.sh"
 
 udid_file=/tmp/ios-simulator-udid
 boot_log=/tmp/ios-simulator-boot.log
@@ -18,8 +19,9 @@ rm -f "$udid_file" "$udid_file.tmp" "$done_file"
 touch /tmp/ios-simulator-boot.started /tmp/maestro-ios-warmup.started
 
 (
-  # install-ios-maestro-example-app-ci.sh waits for this marker, which is written however the
-  # selection ends, so it never needs its own timer for a slow first simctl call.
+  # install-ios-maestro-example-app-ci.sh waits for this marker. It is written once the boot is
+  # requested, and on any early exit, so that step never needs its own timer for a slow first
+  # simctl call.
   trap 'touch "$done_file"' EXIT
   started_at="$(date +%s)"
   udid="${IOS_SIMULATOR_UDID:-}"
@@ -40,6 +42,15 @@ touch /tmp/ios-simulator-boot.started /tmp/maestro-ios-warmup.started
   mv "$udid_file.tmp" "$udid_file"
   xcrun simctl boot "$udid" 2>/dev/null || true
   echo "[timing] simctl boot request: $(($(date +%s) - started_at))s"
+  # The selection is done: the install step can take the UDID now.
+  touch "$done_file"
+  # Keep going in the background while the example app builds: wait for the full first boot
+  # (data migration included) and apply the status bar override, so neither waits in the
+  # foreground later. This wait blocks no step; the install step keeps its own 75s cap.
+  xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
+  echo "[timing] background bootstatus done: $(($(date +%s) - started_at))s"
+  IOS_SIMULATOR_UDID="$udid" sh "$script_dir/prepare-maestro-visual-regression.sh" ios >/dev/null 2>&1 || true
+  echo "[timing] background status bar override: $(($(date +%s) - started_at))s"
 ) >>"$boot_log" 2>&1 </dev/null &
 disown || true
 

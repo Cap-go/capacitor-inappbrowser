@@ -38,6 +38,9 @@ maestro_bin="${HOME}/.maestro/bin/maestro"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-${platform}-visual-regression.log"
 debug_dir="/tmp/maestro-${platform}-visual-regression-debug"
+if [ "$platform" = "ios" ]; then
+  trap 'sh "$script_dir/stop-ios-maestro-leftovers-ci.sh" >/dev/null 2>&1 || true' EXIT
+fi
 
 if [ ! -x "$maestro_bin" ]; then
   maestro_bin="$(command -v maestro || true)"
