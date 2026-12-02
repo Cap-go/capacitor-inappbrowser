@@ -531,36 +531,34 @@ async function verifyJavascriptCloseMessageOrdering(ctx) {
   });
   ctx.handles.push(messageHandle, closeHandle);
 
-  try {
-    await InAppBrowser.executeScript({
-      id: ctx.webviewId,
-      code: `
-        window.mobileApp.postMessage({
-          detail: {
-            type: "featureSmoke",
-            step: "pre-close-message",
-            marker: "ordering-806"
-          }
-        });
-        window.mobileApp.close();
-      `,
-    });
-    await waitUntil(
-      "closeEvent after javascript close",
-      () => sequence.includes("close"),
-      10000,
-      () => `Timed out waiting for closeEvent; observed sequence: ${sequence.join(",")}`,
-    );
-    if (!sequence.includes("message")) {
-      throw new Error("messageFromWebview was not received for pre-close-message");
-    }
-    const messageIndex = sequence.indexOf("message");
-    const closeIndex = sequence.indexOf("close");
-    if (messageIndex > closeIndex) {
-      throw new Error(`closeEvent arrived before messageFromWebview (${sequence.join(",")})`);
-    }
-    ctx.webviewId = null;
+  await InAppBrowser.executeScript({
+    id: ctx.webviewId,
+    code: `
+      window.mobileApp.postMessage({
+        detail: {
+          type: "featureSmoke",
+          step: "pre-close-message",
+          marker: "ordering-806"
+        }
+      });
+      window.mobileApp.close();
+    `,
+  });
+  await waitUntil(
+    "closeEvent after javascript close",
+    () => sequence.includes("close"),
+    10000,
+    () => `Timed out waiting for closeEvent; observed sequence: ${sequence.join(",")}`,
+  );
+  if (!sequence.includes("message")) {
+    throw new Error("messageFromWebview was not received for pre-close-message");
   }
+  const messageIndex = sequence.indexOf("message");
+  const closeIndex = sequence.indexOf("close");
+  if (messageIndex > closeIndex) {
+    throw new Error(`closeEvent arrived before messageFromWebview (${sequence.join(",")})`);
+  }
+  ctx.webviewId = null;
   ctx.markStep("javascript postMessage before close ordering");
 }
 
