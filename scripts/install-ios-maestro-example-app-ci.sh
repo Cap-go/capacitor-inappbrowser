@@ -2,9 +2,10 @@
 # Boot the selected simulator and install a prebuilt App.app for Maestro.
 set -euo pipefail
 
-# scripts/boot-ios-simulator-ci.sh picks the simulator in the background; take its choice when the
-# workflow did not set one, and hand it to the later steps.
-if [ -z "${IOS_SIMULATOR_UDID:-}" ] && [ -f /tmp/ios-simulator-boot.started ]; then
+# When scripts/boot-ios-simulator-ci.sh ran, its background choice wins, even over a preset
+# IOS_SIMULATOR_UDID: on CI it boots a fresh copy of that device, so installing on the preset one
+# would leave the booted device unused. Hand the choice to the later steps.
+if [ -f /tmp/ios-simulator-boot.started ]; then
   # Wait for the background selection to end (it writes the done marker on success and on
   # failure) instead of a fixed timer: the first simctl call took 41s to 93s on some runners.
   # The job's own 10 minute cap still bounds it.
@@ -12,9 +13,12 @@ if [ -z "${IOS_SIMULATOR_UDID:-}" ] && [ -f /tmp/ios-simulator-boot.started ]; t
     sleep 1
   done
   cat /tmp/ios-simulator-boot.log 2>/dev/null || true
-  IOS_SIMULATOR_UDID="$(cat /tmp/ios-simulator-udid 2>/dev/null || true)"
-  if [ -n "$IOS_SIMULATOR_UDID" ] && [ -n "${GITHUB_ENV:-}" ]; then
-    echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >>"$GITHUB_ENV"
+  selected_udid="$(cat /tmp/ios-simulator-udid 2>/dev/null || true)"
+  if [ -n "$selected_udid" ]; then
+    IOS_SIMULATOR_UDID="$selected_udid"
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >>"$GITHUB_ENV"
+    fi
   fi
 fi
 if [ -z "${IOS_SIMULATOR_UDID:-}" ]; then
