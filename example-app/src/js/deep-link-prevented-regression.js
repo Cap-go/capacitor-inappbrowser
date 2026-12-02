@@ -1,5 +1,5 @@
 import { InAppBrowser, ToolBarType, BackgroundColor } from "@capgo/capacitor-inappbrowser";
-import { openQaToolsPanel, setMaestroReadyBanner, whenQaLayoutSettled } from "./qa-tools.js";
+import { openQaToolsPanel, setMaestroReadyBanner } from "./qa-tools.js";
 
 const CUSTOM_SCHEME_URL = "capgo-maestro-deeplink://blocked";
 const HTTPS_URL = "https://example.com/";
@@ -243,13 +243,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
   openQaToolsPanel();
   const readyBanner = document.getElementById("maestro-ready-banner");
   setMaestroReadyBanner(readyBanner);
-  // Android shows the native "Maestro Ready" from setReady, so it waits for the same layout settle.
-  whenQaLayoutSettled().then(() => {
-    withMaestroNativeHarness((harness) => {
-      if (typeof harness.setReady === "function") {
-        harness.setReady(true);
-      }
-    });
+  withMaestroNativeHarness((harness) => {
+    if (typeof harness.setReady === "function") {
+      harness.setReady(true);
+    }
   });
   setStatus("Deep link prevented regression ready", "");
 }
