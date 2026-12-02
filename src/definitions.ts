@@ -960,10 +960,6 @@ export interface OpenWebViewOptions {
    */
   clientCertificate?: 'none' | 'prompt';
   /**
-   * @deprecated Use `clientCertificate: "prompt"` instead.
-   */
-  clientCertificatePrompt?: boolean;
-  /**
    * Automatically handles downloads triggered inside the webview without requiring a custom JavaScript bridge.
    *
    * When enabled:

@@ -1,6 +1,6 @@
 {
   "name": "@capgo/capacitor-inappbrowser",
-  "version": "8.28.0",
+  "version": "9.0.1",
   "description": "Capacitor plugin in app browser",
   "main": "dist/plugin.cjs.js",
   "module": "dist/esm/index.js",
@@ -72,11 +72,11 @@
     "changelog:ai": "node scripts/generate-ai-changelog.mjs"
   },
   "devDependencies": {
-    "@capacitor/android": "^8.0.0",
-    "@capacitor/cli": "^8.0.0",
-    "@capacitor/core": "^8.0.0",
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
     "@capacitor/docgen": "^0.3.1",
-    "@capacitor/ios": "^8.0.0",
+    "@capacitor/ios": "^9.0.0",
     "@ionic/eslint-config": "^0.5.0",
     "@ionic/prettier-config": "^4.0.0",
     "@ionic/swiftlint-config": "^2.0.0",
@@ -87,7 +87,7 @@
     "esbuild": "^0.28.0",
     "eslint": "^10.0.0",
     "husky": "^9.1.7",
-    "prettier": "3.8.4",
+    "prettier": "3.10.1",
     "prettier-plugin-java": "2.9.7",
     "rimraf": "^6.1.0",
     "rollup": "^4.53.2",
@@ -96,7 +96,7 @@
     "prettier-pretty-check": "^0.2.0"
   },
   "peerDependencies": {
-    "@capacitor/core": ">=8.0.0"
+    "@capacitor/core": "^9.0.0"
   },
   "prettier": "@ionic/prettier-config",
   "swiftlint": {

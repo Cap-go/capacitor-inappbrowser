@@ -1,10 +1,23 @@
 appId: ${APP_ID}
 ---
-- launchApp:
-    clearState: true
-- tapOn:
-    text: "Wait"
-    optional: true
+# Android: reset app state and dismiss a possible "App not responding" dialog.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp:
+          clearState: true
+      - tapOn:
+          text: "Wait"
+          optional: true
+# iOS: the CI script installs a fresh app on a fresh simulator, so there is no state to clear
+# and no ANR dialog. Skipping both saves the uninstall/reinstall and the optional tap lookup,
+# which cost minutes on the slow macOS runners.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp
 - extendedWaitUntil:
     visible: "Maestro Ready"
     timeout: 240000
