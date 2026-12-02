@@ -217,7 +217,7 @@ describe('visual regression CI wiring (issue #722)', () => {
       }
     });
 
-    it('the current per-flow visual regression CI job runs the merged suite', () => {
+    it('the per-flow visual regression CI job alone does not run the suite', () => {
       const workspace = createWorkspace();
       const imagePath = baselinePath(workspace.workspaceDir, 'ios');
       try {
@@ -225,8 +225,8 @@ describe('visual regression CI wiring (issue #722)', () => {
         const result = runScript(workspace, 'ios', 'assert', { GITHUB_JOB: 'maestro_ios_visual_regression' });
         expect(result.status).toBe(0);
         const stubLog = readFileSync(workspace.stubLogPath, 'utf8');
-        expect(stubLog).toContain('DEEP_LINK_FLOW');
         expect(stubLog).toContain('ASSERT_FLOW');
+        expect(stubLog).not.toContain('DEEP_LINK_FLOW');
       } finally {
         rmSync(workspace.workspaceDir, { recursive: true, force: true });
       }
@@ -235,7 +235,7 @@ describe('visual regression CI wiring (issue #722)', () => {
     it('record mode never runs the suite', () => {
       const workspace = createWorkspace();
       try {
-        const result = runScript(workspace, 'ios', 'record', { GITHUB_JOB: 'maestro_ios_visual_regression' });
+        const result = runScript(workspace, 'ios', 'record', { MAESTRO_CI_SUITE: '1' });
         expect(result.status).toBe(0);
         const stubLog = readFileSync(workspace.stubLogPath, 'utf8');
         expect(stubLog).toContain('RECORD_FLOW');

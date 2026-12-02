@@ -27,16 +27,11 @@ deep_link_flow_path=".maestro/deep-link-prevented-${platform}.yaml"
 # app install and the Maestro driver start once instead of once per flow.
 # scripts/run-maestro-ci-suite.sh turns it on. The deep link flow runs first because the
 # Android flow expects the freshly started app; the visual flow relaunches the app itself.
-# Transitional: the current test.yml still has one job per flow. Its visual regression jobs run
-# the suite too, so the merged path is exercised on PR CI before the workflow merge lands.
-case "${GITHUB_JOB:-}" in
-  maestro_android_visual_regression | maestro_ios_visual_regression)
-    if [ "$mode" = "assert" ]; then
-      MAESTRO_CI_SUITE=1
-    fi
-    ;;
-esac
-suite_mode="${MAESTRO_CI_SUITE:-0}"
+# Record mode never runs the suite, so a baseline refresh only records the visual flow.
+suite_mode=0
+if [ "$mode" = "assert" ] && [ "${MAESTRO_CI_SUITE:-0}" = "1" ]; then
+  suite_mode=1
+fi
 
 script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 maestro_bin="${HOME}/.maestro/bin/maestro"
