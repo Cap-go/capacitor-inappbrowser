@@ -1,33 +1,39 @@
 #!/usr/bin/env bash
-# Pick the CI iPhone simulator and start booting it WITHOUT waiting, so the first-boot
-# "Waiting on Data Migration" phase and the cold Maestro CLI start overlap with the example
-# app build. scripts/install-ios-maestro-example-app-ci.sh later waits for the boot (capped)
-# and installs the app.
+# Start booting the CI iPhone simulator WITHOUT waiting, so the slow first simulator steps overlap
+# with the example app build: the first `simctl list` (it starts CoreSimulatorService and took
+# 41s to 93s on some runners), the first-boot "Waiting on Data Migration" phase and the cold
+# Maestro CLI start.
+# scripts/install-ios-maestro-example-app-ci.sh later picks up the UDID, waits for the boot
+# (capped) and installs the app.
 set -euo pipefail
 
-udid="${IOS_SIMULATOR_UDID:-}"
-if [ -z "$udid" ]; then
-  udid="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-fi
-if [ -z "$udid" ]; then
-  echo "No available iPhone simulator found"
-  exit 1
-fi
-echo "IOS_SIMULATOR_UDID=$udid"
-if [ -n "${GITHUB_ENV:-}" ]; then
-  echo "IOS_SIMULATOR_UDID=$udid" >>"$GITHUB_ENV"
-fi
+udid_file=/tmp/ios-simulator-udid
+boot_log=/tmp/ios-simulator-boot.log
+rm -f "$udid_file" "$udid_file.tmp"
+: >"$boot_log"
+touch /tmp/ios-simulator-boot.started /tmp/maestro-ios-warmup.started
 
-started_at="$(date +%s)"
-xcrun simctl boot "$udid" 2>/dev/null || true
-echo "[timing] simctl boot request: $(($(date +%s) - started_at))s"
+(
+  started_at="$(date +%s)"
+  udid="${IOS_SIMULATOR_UDID:-}"
+  if [ -z "$udid" ]; then
+    udid="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
+  fi
+  echo "[timing] select simulator: $(($(date +%s) - started_at))s"
+  if [ -z "$udid" ]; then
+    echo "No available iPhone simulator found"
+    exit 1
+  fi
+  echo "$udid" >"$udid_file.tmp"
+  mv "$udid_file.tmp" "$udid_file"
+  xcrun simctl boot "$udid" 2>/dev/null || true
+  echo "[timing] simctl boot request: $(($(date +%s) - started_at))s"
+) >>"$boot_log" 2>&1 </dev/null &
+disown || true
 
 # Warm the Maestro CLI (JVM and jars) and xcodebuild in the background. A cold start of each
-# takes minutes on a fresh CI VM while the simulator migrates its data.
-# install-ios-maestro-example-app-ci.sh skips its own warm-up when this marker exists.
-warmup_log=/tmp/maestro-ios-warmup.log
-: >"$warmup_log"
-touch /tmp/maestro-ios-warmup.started
+# took minutes on a fresh CI VM while the simulator migrated its data.
+# install-ios-maestro-example-app-ci.sh skips its own warm-up because of the marker above.
 (
   timed() {
     started="$(date +%s)"
@@ -40,5 +46,7 @@ touch /tmp/maestro-ios-warmup.started
     timed "$maestro_bin" --version
   fi
   timed xcodebuild -version
-) >>"$warmup_log" 2>&1 </dev/null &
+) >/tmp/maestro-ios-warmup.log 2>&1 </dev/null &
 disown || true
+
+echo "Simulator boot started in the background (log: $boot_log)"

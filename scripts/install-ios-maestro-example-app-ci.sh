@@ -2,6 +2,20 @@
 # Boot the selected simulator and install a prebuilt App.app for Maestro.
 set -euo pipefail
 
+# scripts/boot-ios-simulator-ci.sh picks the simulator in the background; take its choice when the
+# workflow did not set one, and hand it to the later steps.
+if [ -z "${IOS_SIMULATOR_UDID:-}" ] && [ -f /tmp/ios-simulator-boot.started ]; then
+  waited=0
+  while [ ! -s /tmp/ios-simulator-udid ] && [ "$waited" -lt 75 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  cat /tmp/ios-simulator-boot.log 2>/dev/null || true
+  IOS_SIMULATOR_UDID="$(cat /tmp/ios-simulator-udid 2>/dev/null || true)"
+  if [ -n "$IOS_SIMULATOR_UDID" ] && [ -n "${GITHUB_ENV:-}" ]; then
+    echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >>"$GITHUB_ENV"
+  fi
+fi
 if [ -z "${IOS_SIMULATOR_UDID:-}" ]; then
   echo "IOS_SIMULATOR_UDID is not set"
   exit 1
