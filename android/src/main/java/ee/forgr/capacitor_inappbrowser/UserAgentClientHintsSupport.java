@@ -12,6 +12,17 @@ final class UserAgentClientHintsSupport {
         return userAgent != null && userAgent.contains("; wv)");
     }
 
+    static boolean shouldAlignChromiumEngineVersions(String clientHintBrand) {
+        return "Google Chrome".equals(clientHintBrand);
+    }
+
+    static boolean isClientHintBrandVersionTarget(String metadataBrand, String clientHintBrand) {
+        if ("Android WebView".equals(metadataBrand)) {
+            return true;
+        }
+        return shouldAlignChromiumEngineVersions(clientHintBrand) && "Chromium".equals(metadataBrand);
+    }
+
     static String clientHintBrandForUserAgent(String userAgent) {
         if (userAgent == null || userAgent.isEmpty()) {
             return null;

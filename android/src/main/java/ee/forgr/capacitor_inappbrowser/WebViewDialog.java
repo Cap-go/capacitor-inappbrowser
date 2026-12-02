@@ -5334,9 +5334,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             String clientHintFullVersion = UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(userAgent);
             List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
             for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
-                if ("Android WebView".equals(brand.getBrand())) {
-                    UserAgentMetadata.BrandVersion.Builder brandBuilder = new UserAgentMetadata.BrandVersion.Builder(brand)
-                        .setBrand(clientHintBrand);
+                if (UserAgentClientHintsSupport.isClientHintBrandVersionTarget(brand.getBrand(), clientHintBrand)) {
+                    UserAgentMetadata.BrandVersion.Builder brandBuilder = new UserAgentMetadata.BrandVersion.Builder(brand);
+                    if ("Android WebView".equals(brand.getBrand())) {
+                        brandBuilder.setBrand(clientHintBrand);
+                    }
                     if (clientHintMajorVersion != null) {
                         brandBuilder.setMajorVersion(clientHintMajorVersion);
                     }
@@ -5347,8 +5349,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 }
                 brands.add(brand);
             }
-            UserAgentMetadata aligned = new UserAgentMetadata.Builder(metadata).setBrandVersionList(brands).build();
-            WebSettingsCompat.setUserAgentMetadata(settings, aligned);
+            UserAgentMetadata.Builder metadataBuilder = new UserAgentMetadata.Builder(metadata).setBrandVersionList(brands);
+            if (clientHintFullVersion != null) {
+                metadataBuilder.setFullVersion(clientHintFullVersion);
+            }
+            WebSettingsCompat.setUserAgentMetadata(settings, metadataBuilder.build());
         } catch (Exception e) {
             Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
         }

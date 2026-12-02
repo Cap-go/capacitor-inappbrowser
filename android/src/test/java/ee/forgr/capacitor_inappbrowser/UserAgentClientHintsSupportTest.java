@@ -92,6 +92,23 @@ public class UserAgentClientHintsSupportTest {
     }
 
     @Test
+    public void alignsChromiumEntryWhenAdvertisingGoogleChrome() {
+        assertEquals(true, UserAgentClientHintsSupport.shouldAlignChromiumEngineVersions("Google Chrome"));
+        assertEquals(
+            true,
+            UserAgentClientHintsSupport.isClientHintBrandVersionTarget("Chromium", "Google Chrome")
+        );
+        assertEquals(
+            false,
+            UserAgentClientHintsSupport.isClientHintBrandVersionTarget("Chromium", "Firefox")
+        );
+        assertEquals(
+            true,
+            UserAgentClientHintsSupport.isClientHintBrandVersionTarget("Android WebView", "Google Chrome")
+        );
+    }
+
+    @Test
     public void leavesUnknownUserAgentsUnmapped() {
         assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent("MyApp/1.0 (Capacitor)"));
         assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(null));
