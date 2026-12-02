@@ -203,7 +203,9 @@ describe('visual regression CI wiring (issue #722)', () => {
         const stubLog = readFileSync(workspace.stubLogPath, 'utf8');
         const invocations = stubLog.split('\n').filter((line) => line.startsWith('maestro '));
         expect(invocations).toHaveLength(1);
-        expect(invocations[0]).toContain('.maestro/deep-link-prevented-ios.yaml .maestro/visual-regression-assert.yaml');
+        expect(invocations[0]).toContain(
+          '.maestro/deep-link-prevented-ios.yaml .maestro/visual-regression-assert.yaml',
+        );
         expect(stubLog).toContain('DEEP_LINK_FLOW');
         expect(stubLog).toContain('ASSERT_FLOW');
         expect(stubLog).not.toContain('RECORD_FLOW');

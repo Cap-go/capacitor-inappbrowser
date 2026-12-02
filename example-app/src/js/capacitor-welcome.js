@@ -19,7 +19,7 @@ import { attachFeatureSmokeHarness } from './feature-smoke.js';
 import { attachDeepLinkPreventedRegressionHarness } from './deep-link-prevented-regression.js';
 import { setupFullscreenDemo } from './fullscreen-demo.js';
 import { url as configuredTestWebappUrl } from './url.js';
-import { openQaToolsPanel } from './qa-tools.js';
+import { openQaToolsPanel, setMaestroReadyBanner } from './qa-tools.js';
 
 // Default URL configuration
 let testWebappUrl = 'http://localhost:8000/index.php';
@@ -910,9 +910,7 @@ window.customElements.define(
           proxyRegressionControls.run({ keepBrowserOpenOnFinish: true });
         });
         maestroRunProxyButton.disabled = false;
-        if (maestroReadyBanner) {
-          maestroReadyBanner.textContent = 'Maestro Ready';
-        }
+        setMaestroReadyBanner(maestroReadyBanner);
         openQaToolsPanel();
         attachDeepLinkPreventedRegressionHarness();
         syncMaestroNativeReady(true);
@@ -920,7 +918,7 @@ window.customElements.define(
         const deepLinkRunButton = document.getElementById('maestro-run-deep-link-prevented');
         const deepLinkHarnessReady = deepLinkRunButton && !deepLinkRunButton.disabled;
         if (deepLinkHarnessReady) {
-          maestroReadyBanner.textContent = 'Maestro Ready';
+          setMaestroReadyBanner(maestroReadyBanner);
           openQaToolsPanel();
           syncMaestroNativeReady(true);
         } else {
