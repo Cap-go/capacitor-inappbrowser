@@ -12,11 +12,15 @@ set -euo pipefail
 
 udid_file=/tmp/ios-simulator-udid
 boot_log=/tmp/ios-simulator-boot.log
-rm -f "$udid_file" "$udid_file.tmp"
+done_file=/tmp/ios-simulator-boot.done
+rm -f "$udid_file" "$udid_file.tmp" "$done_file"
 : >"$boot_log"
 touch /tmp/ios-simulator-boot.started /tmp/maestro-ios-warmup.started
 
 (
+  # install-ios-maestro-example-app-ci.sh waits for this marker, which is written however the
+  # selection ends, so it never needs its own timer for a slow first simctl call.
+  trap 'touch "$done_file"' EXIT
   started_at="$(date +%s)"
   udid="${IOS_SIMULATOR_UDID:-}"
   if [ -z "$udid" ]; then

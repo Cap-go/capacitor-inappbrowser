@@ -19,7 +19,7 @@ import { attachFeatureSmokeHarness } from './feature-smoke.js';
 import { attachDeepLinkPreventedRegressionHarness } from './deep-link-prevented-regression.js';
 import { setupFullscreenDemo } from './fullscreen-demo.js';
 import { url as configuredTestWebappUrl } from './url.js';
-import { openQaToolsPanel, setMaestroReadyBanner } from './qa-tools.js';
+import { openQaToolsPanel, setMaestroReadyBanner, whenQaLayoutSettled } from './qa-tools.js';
 
 // Default URL configuration
 let testWebappUrl = 'http://localhost:8000/index.php';
@@ -855,11 +855,19 @@ window.customElements.define(
       };
 
       const syncMaestroNativeReady = (ready) => {
-        withMaestroNativeHarness((harness) => {
-          if (typeof harness.setReady === 'function') {
-            harness.setReady(Boolean(ready));
-          }
-        });
+        const apply = () =>
+          withMaestroNativeHarness((harness) => {
+            if (typeof harness.setReady === 'function') {
+              harness.setReady(Boolean(ready));
+            }
+          });
+        // Android shows the native "Maestro Ready" from this call, so gate it on the same layout
+        // settle as the DOM banner. "Not ready" is never delayed.
+        if (ready) {
+          whenQaLayoutSettled().then(apply);
+        } else {
+          apply();
+        }
       };
 
       const syncMaestroNativeRunning = (running) => {

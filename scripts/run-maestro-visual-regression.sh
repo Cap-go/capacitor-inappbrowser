@@ -100,7 +100,7 @@ run_flow() {
     if [ "$platform" = "android" ]; then
       # The Android deep link flow does not launch the app itself; start it fresh so a retry
       # never begins inside the browser a failed attempt left open.
-      sh "$script_dir/start-android-maestro-app.sh" "$app_id" "${app_id}/.MainActivity"
+      sh "$script_dir/start-android-maestro-app.sh" "$app_id" "${app_id}/.MainActivity" || return $?
     fi
     suite_config="/tmp/maestro-${platform}-ci-suite-config.yaml"
     {

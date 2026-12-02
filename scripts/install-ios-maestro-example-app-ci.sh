@@ -5,8 +5,10 @@ set -euo pipefail
 # scripts/boot-ios-simulator-ci.sh picks the simulator in the background; take its choice when the
 # workflow did not set one, and hand it to the later steps.
 if [ -z "${IOS_SIMULATOR_UDID:-}" ] && [ -f /tmp/ios-simulator-boot.started ]; then
-  udid_wait_started=$SECONDS
-  while [ ! -s /tmp/ios-simulator-udid ] && [ $((SECONDS - udid_wait_started)) -lt 75 ]; do
+  # Wait for the background selection to end (it writes the done marker on success and on
+  # failure) instead of a fixed timer: the first simctl call took 41s to 93s on some runners.
+  # The job's own 10 minute cap still bounds it.
+  while [ ! -f /tmp/ios-simulator-boot.done ]; do
     sleep 1
   done
   cat /tmp/ios-simulator-boot.log 2>/dev/null || true
