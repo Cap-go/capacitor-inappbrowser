@@ -559,7 +559,6 @@ async function verifyJavascriptCloseMessageOrdering(ctx) {
     if (messageIndex > closeIndex) {
       throw new Error(`closeEvent arrived before messageFromWebview (${sequence.join(",")})`);
     }
-  } finally {
     ctx.webviewId = null;
   }
   ctx.markStep("javascript postMessage before close ordering");
