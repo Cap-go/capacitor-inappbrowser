@@ -39,27 +39,46 @@ log_phase() {
 # Warm the Maestro CLI (JVM and jar files) and xcodebuild in the background while the simulator
 # boots. Maestro starts both when it runs, and a cold start of each is slow on a fresh CI VM.
 # This never blocks the script; the timings land in /tmp/maestro-ios-warmup.log.
-(
-  timed() {
-    started="$(date +%s)"
-    "$@" >/dev/null 2>&1 || true
-    echo "warm-up $1 took $(($(date +%s) - started))s"
-  }
-  maestro_bin="${HOME}/.maestro/bin/maestro"
-  [ -x "$maestro_bin" ] || maestro_bin="$(command -v maestro || true)"
-  if [ -n "$maestro_bin" ]; then
-    timed "$maestro_bin" --version
-  fi
-  timed xcodebuild -version
-) >/tmp/maestro-ios-warmup.log 2>&1 &
+# scripts/boot-ios-simulator-ci.sh already started it when the boot began before the build.
+if [ ! -f /tmp/maestro-ios-warmup.started ]; then
+  touch /tmp/maestro-ios-warmup.started
+  (
+    timed() {
+      started="$(date +%s)"
+      "$@" >/dev/null 2>&1 || true
+      echo "warm-up $1 took $(($(date +%s) - started))s"
+    }
+    maestro_bin="${HOME}/.maestro/bin/maestro"
+    [ -x "$maestro_bin" ] || maestro_bin="$(command -v maestro || true)"
+    if [ -n "$maestro_bin" ]; then
+      timed "$maestro_bin" --version
+    fi
+    timed xcodebuild -version
+  ) >/tmp/maestro-ios-warmup.log 2>&1 &
+fi
 
-# Boot the simulator. The first boot of a device on a fresh CI VM spends most of its time in
-# "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
+# Boot the simulator (a no-op when boot-ios-simulator-ci.sh already started it). The first boot
+# of a device on a fresh CI VM spends most of its time in "Waiting on Data Migration", so cap the
+# wait at 75s and let `simctl install` block on the rest.
+# The cap is enforced with a watchdog: a SIGALRM from `perl -e alarm` was not honoured by
+# `simctl bootstatus` on the macOS 26 runners (it returned after 101s to 138s with a 75s alarm).
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
 log_phase "simctl boot"
-if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1; then
-  echo "Simulator bootstatus capped at 75s; continuing for Maestro."
-fi
+bootstatus_cap_seconds=75
+xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1 &
+bootstatus_pid=$!
+waited=0
+while kill -0 "$bootstatus_pid" 2>/dev/null; do
+  if [ "$waited" -ge "$bootstatus_cap_seconds" ]; then
+    pkill -KILL -P "$bootstatus_pid" 2>/dev/null || true
+    kill -KILL "$bootstatus_pid" 2>/dev/null || true
+    echo "Simulator bootstatus capped at ${bootstatus_cap_seconds}s; continuing for Maestro."
+    break
+  fi
+  sleep 1
+  waited=$((waited + 1))
+done
+wait "$bootstatus_pid" 2>/dev/null || true
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
 grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"

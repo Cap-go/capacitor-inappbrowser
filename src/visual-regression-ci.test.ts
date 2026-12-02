@@ -45,6 +45,9 @@ const createWorkspace = () => {
       'scripts/run-maestro-visual-regression.sh',
       '.maestro/visual-regression-assert.yaml',
       '.maestro/visual-regression-record.yaml',
+      '.maestro/deep-link-prevented-ios.yaml',
+      '.maestro/deep-link-prevented-android.yaml',
+      'scripts/run-maestro-ci-suite.sh',
     ],
     workspaceDir,
   );
@@ -59,6 +62,8 @@ for arg in "$@"; do
   case "$arg" in
     *visual-regression-record.yaml*) printf '%s\\n' RECORD_FLOW >> "$log" ;;
     *visual-regression-assert.yaml*) printf '%s\\n' ASSERT_FLOW >> "$log" ;;
+    *deep-link-prevented-*.yaml*) printf '%s\\n' DEEP_LINK_FLOW >> "$log" ;;
+    *ci-suite-config.yaml*) cat "$arg" >> "$log" ;;
   esac
 done
 exit 0
@@ -74,12 +79,19 @@ const runScript = (
   workspace: ReturnType<typeof createWorkspace>,
   platform: 'android' | 'ios',
   mode: 'assert' | 'record' = 'assert',
+  extraEnv: Record<string, string> = {},
+  script = 'run-maestro-visual-regression.sh',
 ) => {
-  const scriptPath = path.join(workspace.workspaceDir, 'scripts', 'run-maestro-visual-regression.sh');
-  return spawnSync('sh', [scriptPath, platform, mode], {
+  const scriptPath = path.join(workspace.workspaceDir, 'scripts', script);
+  const args = script === 'run-maestro-ci-suite.sh' ? [scriptPath, platform] : [scriptPath, platform, mode];
+  const env: Record<string, string | undefined> = { ...process.env };
+  delete env.GITHUB_JOB;
+  delete env.MAESTRO_CI_SUITE;
+  return spawnSync('sh', args, {
     cwd: workspace.workspaceDir,
     env: {
-      ...process.env,
+      ...env,
+      ...extraEnv,
       HOME: workspace.emptyHome,
       PATH: `${workspace.stubBinDir}:${process.env.PATH ?? ''}`,
       MAESTRO_STUB_LOG: workspace.stubLogPath,
@@ -175,6 +187,57 @@ describe('visual regression CI wiring (issue #722)', () => {
         expect(stubLog).toContain('ASSERT_FLOW');
         expect(stubLog).not.toContain('RECORD_FLOW');
         expect(stubLog).toContain('visual-regression-assert.yaml');
+        expect(stubLog).not.toContain('DEEP_LINK_FLOW');
+      } finally {
+        rmSync(workspace.workspaceDir, { recursive: true, force: true });
+      }
+    });
+
+    it('CI suite runs the deep link flow then the visual flow in one Maestro invocation', () => {
+      const workspace = createWorkspace();
+      const imagePath = baselinePath(workspace.workspaceDir, 'ios');
+      try {
+        writeFileSync(imagePath, Buffer.alloc(600, 1));
+        const result = runScript(workspace, 'ios', 'assert', {}, 'run-maestro-ci-suite.sh');
+        expect(result.status).toBe(0);
+        const stubLog = readFileSync(workspace.stubLogPath, 'utf8');
+        const invocations = stubLog.split('\n').filter((line) => line.startsWith('maestro '));
+        expect(invocations).toHaveLength(1);
+        expect(invocations[0]).toContain('.maestro/deep-link-prevented-ios.yaml .maestro/visual-regression-assert.yaml');
+        expect(stubLog).toContain('DEEP_LINK_FLOW');
+        expect(stubLog).toContain('ASSERT_FLOW');
+        expect(stubLog).not.toContain('RECORD_FLOW');
+        const order = stubLog.slice(stubLog.indexOf('flowsOrder:'));
+        expect(order.indexOf('- deep-link-prevented-ios')).toBeGreaterThan(-1);
+        expect(order.indexOf('- deep-link-prevented-ios')).toBeLessThan(order.indexOf('- visual-regression-assert'));
+      } finally {
+        rmSync(workspace.workspaceDir, { recursive: true, force: true });
+      }
+    });
+
+    it('the current per-flow visual regression CI job runs the merged suite', () => {
+      const workspace = createWorkspace();
+      const imagePath = baselinePath(workspace.workspaceDir, 'ios');
+      try {
+        writeFileSync(imagePath, Buffer.alloc(600, 1));
+        const result = runScript(workspace, 'ios', 'assert', { GITHUB_JOB: 'maestro_ios_visual_regression' });
+        expect(result.status).toBe(0);
+        const stubLog = readFileSync(workspace.stubLogPath, 'utf8');
+        expect(stubLog).toContain('DEEP_LINK_FLOW');
+        expect(stubLog).toContain('ASSERT_FLOW');
+      } finally {
+        rmSync(workspace.workspaceDir, { recursive: true, force: true });
+      }
+    });
+
+    it('record mode never runs the suite', () => {
+      const workspace = createWorkspace();
+      try {
+        const result = runScript(workspace, 'ios', 'record', { GITHUB_JOB: 'maestro_ios_visual_regression' });
+        expect(result.status).toBe(0);
+        const stubLog = readFileSync(workspace.stubLogPath, 'utf8');
+        expect(stubLog).toContain('RECORD_FLOW');
+        expect(stubLog).not.toContain('DEEP_LINK_FLOW');
       } finally {
         rmSync(workspace.workspaceDir, { recursive: true, force: true });
       }

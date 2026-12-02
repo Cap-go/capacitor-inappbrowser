@@ -20,7 +20,25 @@ esac
 
 flow_path=".maestro/visual-regression-assert.yaml"
 record_flow_path=".maestro/visual-regression-record.yaml"
+deep_link_flow_path=".maestro/deep-link-prevented-${platform}.yaml"
 
+# Suite mode runs the deep link prevented flow and the visual regression flow in ONE Maestro
+# invocation on the device that is already booted, so CI pays the simulator/emulator boot, the
+# app install and the Maestro driver start once instead of once per flow.
+# scripts/run-maestro-ci-suite.sh turns it on. The deep link flow runs first because the
+# Android flow expects the freshly started app; the visual flow relaunches the app itself.
+# Transitional: the current test.yml still has one job per flow. Its visual regression jobs run
+# the suite too, so the merged path is exercised on PR CI before the workflow merge lands.
+case "${GITHUB_JOB:-}" in
+  maestro_android_visual_regression | maestro_ios_visual_regression)
+    if [ "$mode" = "assert" ]; then
+      MAESTRO_CI_SUITE=1
+    fi
+    ;;
+esac
+suite_mode="${MAESTRO_CI_SUITE:-0}"
+
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 maestro_bin="${HOME}/.maestro/bin/maestro"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-${platform}-visual-regression.log"
@@ -78,8 +96,28 @@ run_flow() {
     rm -rf "$debug_dir"
     debug_args="--debug-output $debug_dir"
   fi
-  # shellcheck disable=SC2086
-  maestro_cmd test $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  if [ "$suite_mode" = "1" ]; then
+    if [ "$platform" = "android" ]; then
+      # The Android deep link flow does not launch the app itself; start it fresh so a retry
+      # never begins inside the browser a failed attempt left open.
+      sh "$script_dir/start-android-maestro-app.sh" "$app_id" "${app_id}/.MainActivity"
+    fi
+    suite_config="/tmp/maestro-${platform}-ci-suite-config.yaml"
+    {
+      echo "executionOrder:"
+      echo "  continueOnFailure: true"
+      echo "  flowsOrder:"
+      echo "    - $(basename "$deep_link_flow_path" .yaml)"
+      echo "    - $(basename "$flow_path" .yaml)"
+    } >"$suite_config"
+    echo "Maestro CI suite (${platform}): $deep_link_flow_path then $flow_path in one run"
+    # shellcheck disable=SC2086
+    maestro_cmd test $debug_args --config "$suite_config" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" \
+      "$deep_link_flow_path" "$flow_path" >"$log_file" 2>&1
+  else
+    # shellcheck disable=SC2086
+    maestro_cmd test $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  fi
   status=$?
   cat "$log_file"
   print_timeline
