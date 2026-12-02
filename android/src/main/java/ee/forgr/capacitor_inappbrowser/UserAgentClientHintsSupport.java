@@ -38,41 +38,56 @@ final class UserAgentClientHintsSupport {
     }
 
     /**
-     * Major version for the aligned browser brand, parsed from the custom UA (not WebView defaults).
+     * Full version for the aligned browser brand, parsed from the custom UA (not WebView defaults).
      */
-    static String clientHintBrandMajorVersionForUserAgent(String userAgent) {
+    static String clientHintBrandFullVersionForUserAgent(String userAgent) {
         if (userAgent == null || userAgent.isEmpty()) {
             return null;
         }
         if (retainsAndroidWebViewClientHints(userAgent)) {
             return null;
         }
-        String version = majorVersionAfterToken(userAgent, "EdgA/");
+        String version = versionAfterToken(userAgent, "EdgA/");
         if (version == null) {
-            version = majorVersionAfterToken(userAgent, "Edg/");
+            version = versionAfterToken(userAgent, "Edg/");
         }
         if (version == null) {
-            version = majorVersionAfterToken(userAgent, "Firefox/");
+            version = versionAfterToken(userAgent, "Firefox/");
         }
         if (version == null) {
-            version = majorVersionAfterToken(userAgent, "SamsungBrowser/");
+            version = versionAfterToken(userAgent, "SamsungBrowser/");
         }
         if (version == null) {
-            version = majorVersionAfterToken(userAgent, "CriOS/");
+            version = versionAfterToken(userAgent, "CriOS/");
         }
         if (version == null) {
-            version = majorVersionAfterToken(userAgent, "Chromium/");
+            version = versionAfterToken(userAgent, "Chromium/");
         }
         if (version == null) {
-            version = majorVersionAfterToken(userAgent, "Chrome/");
+            version = versionAfterToken(userAgent, "Chrome/");
         }
         if (version == null) {
-            version = majorVersionAfterToken(userAgent, "Version/");
+            version = versionAfterToken(userAgent, "Version/");
         }
         return version;
     }
 
-    private static String majorVersionAfterToken(String userAgent, String token) {
+    /**
+     * Major version for the aligned browser brand, parsed from the custom UA (not WebView defaults).
+     */
+    static String clientHintBrandMajorVersionForUserAgent(String userAgent) {
+        String fullVersion = clientHintBrandFullVersionForUserAgent(userAgent);
+        if (fullVersion == null) {
+            return null;
+        }
+        int dot = fullVersion.indexOf('.');
+        if (dot > 0) {
+            return fullVersion.substring(0, dot);
+        }
+        return fullVersion;
+    }
+
+    private static String versionAfterToken(String userAgent, String token) {
         int index = userAgent.indexOf(token);
         if (index < 0) {
             return null;
@@ -92,11 +107,6 @@ final class UserAgentClientHintsSupport {
         if (end == start) {
             return null;
         }
-        String full = userAgent.substring(start, end);
-        int dot = full.indexOf('.');
-        if (dot > 0) {
-            return full.substring(0, dot);
-        }
-        return full;
+        return userAgent.substring(start, end);
     }
 }

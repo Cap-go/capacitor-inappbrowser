@@ -77,22 +77,18 @@ public class UserAgentClientHintsSupportTest {
 
     @Test
     public void parsesSamsungBrowserMajorVersionFromUserAgent() {
-        assertEquals(
-            "25",
-            UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/143.0.0.0 Mobile Safari/537.36"
-            )
-        );
+        String ua =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/143.0.0.0 Mobile Safari/537.36";
+        assertEquals("25", UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(ua));
+        assertEquals("25.0", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
     }
 
     @Test
     public void parsesChromeMajorVersionFromUserAgent() {
-        assertEquals(
-            "131",
-            UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-            )
-        );
+        String ua =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+        assertEquals("131", UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(ua));
+        assertEquals("131.0.0.0", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
     }
 
     @Test

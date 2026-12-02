@@ -5331,6 +5331,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         try {
             UserAgentMetadata metadata = WebSettingsCompat.getUserAgentMetadata(settings);
             String clientHintMajorVersion = UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(userAgent);
+            String clientHintFullVersion = UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(userAgent);
             List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
             for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
                 if ("Android WebView".equals(brand.getBrand())) {
@@ -5338,6 +5339,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         .setBrand(clientHintBrand);
                     if (clientHintMajorVersion != null) {
                         brandBuilder.setMajorVersion(clientHintMajorVersion);
+                    }
+                    if (clientHintFullVersion != null) {
+                        brandBuilder.setFullVersion(clientHintFullVersion);
                     }
                     brand = brandBuilder.build();
                 }
