@@ -5,10 +5,9 @@ set -euo pipefail
 # scripts/boot-ios-simulator-ci.sh picks the simulator in the background; take its choice when the
 # workflow did not set one, and hand it to the later steps.
 if [ -z "${IOS_SIMULATOR_UDID:-}" ] && [ -f /tmp/ios-simulator-boot.started ]; then
-  waited=0
-  while [ ! -s /tmp/ios-simulator-udid ] && [ "$waited" -lt 75 ]; do
+  udid_wait_started=$SECONDS
+  while [ ! -s /tmp/ios-simulator-udid ] && [ $((SECONDS - udid_wait_started)) -lt 75 ]; do
     sleep 1
-    waited=$((waited + 1))
   done
   cat /tmp/ios-simulator-boot.log 2>/dev/null || true
   IOS_SIMULATOR_UDID="$(cat /tmp/ios-simulator-udid 2>/dev/null || true)"
@@ -81,16 +80,18 @@ log_phase "simctl boot"
 bootstatus_cap_seconds=75
 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1 &
 bootstatus_pid=$!
-waited=0
+# Measure wall time with bash's SECONDS, not by counting `sleep 1` rounds: on a VM busy with the
+# data migration 75 rounds ran for about 109s (PR run 46783137380, job
+# 143128477348).
+bootstatus_started=$SECONDS
 while kill -0 "$bootstatus_pid" 2>/dev/null; do
-  if [ "$waited" -ge "$bootstatus_cap_seconds" ]; then
+  if [ $((SECONDS - bootstatus_started)) -ge "$bootstatus_cap_seconds" ]; then
     pkill -KILL -P "$bootstatus_pid" 2>/dev/null || true
     kill -KILL "$bootstatus_pid" 2>/dev/null || true
     echo "Simulator bootstatus capped at ${bootstatus_cap_seconds}s; continuing for Maestro."
     break
   fi
   sleep 1
-  waited=$((waited + 1))
 done
 wait "$bootstatus_pid" 2>/dev/null || true
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
