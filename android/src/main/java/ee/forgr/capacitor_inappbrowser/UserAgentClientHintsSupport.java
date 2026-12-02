@@ -8,8 +8,15 @@ final class UserAgentClientHintsSupport {
 
     private UserAgentClientHintsSupport() {}
 
+    static boolean retainsAndroidWebViewClientHints(String userAgent) {
+        return userAgent != null && userAgent.contains("; wv)");
+    }
+
     static String clientHintBrandForUserAgent(String userAgent) {
         if (userAgent == null || userAgent.isEmpty()) {
+            return null;
+        }
+        if (retainsAndroidWebViewClientHints(userAgent)) {
             return null;
         }
         if (userAgent.contains("EdgA/") || userAgent.contains("Edg/")) {
@@ -28,5 +35,68 @@ final class UserAgentClientHintsSupport {
             return "Safari";
         }
         return null;
+    }
+
+    /**
+     * Major version for the aligned browser brand, parsed from the custom UA (not WebView defaults).
+     */
+    static String clientHintBrandMajorVersionForUserAgent(String userAgent) {
+        if (userAgent == null || userAgent.isEmpty()) {
+            return null;
+        }
+        if (retainsAndroidWebViewClientHints(userAgent)) {
+            return null;
+        }
+        String version = majorVersionAfterToken(userAgent, "EdgA/");
+        if (version == null) {
+            version = majorVersionAfterToken(userAgent, "Edg/");
+        }
+        if (version == null) {
+            version = majorVersionAfterToken(userAgent, "Firefox/");
+        }
+        if (version == null) {
+            version = majorVersionAfterToken(userAgent, "SamsungBrowser/");
+        }
+        if (version == null) {
+            version = majorVersionAfterToken(userAgent, "CriOS/");
+        }
+        if (version == null) {
+            version = majorVersionAfterToken(userAgent, "Chromium/");
+        }
+        if (version == null) {
+            version = majorVersionAfterToken(userAgent, "Chrome/");
+        }
+        if (version == null) {
+            version = majorVersionAfterToken(userAgent, "Version/");
+        }
+        return version;
+    }
+
+    private static String majorVersionAfterToken(String userAgent, String token) {
+        int index = userAgent.indexOf(token);
+        if (index < 0) {
+            return null;
+        }
+        int start = index + token.length();
+        int end = start;
+        while (end < userAgent.length()) {
+            char c = userAgent.charAt(end);
+            if (c == ' ' || c == ')') {
+                break;
+            }
+            if ((c < '0' || c > '9') && c != '.') {
+                break;
+            }
+            end++;
+        }
+        if (end == start) {
+            return null;
+        }
+        String full = userAgent.substring(start, end);
+        int dot = full.indexOf('.');
+        if (dot > 0) {
+            return full.substring(0, dot);
+        }
+        return full;
     }
 }

@@ -64,6 +64,38 @@ public class UserAgentClientHintsSupportTest {
     }
 
     @Test
+    public void leavesWebViewMarkedUserAgentsUnmapped() {
+        assertNull(
+            UserAgentClientHintsSupport.clientHintBrandForUserAgent(
+                "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36 MyApp/1.0"
+            )
+        );
+        assertNull(UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(
+            "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
+        ));
+    }
+
+    @Test
+    public void parsesSamsungBrowserMajorVersionFromUserAgent() {
+        assertEquals(
+            "25",
+            UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/143.0.0.0 Mobile Safari/537.36"
+            )
+        );
+    }
+
+    @Test
+    public void parsesChromeMajorVersionFromUserAgent() {
+        assertEquals(
+            "131",
+            UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+        );
+    }
+
+    @Test
     public void leavesUnknownUserAgentsUnmapped() {
         assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent("MyApp/1.0 (Capacitor)"));
         assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(null));

@@ -5330,18 +5330,20 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         WebSettings settings = _webView.getSettings();
         try {
             UserAgentMetadata metadata = WebSettingsCompat.getUserAgentMetadata(settings);
+            String clientHintMajorVersion = UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(userAgent);
             List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
             for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
                 if ("Android WebView".equals(brand.getBrand())) {
-                    brand = new UserAgentMetadata.BrandVersion.Builder(brand).setBrand(clientHintBrand).build();
+                    UserAgentMetadata.BrandVersion.Builder brandBuilder = new UserAgentMetadata.BrandVersion.Builder(brand)
+                        .setBrand(clientHintBrand);
+                    if (clientHintMajorVersion != null) {
+                        brandBuilder.setMajorVersion(clientHintMajorVersion);
+                    }
+                    brand = brandBuilder.build();
                 }
                 brands.add(brand);
             }
-            UserAgentMetadata aligned = new UserAgentMetadata.Builder()
-                .setBrandVersionList(brands)
-                .setMobile(metadata.isMobile())
-                .setPlatform(metadata.getPlatform())
-                .build();
+            UserAgentMetadata aligned = new UserAgentMetadata.Builder(metadata).setBrandVersionList(brands).build();
             WebSettingsCompat.setUserAgentMetadata(settings, aligned);
         } catch (Exception e) {
             Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
