@@ -88,6 +88,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewAssetLoader;
@@ -5310,6 +5311,31 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         String userAgent = resolveWebViewUserAgent();
         if (!TextUtils.isEmpty(userAgent)) {
             _webView.getSettings().setUserAgentString(userAgent);
+            alignUserAgentClientHints();
+        }
+    }
+
+    // WebView sends user agent client hints (Sec-CH-UA and related headers) on every request,
+    // including redirects, and setUserAgentString doesn't change them. They keep the "Android
+    // WebView" brand, so servers that read client hints see a different browser than the custom
+    // user agent names. Report the Chrome brand instead, which is what WebView is built on.
+    private void alignUserAgentClientHints() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            return;
+        }
+        WebSettings settings = _webView.getSettings();
+        try {
+            UserAgentMetadata metadata = WebSettingsCompat.getUserAgentMetadata(settings);
+            List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
+            for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
+                if ("Android WebView".equals(brand.getBrand())) {
+                    brand = new UserAgentMetadata.BrandVersion.Builder(brand).setBrand("Google Chrome").build();
+                }
+                brands.add(brand);
+            }
+            WebSettingsCompat.setUserAgentMetadata(settings, new UserAgentMetadata.Builder(metadata).setBrandVersionList(brands).build());
+        } catch (Exception e) {
+            Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
         }
     }
 
