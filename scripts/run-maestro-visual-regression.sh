@@ -84,6 +84,20 @@ print_timeline() {
   fi
 }
 
+# The current test.yml uploads maestro-artifacts but not the debug dir, so on a failed run keep
+# the screenshots and command logs where the upload finds them.
+keep_debug_output() {
+  if [ "$1" -eq 0 ] || [ ! -d "$debug_dir" ] || [ ! -d maestro-artifacts ]; then
+    return 0
+  fi
+  keep_dir="maestro-artifacts/maestro-debug-${platform}"
+  rm -rf "$keep_dir"
+  mkdir -p "$keep_dir"
+  find "$debug_dir" -maxdepth 6 -type f \( -name '*.png' -o -name 'commands-*.json' -o -name 'maestro.log' \) \
+    -exec cp {} "$keep_dir/" \; 2>/dev/null || true
+  echo "Kept Maestro debug output in $keep_dir"
+}
+
 run_flow() {
   set +e
   debug_args=""
@@ -116,6 +130,7 @@ run_flow() {
   status=$?
   cat "$log_file"
   print_timeline
+  keep_debug_output "$status"
   return "$status"
 }
 
