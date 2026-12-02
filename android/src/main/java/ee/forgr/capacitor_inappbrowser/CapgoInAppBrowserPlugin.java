@@ -83,7 +83,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     private final CustomTabsLifecycleSupport customTabsLifecycleSupport = new CustomTabsLifecycleSupport(CUSTOM_TABS_LIFECYCLE_EXECUTOR);
 
-    private final String pluginVersion = "8.6.17";
+    private final String pluginVersion = InAppBrowserPlugin.currentVersion();
 
     private boolean resolveClientCertificatePrompt(PluginCall call) {
         String mode = call.getString("clientCertificate");
