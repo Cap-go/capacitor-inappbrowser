@@ -19,6 +19,21 @@ if [ -z "${IOS_SIMULATOR_UDID:-}" ]; then
   echo "IOS_SIMULATOR_UDID is not set"
   exit 1
 fi
+# When the workflow picked an image simulator itself (no boot-ios-simulator-ci.sh), swap it for a
+# fresh device of the same type and runtime on CI, and hand the new UDID to the later steps.
+if [ "${CI:-}" = "true" ] && [ ! -f /tmp/ios-simulator-boot.started ]; then
+  # shellcheck source=scripts/ios-simulator-ci-lib.sh
+  . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ios-simulator-ci-lib.sh"
+  fresh_started_at="$(date +%s)"
+  fresh_udid="$(ios_ci_fresh_simulator "$IOS_SIMULATOR_UDID")"
+  if [ "$fresh_udid" != "$IOS_SIMULATOR_UDID" ]; then
+    echo "Created simulator $fresh_udid like $IOS_SIMULATOR_UDID in $(($(date +%s) - fresh_started_at))s"
+    IOS_SIMULATOR_UDID="$fresh_udid"
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >>"$GITHUB_ENV"
+    fi
+  fi
+fi
 
 app_bundle="${1:-}"
 if [ -z "$app_bundle" ]; then

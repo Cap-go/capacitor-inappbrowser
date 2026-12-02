@@ -7,6 +7,9 @@
 # (capped) and installs the app.
 set -euo pipefail
 
+# shellcheck source=scripts/ios-simulator-ci-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ios-simulator-ci-lib.sh"
+
 udid_file=/tmp/ios-simulator-udid
 boot_log=/tmp/ios-simulator-boot.log
 rm -f "$udid_file" "$udid_file.tmp"
@@ -23,6 +26,11 @@ touch /tmp/ios-simulator-boot.started /tmp/maestro-ios-warmup.started
   if [ -z "$udid" ]; then
     echo "No available iPhone simulator found"
     exit 1
+  fi
+  image_udid="$udid"
+  udid="$(ios_ci_fresh_simulator "$image_udid")"
+  if [ "$udid" != "$image_udid" ]; then
+    echo "Created simulator $udid like $image_udid: $(($(date +%s) - started_at))s"
   fi
   echo "$udid" >"$udid_file.tmp"
   mv "$udid_file.tmp" "$udid_file"
