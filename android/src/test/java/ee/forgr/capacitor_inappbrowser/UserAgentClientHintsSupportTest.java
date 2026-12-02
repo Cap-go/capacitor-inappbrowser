@@ -19,18 +19,13 @@ public class UserAgentClientHintsSupportTest {
 
     @Test
     public void mapsCriOsUserAgentsToChrome() {
-        assertEquals(
-            "Google Chrome",
-            UserAgentClientHintsSupport.clientHintBrandForUserAgent(
-                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
-            )
-        );
-        assertEquals(
-            "131.0.6778.73",
-            UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(
-                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
-            )
-        );
+        String ua =
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1";
+        assertEquals("Google Chrome", UserAgentClientHintsSupport.clientHintBrandForUserAgent(ua));
+        assertEquals("131.0.6778.73", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
+        assertEquals(true, UserAgentClientHintsSupport.shouldAlignChromiumEngineVersions(ua));
+        assertEquals("131.0.6778.73", UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(ua));
+        assertEquals("131", UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(ua));
     }
 
     @Test
@@ -124,6 +119,29 @@ public class UserAgentClientHintsSupportTest {
         assertEquals("25.0", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
         assertEquals("143", UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(ua));
         assertEquals("143.0.0.0", UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(ua));
+    }
+
+    @Test
+    public void alignsChromiumEngineFromChromiumTokenOnly() {
+        String ua = "Mozilla/5.0 Chromium/131.0.6778.73";
+        assertEquals("Google Chrome", UserAgentClientHintsSupport.clientHintBrandForUserAgent(ua));
+        assertEquals("131.0.6778.73", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
+        assertEquals(true, UserAgentClientHintsSupport.shouldAlignChromiumEngineVersions(ua));
+        assertEquals("131.0.6778.73", UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(ua));
+        assertEquals("131", UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(ua));
+        assertEquals(
+            true,
+            UserAgentClientHintsSupport.isClientHintBrandVersionTarget("Chromium", ua, "Google Chrome")
+        );
+    }
+
+    @Test
+    public void prefersChromeTokenOverChromiumForEngineVersion() {
+        String ua =
+            "Mozilla/5.0 Chromium/131.0.6778.73 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+        assertEquals("131.0.6778.73", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
+        assertEquals("143.0.0.0", UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(ua));
+        assertEquals("143", UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(ua));
     }
 
     @Test

@@ -13,7 +13,12 @@ final class UserAgentClientHintsSupport {
     }
 
     static boolean shouldAlignChromiumEngineVersions(String userAgent) {
-        return userAgent != null && userAgent.contains("Chrome/");
+        if (userAgent == null || retainsAndroidWebViewClientHints(userAgent)) {
+            return false;
+        }
+        return userAgent.contains("Chrome/")
+            || userAgent.contains("Chromium/")
+            || userAgent.contains("CriOS/");
     }
 
     static boolean isClientHintBrandVersionTarget(String metadataBrand, String userAgent, String clientHintBrand) {
@@ -114,13 +119,20 @@ final class UserAgentClientHintsSupport {
     }
 
     /**
-     * Chromium engine full version from the Chrome/ token when present (may differ from product version).
+     * Chromium engine full version from Chrome/, else Chromium/, else CriOS/ (may differ from product version).
      */
     static String chromiumEngineFullVersionFromUserAgent(String userAgent) {
         if (userAgent == null || userAgent.isEmpty() || retainsAndroidWebViewClientHints(userAgent)) {
             return null;
         }
-        return versionAfterToken(userAgent, "Chrome/");
+        String version = versionAfterToken(userAgent, "Chrome/");
+        if (version == null) {
+            version = versionAfterToken(userAgent, "Chromium/");
+        }
+        if (version == null) {
+            version = versionAfterToken(userAgent, "CriOS/");
+        }
+        return version;
     }
 
     /**
