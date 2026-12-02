@@ -14,6 +14,7 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
+/** Refs #806: unrestricted pages must close via the WebMessage bridge when available. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class JavascriptBridgeUnrestrictedCloseOrderingRobolectricTest {
