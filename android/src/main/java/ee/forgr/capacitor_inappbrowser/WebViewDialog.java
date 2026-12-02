@@ -5337,7 +5337,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 }
                 brands.add(brand);
             }
-            WebSettingsCompat.setUserAgentMetadata(settings, new UserAgentMetadata.Builder(metadata).setBrandVersionList(brands).build());
+            UserAgentMetadata aligned = new UserAgentMetadata.Builder()
+                .setBrandVersionList(brands)
+                .setMobile(metadata.isMobile())
+                .setPlatform(metadata.getPlatform())
+                .build();
+            WebSettingsCompat.setUserAgentMetadata(settings, aligned);
         } catch (Exception e) {
             Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
         }

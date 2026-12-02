@@ -38,6 +38,16 @@ public class UserAgentClientHintsSupportTest {
     }
 
     @Test
+    public void mapsSamsungBrowserUserAgentsBeforeChrome() {
+        assertEquals(
+            "Samsung Internet",
+            UserAgentClientHintsSupport.clientHintBrandForUserAgent(
+                "Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/143.0.0.0 Mobile Safari/537.36"
+            )
+        );
+    }
+
+    @Test
     public void mapsEdgeUserAgents() {
         assertEquals(
             "Microsoft Edge",

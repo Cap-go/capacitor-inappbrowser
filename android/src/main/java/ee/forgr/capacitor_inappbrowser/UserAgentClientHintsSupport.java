@@ -18,6 +18,9 @@ final class UserAgentClientHintsSupport {
         if (userAgent.contains("Firefox/")) {
             return "Firefox";
         }
+        if (userAgent.contains("SamsungBrowser/")) {
+            return "Samsung Internet";
+        }
         if (userAgent.contains("Chrome/") || userAgent.contains("CriOS/") || userAgent.contains("Chromium/")) {
             return "Google Chrome";
         }
