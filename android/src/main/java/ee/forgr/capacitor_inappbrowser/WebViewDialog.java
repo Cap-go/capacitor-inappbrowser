@@ -5311,15 +5311,19 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         String userAgent = resolveWebViewUserAgent();
         if (!TextUtils.isEmpty(userAgent)) {
             _webView.getSettings().setUserAgentString(userAgent);
-            alignUserAgentClientHints();
+            alignUserAgentClientHints(userAgent);
         }
     }
 
     // WebView sends user agent client hints (Sec-CH-UA and related headers) on every request,
     // including redirects, and setUserAgentString doesn't change them. They keep the "Android
     // WebView" brand, so servers that read client hints see a different browser than the custom
-    // user agent names. Report the Chrome brand instead, which is what WebView is built on.
-    private void alignUserAgentClientHints() {
+    // user agent names. When the custom UA matches a known browser, align the WebView brand entry.
+    private void alignUserAgentClientHints(String userAgent) {
+        String clientHintBrand = UserAgentClientHintsSupport.clientHintBrandForUserAgent(userAgent);
+        if (clientHintBrand == null) {
+            return;
+        }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
             return;
         }
@@ -5329,7 +5333,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
             for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
                 if ("Android WebView".equals(brand.getBrand())) {
-                    brand = new UserAgentMetadata.BrandVersion.Builder(brand).setBrand("Google Chrome").build();
+                    brand = new UserAgentMetadata.BrandVersion.Builder(brand).setBrand(clientHintBrand).build();
                 }
                 brands.add(brand);
             }

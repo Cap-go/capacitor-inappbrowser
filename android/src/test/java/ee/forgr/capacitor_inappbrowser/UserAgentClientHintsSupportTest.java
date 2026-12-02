@@ -1,0 +1,56 @@
+package ee.forgr.capacitor_inappbrowser;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+import org.junit.Test;
+
+public class UserAgentClientHintsSupportTest {
+
+    @Test
+    public void mapsChromeUserAgents() {
+        assertEquals(
+            "Google Chrome",
+            UserAgentClientHintsSupport.clientHintBrandForUserAgent(
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+        );
+    }
+
+    @Test
+    public void mapsFirefoxUserAgents() {
+        assertEquals(
+            "Firefox",
+            UserAgentClientHintsSupport.clientHintBrandForUserAgent(
+                "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0"
+            )
+        );
+    }
+
+    @Test
+    public void mapsSafariUserAgentsWithoutChromeToken() {
+        assertEquals(
+            "Safari",
+            UserAgentClientHintsSupport.clientHintBrandForUserAgent(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+            )
+        );
+    }
+
+    @Test
+    public void mapsEdgeUserAgents() {
+        assertEquals(
+            "Microsoft Edge",
+            UserAgentClientHintsSupport.clientHintBrandForUserAgent(
+                "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 Edg/131.0.0.0"
+            )
+        );
+    }
+
+    @Test
+    public void leavesUnknownUserAgentsUnmapped() {
+        assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent("MyApp/1.0 (Capacitor)"));
+        assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(null));
+        assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(""));
+    }
+}
