@@ -5332,18 +5332,27 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             UserAgentMetadata metadata = WebSettingsCompat.getUserAgentMetadata(settings);
             String clientHintMajorVersion = UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(userAgent);
             String clientHintFullVersion = UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(userAgent);
+            String chromiumMajorVersion = UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(userAgent);
+            String chromiumFullVersion = UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(userAgent);
             List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
             for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
-                if (UserAgentClientHintsSupport.isClientHintBrandVersionTarget(brand.getBrand(), clientHintBrand)) {
+                if (UserAgentClientHintsSupport.isClientHintBrandVersionTarget(brand.getBrand(), userAgent, clientHintBrand)) {
                     UserAgentMetadata.BrandVersion.Builder brandBuilder = new UserAgentMetadata.BrandVersion.Builder(brand);
                     if ("Android WebView".equals(brand.getBrand())) {
                         brandBuilder.setBrand(clientHintBrand);
-                    }
-                    if (clientHintMajorVersion != null) {
-                        brandBuilder.setMajorVersion(clientHintMajorVersion);
-                    }
-                    if (clientHintFullVersion != null) {
-                        brandBuilder.setFullVersion(clientHintFullVersion);
+                        if (clientHintMajorVersion != null) {
+                            brandBuilder.setMajorVersion(clientHintMajorVersion);
+                        }
+                        if (clientHintFullVersion != null) {
+                            brandBuilder.setFullVersion(clientHintFullVersion);
+                        }
+                    } else if ("Chromium".equals(brand.getBrand())) {
+                        if (chromiumMajorVersion != null) {
+                            brandBuilder.setMajorVersion(chromiumMajorVersion);
+                        }
+                        if (chromiumFullVersion != null) {
+                            brandBuilder.setFullVersion(chromiumFullVersion);
+                        }
                     }
                     brand = brandBuilder.build();
                 }

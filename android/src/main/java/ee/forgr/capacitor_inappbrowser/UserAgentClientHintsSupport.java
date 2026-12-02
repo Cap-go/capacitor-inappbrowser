@@ -12,15 +12,18 @@ final class UserAgentClientHintsSupport {
         return userAgent != null && userAgent.contains("; wv)");
     }
 
-    static boolean shouldAlignChromiumEngineVersions(String clientHintBrand) {
-        return "Google Chrome".equals(clientHintBrand);
+    static boolean shouldAlignChromiumEngineVersions(String userAgent) {
+        return userAgent != null && userAgent.contains("Chrome/");
     }
 
-    static boolean isClientHintBrandVersionTarget(String metadataBrand, String clientHintBrand) {
+    static boolean isClientHintBrandVersionTarget(String metadataBrand, String userAgent, String clientHintBrand) {
+        if (clientHintBrand == null) {
+            return false;
+        }
         if ("Android WebView".equals(metadataBrand)) {
             return true;
         }
-        return shouldAlignChromiumEngineVersions(clientHintBrand) && "Chromium".equals(metadataBrand);
+        return "Chromium".equals(metadataBrand) && shouldAlignChromiumEngineVersions(userAgent);
     }
 
     static String clientHintBrandForUserAgent(String userAgent) {
@@ -33,13 +36,28 @@ final class UserAgentClientHintsSupport {
         if (userAgent.contains("EdgA/") || userAgent.contains("Edg/")) {
             return "Microsoft Edge";
         }
+        if (userAgent.contains("EdgiOS/")) {
+            return "Microsoft Edge";
+        }
+        if (userAgent.contains("FxiOS/")) {
+            return "Firefox";
+        }
         if (userAgent.contains("Firefox/")) {
             return "Firefox";
         }
         if (userAgent.contains("SamsungBrowser/")) {
             return "Samsung Internet";
         }
-        if (userAgent.contains("Chrome/") || userAgent.contains("CriOS/") || userAgent.contains("Chromium/")) {
+        if (userAgent.contains("OPR/") || userAgent.contains("Opera/")) {
+            return "Opera";
+        }
+        if (userAgent.contains("CriOS/")) {
+            return "Google Chrome";
+        }
+        if (userAgent.contains("Chromium/")) {
+            return "Google Chrome";
+        }
+        if (userAgent.contains("Chrome/")) {
             return "Google Chrome";
         }
         if (userAgent.contains("Safari/")) {
@@ -63,10 +81,22 @@ final class UserAgentClientHintsSupport {
             version = versionAfterToken(userAgent, "Edg/");
         }
         if (version == null) {
+            version = versionAfterToken(userAgent, "EdgiOS/");
+        }
+        if (version == null) {
+            version = versionAfterToken(userAgent, "FxiOS/");
+        }
+        if (version == null) {
             version = versionAfterToken(userAgent, "Firefox/");
         }
         if (version == null) {
             version = versionAfterToken(userAgent, "SamsungBrowser/");
+        }
+        if (version == null) {
+            version = versionAfterToken(userAgent, "OPR/");
+        }
+        if (version == null) {
+            version = versionAfterToken(userAgent, "Opera/");
         }
         if (version == null) {
             version = versionAfterToken(userAgent, "CriOS/");
@@ -84,10 +114,27 @@ final class UserAgentClientHintsSupport {
     }
 
     /**
+     * Chromium engine full version from the Chrome/ token when present (may differ from product version).
+     */
+    static String chromiumEngineFullVersionFromUserAgent(String userAgent) {
+        if (userAgent == null || userAgent.isEmpty() || retainsAndroidWebViewClientHints(userAgent)) {
+            return null;
+        }
+        return versionAfterToken(userAgent, "Chrome/");
+    }
+
+    /**
      * Major version for the aligned browser brand, parsed from the custom UA (not WebView defaults).
      */
     static String clientHintBrandMajorVersionForUserAgent(String userAgent) {
-        String fullVersion = clientHintBrandFullVersionForUserAgent(userAgent);
+        return majorVersionFromFull(clientHintBrandFullVersionForUserAgent(userAgent));
+    }
+
+    static String chromiumEngineMajorVersionFromUserAgent(String userAgent) {
+        return majorVersionFromFull(chromiumEngineFullVersionFromUserAgent(userAgent));
+    }
+
+    private static String majorVersionFromFull(String fullVersion) {
         if (fullVersion == null) {
             return null;
         }
