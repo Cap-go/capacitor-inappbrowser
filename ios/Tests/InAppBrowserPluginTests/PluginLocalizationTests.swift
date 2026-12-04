@@ -32,14 +32,37 @@ final class PluginLocalizationTests: XCTestCase {
         XCTAssertEqual(PluginLocalization.string("Not a key", bundle: english, appBundle: english), "Not a key")
     }
 
-    func testHostAppLocalizableOverridesThePluginTable() throws {
+    private func appBundle(_ strings: String) throws -> Bundle {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("iab-l10n-\(UUID().uuidString).bundle")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try "\"Close\" = \"Dismiss\";\n".write(to: directory.appendingPathComponent("Localizable.strings"), atomically: true, encoding: .utf8)
-        let appBundle = try XCTUnwrap(Bundle(path: directory.path))
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        try strings.write(to: directory.appendingPathComponent("Localizable.strings"), atomically: true, encoding: .utf8)
+        return try XCTUnwrap(Bundle(path: directory.path))
+    }
 
-        XCTAssertEqual(PluginLocalization.string("Close", bundle: try localizedBundle("fr"), appBundle: appBundle), "Dismiss")
-        XCTAssertEqual(PluginLocalization.string("Back", bundle: try localizedBundle("fr"), appBundle: appBundle), "Retour")
+    func testNamespacedHostKeyOverridesThePluginTable() throws {
+        let app = try appBundle("\"InAppBrowser.Close\" = \"Dismiss\";\n")
+        let french = try localizedBundle("fr")
+        XCTAssertEqual(PluginLocalization.string("Close", bundle: french, appBundle: app), "Dismiss")
+        XCTAssertEqual(PluginLocalization.string("Back", bundle: french, appBundle: app), "Retour")
+    }
+
+    func testUnrelatedHostStringsDoNotLeakIntoLabels() throws {
+        let app = try appBundle("\"Share\" = \"Action\";\n\"Close\" = \"Clôture\";\n")
+        let french = try localizedBundle("fr")
+        XCTAssertEqual(PluginLocalization.string("Share", bundle: french, appBundle: app), "Partager")
+        XCTAssertEqual(PluginLocalization.string("Close", bundle: french, appBundle: app), "Fermer")
+    }
+
+    func testHostOverrideEqualToTheKeyIsPreserved() throws {
+        let app = try appBundle("\"InAppBrowser.Close\" = \"InAppBrowser.Close\";\n\"Exit fullscreen\" = \"Exit fullscreen\";\n")
+        let french = try localizedBundle("fr")
+        XCTAssertEqual(PluginLocalization.string("Close", bundle: french, appBundle: app), "InAppBrowser.Close")
+        XCTAssertEqual(PluginLocalization.string("Exit fullscreen", bundle: french, appBundle: app), "Exit fullscreen")
+    }
+
+    func testLegacyPlainFullscreenKeysStillOverride() throws {
+        let app = try appBundle("\"Exit fullscreen\" = \"Sortir\";\n")
+        XCTAssertEqual(PluginLocalization.string("Exit fullscreen", bundle: try localizedBundle("fr"), appBundle: app), "Sortir")
     }
 }

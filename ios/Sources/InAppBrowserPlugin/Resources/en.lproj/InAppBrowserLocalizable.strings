@@ -1,4 +1,4 @@
-/* In-app browser accessibility labels. Apps can override any key in their own Localizable.strings. */
+/* In-app browser accessibility labels. Apps can override a key by defining "InAppBrowser.<key>" in their own Localizable.strings. */
 "Back" = "Back";
 "Forward" = "Forward";
 "Reload" = "Reload";
