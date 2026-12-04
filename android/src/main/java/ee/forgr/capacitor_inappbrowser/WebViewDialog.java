@@ -6336,11 +6336,18 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         ImageButton shareButton = _toolbar.findViewById(R.id.shareButton);
         ImageButton buttonNearDoneView = _toolbar.findViewById(R.id.buttonNearDone);
 
-        // Set button backgrounds
-        backButton.setBackgroundColor(backgroundColor);
-        forwardButton.setBackgroundColor(backgroundColor);
-        closeButton.setBackgroundColor(backgroundColor);
-        reloadButton.setBackgroundColor(backgroundColor);
+        // Borderless ripples keep the toolbar color visible at rest and give every button a pressed state
+        int rippleRadius = (int) getPixels(ToolbarButtonFeedbackSupport.RIPPLE_RADIUS_DP);
+        for (ImageButton button : new ImageButton[] {
+            backButton,
+            forwardButton,
+            closeButton,
+            reloadButton,
+            shareButton,
+            buttonNearDoneView
+        }) {
+            button.setBackground(ToolbarButtonFeedbackSupport.borderlessRipple(iconColor, rippleRadius));
+        }
 
         // Apply tint colors to buttons
         backButton.setColorFilter(iconColor);
