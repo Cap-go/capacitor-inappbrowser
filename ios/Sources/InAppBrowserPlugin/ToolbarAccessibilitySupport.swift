@@ -17,17 +17,17 @@ enum ToolbarAccessibilitySupport {
         var label: String {
             switch self {
             case .back:
-                return NSLocalizedString("Back", comment: "In-app browser toolbar back button")
+                return PluginLocalization.string("Back")
             case .forward:
-                return NSLocalizedString("Forward", comment: "In-app browser toolbar forward button")
+                return PluginLocalization.string("Forward")
             case .reload:
-                return NSLocalizedString("Reload", comment: "In-app browser toolbar reload button")
+                return PluginLocalization.string("Reload")
             case .stop:
-                return NSLocalizedString("Stop", comment: "In-app browser toolbar stop loading button")
+                return PluginLocalization.string("Stop")
             case .share:
-                return NSLocalizedString("Share", comment: "In-app browser toolbar share button")
+                return PluginLocalization.string("Share")
             case .close:
-                return NSLocalizedString("Close", comment: "In-app browser toolbar close button")
+                return PluginLocalization.string("Close")
             }
         }
 

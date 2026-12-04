@@ -1,0 +1,9 @@
+/* In-app browser accessibility labels. Apps can override any key in their own Localizable.strings. */
+"Back" = "Zurück";
+"Forward" = "Vor";
+"Reload" = "Neu laden";
+"Stop" = "Stopp";
+"Share" = "Teilen";
+"Close" = "Schließen";
+"Exit fullscreen" = "Vollbildmodus beenden";
+"Restores the browser controls" = "Stellt die Browser-Steuerelemente wieder her";
