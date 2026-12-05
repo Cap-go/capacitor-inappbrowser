@@ -1539,6 +1539,9 @@ export interface OpenWebViewOptions {
    * If false, the webView will extend behind the status bar for true full-screen immersive content.
    * When true (default), respects the safe area at the top of the screen.
    * Works independently of toolbarType - use for full-screen video players, games, or immersive web apps.
+   * On iOS it also covers the side safe areas (a landscape notch, or the side status bar of devices with a
+   * vertical bar such as the iPhone Duo): when true the webView stays inside them and
+   * `--safe-area-inset-left/right` are 0; when false the webView runs edge to edge and those variables carry the insets.
    * On Android, when a toolbar is visible the toolbar itself provides that safe area; with
    * `toolbarType: 'blank'` on Android 15+ the status bar inset is applied to the webView instead.
    * @since 8.2.0
