@@ -17,6 +17,8 @@ import { attachKeyboardRegressionHarness } from './keyboard-regression.js';
 import { attachVisualRegressionHarness } from './visual-regression.js';
 import { attachFeatureSmokeHarness } from './feature-smoke.js';
 import { attachDeepLinkPreventedRegressionHarness } from './deep-link-prevented-regression.js';
+import { attachDownloadPreviewRegressionHarness } from './download-preview-regression.js';
+import { attachDownloadFailureRegressionHarness } from './download-failure-regression.js';
 import { setupFullscreenDemo } from './fullscreen-demo.js';
 import { url as configuredTestWebappUrl } from './url.js';
 import { openQaToolsPanel } from './qa-tools.js';
@@ -419,6 +421,8 @@ window.customElements.define(
       attachVisualRegressionHarness();
       attachFeatureSmokeHarness();
       attachDeepLinkPreventedRegressionHarness();
+      attachDownloadPreviewRegressionHarness();
+      attachDownloadFailureRegressionHarness();
 
       // Helper function to validate URL
       function isValidUrl(string) {
