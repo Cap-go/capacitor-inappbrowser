@@ -74,6 +74,11 @@ window.customElements.define(
         background: linear-gradient(160deg, var(--brand) 0%, var(--brand-strong) 100%);
         color: #fff;
       }
+      .app-header-inner {
+        /* Same width as the cards in main, so the header lines up on wide, unfolded screens. */
+        max-width: 696px;
+        margin: 0 auto;
+      }
       .app-header h1 {
         margin: 0;
         font-size: 1.35rem;
@@ -229,13 +234,15 @@ window.customElements.define(
     </style>
     <div>
       <header class="app-header">
-        <h1>InAppBrowser Test App</h1>
-        <p>Try common plugin flows on device or web. Maestro regression controls live in QA tools at the bottom of the page.</p>
-        <div class="chip-row">
-          <span class="chip">openWebView</span>
-          <span class="chip">toolbar options</span>
-          <span class="chip">downloads</span>
-          <span class="chip">messaging</span>
+        <div class="app-header-inner">
+          <h1>InAppBrowser Test App</h1>
+          <p>Try common plugin flows on device or web. Maestro regression controls live in the QA tools panel above.</p>
+          <div class="chip-row">
+            <span class="chip">openWebView</span>
+            <span class="chip">toolbar options</span>
+            <span class="chip">downloads</span>
+            <span class="chip">messaging</span>
+          </div>
         </div>
       </header>
       <main>
@@ -264,6 +271,7 @@ window.customElements.define(
               <option value="blank">Blank (no toolbar)</option>
             </select>
             <label class="check"><input type="checkbox" id="native-navigation-gestures-toggle" checked /><span>Native navigation gestures (swipe)</span></label>
+            <label class="check"><input type="checkbox" id="close-confirm-toggle" /><span>Ask for confirmation before closing</span></label>
             <div class="button-row">
               <button type="button" class="button" id="open-custom-url">Open custom URL</button>
             </div>
@@ -953,6 +961,7 @@ window.customElements.define(
           const spoofUserAgent = spoofUserAgentToggle.checked;
           const toolbarType = toolbarTypeSelect.value;
           const nativeNavigationGestures = nativeNavigationGesturesToggle.checked;
+          const closeConfirm = self.shadowRoot.querySelector('#close-confirm-toggle').checked;
 
           if (!url) {
             alert('Please enter a URL');
@@ -1079,7 +1088,19 @@ window.customElements.define(
             preventDeeplink: preventDeeplink,
             enableGooglePaySupport: enableGooglePay,
             activeNativeNavigationForWebview: nativeNavigationGestures,
-            buttonNearDone: {
+          };
+
+          if (closeConfirm) {
+            options.closeModal = true;
+            options.closeModalTitle = 'Close this page?';
+            options.closeModalDescription = 'You will leave the in-app browser and return to the demo.';
+            options.closeModalOk = 'Close';
+            options.closeModalCancel = 'Stay';
+          }
+
+          // buttonNearDone is only supported by the compact toolbar; the plugin rejects it for the others.
+          if (toolbarType === 'compact') {
+            options.buttonNearDone = {
               ios: {
                 iconType: 'sf-symbol',
                 icon: 'eye.slash',
@@ -1090,8 +1111,8 @@ window.customElements.define(
                 width: 24,
                 height: 24,
               },
-            },
-          };
+            };
+          }
 
           if (spoofUserAgent) {
             options.headers = {

@@ -332,6 +332,23 @@ enum WebViewSafeAreaLayoutSupport {
         enabledSafeTopMargin ? safeAreaTopInset : 0
     }
 
+    /// The side safe-area insets (a landscape notch, or the iOS 27.1 vertical status bar on the
+    /// iPhone Duo) belong to the status bar, so they follow `enabledSafeTopMargin`: when it is on,
+    /// the web view is laid out inside them and the page needs no extra side padding.
+    static func cssHorizontalInset(enabledSafeTopMargin: Bool, safeAreaInset: CGFloat) -> CGFloat {
+        enabledSafeTopMargin ? 0 : safeAreaInset
+    }
+
+    static func horizontalAnchors(
+        in view: UIView,
+        enabledSafeTopMargin: Bool
+    ) -> (leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor) {
+        if enabledSafeTopMargin {
+            return (view.safeAreaLayoutGuide.leadingAnchor, view.safeAreaLayoutGuide.trailingAnchor)
+        }
+        return (view.leadingAnchor, view.trailingAnchor)
+    }
+
     static func safeAreaCssVariablesScript(top: CGFloat, bottom: CGFloat, left: CGFloat, right: CGFloat) -> String {
         let topValue = Int(top.rounded())
         let bottomValue = Int(bottom.rounded())
@@ -1688,11 +1705,19 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 }
             }
         }
+        applyVerticalBarItemTint()
         updateTitleAppearance()
     }
 
     override open func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+
+        if let previousTraitCollection,
+           VerticalBarSupport.isActive(in: previousTraitCollection) != VerticalBarSupport.isActive(in: traitCollection) {
+            // Entering or leaving the vertical bar (for example on a fold or rotation): reset
+            // the toolbar tint, then adapt it again if the items now float over the page.
+            updateButtonTintColors()
+        }
 
         // Update colors when appearance changes
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
@@ -1850,8 +1875,14 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             enabledSafeBottomMargin: enabledSafeBottomMargin,
             safeAreaBottomInset: rawSafeAreaBottomInset
         )
-        let leftInset = view.safeAreaInsets.left
-        let rightInset = view.safeAreaInsets.right
+        let leftInset = WebViewSafeAreaLayoutSupport.cssHorizontalInset(
+            enabledSafeTopMargin: enabledSafeTopMargin,
+            safeAreaInset: view.safeAreaInsets.left
+        )
+        let rightInset = WebViewSafeAreaLayoutSupport.cssHorizontalInset(
+            enabledSafeTopMargin: enabledSafeTopMargin,
+            safeAreaInset: view.safeAreaInsets.right
+        )
 
         let roundedInsets = InjectedSafeAreaInsets(
             top: Int(topInset.rounded()),
@@ -2409,11 +2440,15 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         if !self.enabledSafeTopMargin {
             topAnchor = self.view.topAnchor
         }
+        let horizontalAnchors = WebViewSafeAreaLayoutSupport.horizontalAnchors(
+            in: self.view,
+            enabledSafeTopMargin: self.enabledSafeTopMargin
+        )
 
         NSLayoutConstraint.activate([
             webView.topAnchor.constraint(equalTo: topAnchor),
-            webView.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+            webView.leadingAnchor.constraint(equalTo: horizontalAnchors.leading),
+            webView.trailingAnchor.constraint(equalTo: horizontalAnchors.trailing),
             webView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
@@ -4127,16 +4162,23 @@ extension WKWebViewController: WKNavigationDelegate {
         guard let webView = self.webView else { return }
         guard webView.superview === self.view else { return }
 
-        // Find and deactivate the existing top constraint
-        let existingTopConstraints = self.view.constraints.filter {
-            ($0.firstItem as? WKWebView) == webView && $0.firstAttribute == .top
+        // Find and deactivate the existing top and side constraints
+        let existingConstraints = self.view.constraints.filter {
+            ($0.firstItem as? WKWebView) == webView &&
+                [.top, .leading, .trailing].contains($0.firstAttribute)
         }
-        NSLayoutConstraint.deactivate(existingTopConstraints)
+        NSLayoutConstraint.deactivate(existingConstraints)
 
-        // Create new top constraint based on enabled value
+        // Create new constraints based on enabled value
         let topAnchor = enabled ? self.view.safeAreaLayoutGuide.topAnchor : self.view.topAnchor
+        let horizontalAnchors = WebViewSafeAreaLayoutSupport.horizontalAnchors(
+            in: self.view,
+            enabledSafeTopMargin: enabled
+        )
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: topAnchor)
+            webView.topAnchor.constraint(equalTo: topAnchor),
+            webView.leadingAnchor.constraint(equalTo: horizontalAnchors.leading),
+            webView.trailingAnchor.constraint(equalTo: horizontalAnchors.trailing)
         ])
         self.view.layoutIfNeeded()
         syncWebViewSafeAreaLayout()

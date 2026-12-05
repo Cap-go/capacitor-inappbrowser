@@ -245,6 +245,43 @@ final class InAppBrowserPluginTests: XCTestCase {
         )
     }
 
+    func testSafeAreaLayoutKeepsSideInsetsOutOfThePageWithSafeTopMargin() {
+        // The web view is laid out inside the side safe area, so the page gets no extra padding.
+        XCTAssertEqual(
+            WebViewSafeAreaLayoutSupport.cssHorizontalInset(enabledSafeTopMargin: true, safeAreaInset: 84),
+            0
+        )
+        // Edge to edge: the page sits under the side bar and must pad itself.
+        XCTAssertEqual(
+            WebViewSafeAreaLayoutSupport.cssHorizontalInset(enabledSafeTopMargin: false, safeAreaInset: 84),
+            84
+        )
+    }
+
+    func testSafeAreaLayoutPinsWebViewToSideSafeAreaWithSafeTopMargin() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        let view = UIView(frame: window.bounds)
+        window.addSubview(view)
+
+        let safe = WebViewSafeAreaLayoutSupport.horizontalAnchors(in: view, enabledSafeTopMargin: true)
+        XCTAssertTrue(safe.leading === view.safeAreaLayoutGuide.leadingAnchor)
+        XCTAssertTrue(safe.trailing === view.safeAreaLayoutGuide.trailingAnchor)
+
+        let edgeToEdge = WebViewSafeAreaLayoutSupport.horizontalAnchors(in: view, enabledSafeTopMargin: false)
+        XCTAssertTrue(edgeToEdge.leading === view.leadingAnchor)
+        XCTAssertTrue(edgeToEdge.trailing === view.trailingAnchor)
+    }
+
+    func testVerticalBarItemTintUsesAdaptiveLabelColor() {
+        XCTAssertEqual(VerticalBarSupport.barItemTint(configured: .white, verticalBarActive: true), .label)
+        XCTAssertEqual(VerticalBarSupport.barItemTint(configured: .white, verticalBarActive: false), .white)
+        XCTAssertNil(VerticalBarSupport.barItemTint(configured: nil, verticalBarActive: false))
+    }
+
+    func testVerticalBarIsInactiveForUnspecifiedTraits() {
+        XCTAssertFalse(VerticalBarSupport.isActive(in: UITraitCollection()))
+    }
+
     func testSafeAreaLayoutRecoversRawSystemBottomInset() {
         XCTAssertEqual(
             WebViewSafeAreaLayoutSupport.rawSystemBottomInset(
