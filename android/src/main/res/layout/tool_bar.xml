@@ -15,10 +15,11 @@
 		android:layout_gravity="start"
 		android:background="#eeeeef"
 		android:contentDescription="@string/close_button"
-		android:minWidth="38dp"
-		android:minHeight="38dp"
+		android:tooltipText="@string/close_button"
+		android:minWidth="48dp"
+		android:minHeight="48dp"
 		android:src="@drawable/ic_clear_24px"
-		android:translationX="-8dp" />
+		android:translationX="-12dp" />
 
     <ImageButton
         android:id="@+id/buttonNearDone"
@@ -37,8 +38,10 @@
         android:layout_height="wrap_content"
         android:layout_gravity="end"
         android:background="#eeeeef"
-        android:paddingRight="10dp"
         android:contentDescription="@string/reload_button"
+        android:tooltipText="@string/reload_button"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
         android:src="@drawable/ic_refresh"
         android:visibility="gone" />
 
@@ -48,9 +51,8 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
         android:text="@string/title"
-        android:maxLines="5"
+        android:maxLines="1"
         android:ellipsize="end"
-        android:singleLine="false"
         android:textColor="#262626" />
 
     <ImageButton
@@ -61,6 +63,7 @@
         android:layout_marginEnd="8dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/share_button"
+        android:tooltipText="@string/share_button"
         android:padding="12dp"
         android:src="@drawable/ic_share"
         android:visibility="gone" />
@@ -72,7 +75,9 @@
         android:layout_gravity="end"
         android:background="#eeeeef"
         android:contentDescription="@string/forward_button"
-        android:paddingRight="10dp"
+        android:tooltipText="@string/forward_button"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
         android:src="@drawable/arrow_forward_disabled" />
 
     <ImageButton
@@ -82,6 +87,8 @@
         android:layout_gravity="end"
         android:background="#eeeeef"
         android:contentDescription="@string/back_button"
-        android:paddingRight="10dp"
+        android:tooltipText="@string/back_button"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
         android:src="@drawable/arrow_back_disabled" />
 </android.widget.Toolbar>

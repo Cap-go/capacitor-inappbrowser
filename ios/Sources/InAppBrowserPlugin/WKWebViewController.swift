@@ -1498,7 +1498,6 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             if let tintColor = self.tintColor ?? self.navigationController?.navigationBar.tintColor {
                 button.tintColor = tintColor
             }
-
             print("[DEBUG] Created activity button with custom image")
             return button
         } else {
@@ -1511,7 +1510,6 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             if let tintColor = self.tintColor ?? self.navigationController?.navigationBar.tintColor {
                 button.tintColor = tintColor
             }
-
             print("[DEBUG] Created activity button with system action icon")
             return button
         }
@@ -2676,18 +2674,8 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 guard let estimatedProgress = self.webView?.estimatedProgress else {
                     return
                 }
-                self.progressView?.alpha = 1
-                self.progressView?.setProgress(Float(estimatedProgress), animated: true)
+                self.updateProgressView(estimatedProgress: Float(estimatedProgress))
                 self.emit("browserPageLoadProgress", data: ["progress": estimatedProgress])
-
-                if estimatedProgress >= 1.0 {
-                    UIView.animate(withDuration: 0.3, delay: 0.3, options: .curveEaseOut, animations: {
-                        self.progressView?.alpha = 0
-                    }, completion: {
-                        _ in
-                        self.progressView?.setProgress(0, animated: false)
-                    })
-                }
             }
         case titleKeyPath?:
             if self.hasDynamicTitle {
@@ -2891,14 +2879,64 @@ fileprivate extension WKWebViewController {
         //        updateProgressViewFrame()
     }
 
-    func setUpConstraints() {
-        if !(self.navigationController?.navigationBar.isHidden)! {
-            self.progressView?.frame.origin.y = CGFloat((self.navigationController?.navigationBar.frame.height)!)
-            self.navigationController?.navigationBar.addSubview(self.progressView!)
+    /// Advances the progress bar and fades it out once the page finishes loading.
+    /// A load that starts while the bar is hidden or still fading cancels the fade and restarts
+    /// from zero, so the bar never animates backwards or gets reset to zero mid-load.
+    func updateProgressView(estimatedProgress: Float) {
+        guard let progressView = progressView else {
+            return
         }
+        if ProgressBarFadeSupport.shouldRestart(estimatedProgress: estimatedProgress, currentAlpha: progressView.alpha) {
+            progressView.layer.removeAllAnimations()
+            progressView.setProgress(0, animated: false)
+            progressView.alpha = 1
+        }
+        progressView.setProgress(estimatedProgress, animated: true)
+
+        guard estimatedProgress >= 1 else {
+            return
+        }
+        UIView.animate(
+            withDuration: ProgressBarFadeSupport.fadeOutDuration,
+            delay: ProgressBarFadeSupport.fadeOutDelay,
+            options: [.curveEaseOut, .beginFromCurrentState],
+            animations: {
+                progressView.alpha = 0
+            },
+            completion: { finished in
+                // An interrupted fade means a new load took over the bar; leave its progress alone.
+                guard finished else {
+                    return
+                }
+                progressView.setProgress(0, animated: false)
+            }
+        )
+    }
+
+    func setUpConstraints() {
+        guard let navigationBar = self.navigationController?.navigationBar, !navigationBar.isHidden, let progressView = self.progressView else {
+            return
+        }
+        // UIProgressView starts with a small default width; span the bar's full width and track
+        // its size so the progress reads edge to edge in every orientation.
+        progressView.frame = ProgressBarFadeSupport.frame(below: navigationBar.bounds, height: progressView.frame.height)
+        progressView.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+        navigationBar.addSubview(progressView)
+    }
+
+    /// Tags the toolbar buttons for UI tests and VoiceOver. Only caller-supplied images get a spoken
+    /// label; system items and SF Symbols keep the localized label UIKit provides.
+    func applyToolbarAccessibility() {
+        ToolbarAccessibilitySupport.apply(.back, to: backBarButtonItem, labeled: false)
+        ToolbarAccessibilitySupport.apply(.forward, to: forwardBarButtonItem, labeled: false)
+        ToolbarAccessibilitySupport.apply(.reload, to: reloadBarButtonItem, labeled: reloadBarButtonItemImage != nil)
+        ToolbarAccessibilitySupport.apply(.stop, to: stopBarButtonItem, labeled: stopBarButtonItemImage != nil)
+        ToolbarAccessibilitySupport.apply(.share, to: activityBarButtonItem, labeled: activityBarButtonItemImage != nil)
+        ToolbarAccessibilitySupport.apply(.close, to: doneBarButtonItem, labeled: false)
     }
 
     func addBarButtonItems() {
+        applyToolbarAccessibility()
         func barButtonItem(_ type: BarButtonItemType) -> UIBarButtonItem? {
             switch type {
             case .back:
@@ -3466,7 +3504,8 @@ fileprivate extension WKWebViewController {
                     self.emit("confirmBtnClicked", data: ["url": currentUrl])
                     self.closeView()
                 }))
-                alert.addAction(UIAlertAction(title: self.closeModalCancel, style: UIAlertAction.Style.default, handler: nil))
+                // .cancel gives the dismissive action its system position and lets iPad/keyboard dismissal map to it
+                alert.addAction(UIAlertAction(title: self.closeModalCancel, style: UIAlertAction.Style.cancel, handler: nil))
                 self.present(alert, animated: true, completion: nil)
             } else {
                 self.closeView()
