@@ -3085,6 +3085,8 @@ fileprivate extension WKWebViewController {
             barButtonItem -> UIBarButtonItem in
             return updateReloadBarButtonItem(barButtonItem, isLoading)
         }
+        // The reload/stop swap installs an item the last tint pass may not have seen.
+        applyVerticalBarItemTint()
     }
 
     func setUpState() {
