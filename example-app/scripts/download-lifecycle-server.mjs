@@ -20,6 +20,8 @@ const scenarios = {
 // Blob pages build the file in page memory, so the in-app browser streams it through the blob producer.
 // blobnav: large, so the harness can replace the document while the producer is still sending chunks.
 // blobnext: small, starts its own blob download on load to prove the new document is not cancelled.
+// Blobs are text/plain .txt like the HTTP cases, so the plugin previews them in app and the result does not
+// depend on the device having an app that can open the file.
 const blobPages = {
   blobnav: { size: 64 * 1024 * 1024, autoClick: false },
   blobnext: { size: 256 * 1024, autoClick: true },
@@ -73,9 +75,9 @@ function blobPageHtml(kind) {
           bytes[index] = 97 + (index % 26);
         }
         const link = document.getElementById('download-link');
-        link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        link.href = URL.createObjectURL(new Blob([bytes], { type: 'text/plain' }));
         if (/Android/i.test(navigator.userAgent)) {
-          link.download = 'capgo-lifecycle-${kind}.bin';
+          link.download = 'capgo-lifecycle-${kind}.txt';
         }
         if (${page.autoClick}) {
           window.addEventListener('load', function () {
