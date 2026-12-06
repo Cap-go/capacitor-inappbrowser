@@ -30,6 +30,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 
 ## Key features
 
+- **Foldable ready**: tested on iPhone Duo folded, unfolded and while folding. See [Foldables, tablets and split screen](#foldables-tablets-and-split-screen).
 - **Two browser modes**: `open()` uses SFSafariViewController on iOS and Chrome Custom Tabs on Android, `openWebView()` opens a WebView with your own toolbar, title, colors and buttons.
 - **Two-way messaging**: `postMessage()` and the `messageFromWebview` event, plus `executeScript()` to run code in the page.
 - **Navigation events**: `urlChangeEvent`, `browserPageLoaded`, `pageLoadError`, `closeEvent`, downloads and popups.
@@ -86,6 +87,12 @@ APIs that were deprecated in v8 are removed in v9:
 
 - `clientCertificatePrompt` option: use `clientCertificate: 'prompt'`.
 - Native `InAppBrowserPlugin` class alias (Android) and typealias (iOS): use `CapgoInAppBrowserPlugin`.
+
+## Foldables, tablets and split screen
+
+The in-app browser keeps its toolbar and content clear of the iPhone Duo camera and status rail, folded or unfolded.
+
+- **iPhone Duo**: tested on the folded cover screen, the unfolded inner screen, and while folding and unfolding live.
 
 ## Install
 
