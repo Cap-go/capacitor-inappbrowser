@@ -93,7 +93,7 @@ APIs that were deprecated in v8 are removed in v9:
 The in-app browser keeps its toolbar clear of the iPhone Duo camera and status rail, folded or unfolded. With the safe top margin on, page content also stays clear of the side safe area. With `enabledSafeTopMargin: false`, or in browser fullscreen, the WebView runs edge to edge. Set `viewport-fit=cover` in the page's viewport meta tag, then pad your page with the CSS `env(safe-area-inset-*)` values.
 
 - **iPhone Duo**: tested on the iPhone Duo simulator (iOS 27.2) on the folded cover screen, the unfolded inner screen, and through a live fold and unfold.
-- **Android foldables**: tested on a Pixel 9 Pro Fold emulator (Android 16) folded, unfolded and through a live fold. The browser and its close dialog survive the fold when the host activity declares `orientation|screenSize|smallestScreenSize|screenLayout` in `android:configChanges` (the Capacitor template declares them).
+- **Android foldables**: tested on a Pixel 9 Pro Fold emulator (Android 16) folded, unfolded and through a live fold. The browser and its close dialog survive the fold when the host activity declares `orientation|screenSize|smallestScreenSize|screenLayout|density` in `android:configChanges` (the Capacitor template declares them).
 
 ## Install
 
