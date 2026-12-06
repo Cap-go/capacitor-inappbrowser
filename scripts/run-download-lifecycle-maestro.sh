@@ -31,15 +31,18 @@ DOWNLOAD_LIFECYCLE_EXIT_AFTER_MS="${DOWNLOAD_LIFECYCLE_EXIT_AFTER_MS:-540000}" \
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT INT TERM
 
+# Startup wait for the test server: at most HEALTH_MAX_ATTEMPTS probes, HEALTH_POLL_SECONDS apart (40 x 0.5 s = 20 s total).
+HEALTH_MAX_ATTEMPTS=40
+HEALTH_POLL_SECONDS=0.5
 attempt=0
 until curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; do
   attempt=$((attempt + 1))
-  if [ "$attempt" -ge 40 ]; then
+  if [ "$attempt" -ge "$HEALTH_MAX_ATTEMPTS" ]; then
     echo "Download lifecycle server did not start" >&2
     cat "$server_log" >&2 || true
     exit 1
   fi
-  sleep 0.5
+  sleep "$HEALTH_POLL_SECONDS"
 done
 if ! kill -0 "$server_pid" 2>/dev/null; then
   echo "Download lifecycle server exited early (is port ${port} already in use?)" >&2
