@@ -30,7 +30,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 
 ## Key features
 
-- **Foldable ready**: tested on iPhone Duo folded, unfolded and while folding. See [Foldables, tablets and split screen](#foldables-tablets-and-split-screen).
+- **Foldable ready**: tested on iPhone Duo and Pixel 9 Pro Fold. See [Foldables, tablets and split screen](#foldables-tablets-and-split-screen).
 - **Two browser modes**: `open()` uses SFSafariViewController on iOS and Chrome Custom Tabs on Android, `openWebView()` opens a WebView with your own toolbar, title, colors and buttons.
 - **Two-way messaging**: `postMessage()` and the `messageFromWebview` event, plus `executeScript()` to run code in the page.
 - **Navigation events**: `urlChangeEvent`, `browserPageLoaded`, `pageLoadError`, `closeEvent`, downloads and popups.
@@ -90,9 +90,10 @@ APIs that were deprecated in v8 are removed in v9:
 
 ## Foldables, tablets and split screen
 
-The in-app browser keeps its toolbar and content clear of the iPhone Duo camera and status rail, folded or unfolded.
+The in-app browser keeps its toolbar clear of the iPhone Duo camera and status rail, folded or unfolded. With the safe top margin on, page content also stays clear of the side safe area. With `enabledSafeTopMargin: false`, or in browser fullscreen, the WebView runs edge to edge, so pad your page with the CSS `env(safe-area-inset-*)` values.
 
-- **iPhone Duo**: tested on the folded cover screen, the unfolded inner screen, and while folding and unfolding live.
+- **iPhone Duo**: tested on the iPhone Duo simulator (iOS 27.2) on the folded cover screen, the unfolded inner screen, and through a live fold and unfold.
+- **Android foldables**: tested on a Pixel 9 Pro Fold emulator (Android 16) folded, unfolded and through a live fold. The browser and its close dialog survive the fold when the host activity declares the fold `configChanges` (`screenSize|smallestScreenSize|screenLayout`, as the Capacitor template does).
 
 ## Install
 
