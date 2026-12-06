@@ -1401,6 +1401,16 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 if (expectedSize < 0) {
                     throw new IOException("Blob download size is missing");
                 }
+                // The producer carries the generation it was injected with. A missing or older value means
+                // its document was replaced before this start arrived, so drop it (no start event).
+                Object payloadGeneration = jsonPayload.opt("producerGeneration");
+                if (!(payloadGeneration instanceof Number)) {
+                    return;
+                }
+                int producerGeneration = ((Number) payloadGeneration).intValue();
+                if (producerGeneration != blobProducerGeneration.get()) {
+                    return;
+                }
                 String downloadId = UUID.randomUUID().toString();
                 File outputFile = createDownloadFile(fileName);
                 BlobDownloadSession session = new BlobDownloadSession(
@@ -1410,7 +1420,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     mimeType,
                     new FileOutputStream(outputFile),
                     expectedSize,
-                    blobProducerGeneration.get()
+                    producerGeneration
                 );
 
                 // Hold the session lock until it is started so a browser close can never see it while
@@ -2843,6 +2853,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
               const legacyMaxBytes = %d;
               const chunkSize = %d;
               const token = %s;
+              const producerGeneration = %d;
               const matchingLink = Array.from(document.querySelectorAll('a[download]')).find(link => link.href === blobUrl);
               const bridge = (window.mobileApp && window.mobileApp.startBlobDownload && window.mobileApp.appendBlobDownloadChunk && window.mobileApp.finishBlobDownload)
                 ? window.mobileApp
@@ -2880,6 +2891,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                   bridge.startBlobDownload(JSON.stringify({
                     token,
                     sessionId,
+                    producerGeneration,
                     fileName,
                     sourceUrl: blobUrl,
                     mimeType: blob.type || fallbackMimeType,
@@ -2930,6 +2942,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             MAX_LEGACY_BLOB_DOWNLOAD_BYTES,
             BLOB_DOWNLOAD_CHUNK_BYTES,
             JSONObject.quote(blobDownloadToken),
+            blobProducerGeneration.get(),
             BlobDownloadFilenameCaptureSupport.FILE_NAME_RESOLUTION_JS
         );
 
