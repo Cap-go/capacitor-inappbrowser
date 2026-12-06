@@ -99,31 +99,24 @@ final class MobileAppBridgeScript {
                   """
             : "";
 
-        String closeBridgeBody = webMessageOriginBound
-            ? String.format(
-                  """
-                  close: function() {
-                    try {
-                      if (postMessageBridge && postMessageBridge.postMessage) {
-                        postMessageBridge.postMessage('%sclose');
-                      }
-                    } catch(e) {
-                      console.error('Error in mobileApp.close:', e);
-                    }
-                  }""",
-                  BRIDGE_ACTION_PREFIX
-              )
-            : """
-              close: function() {
-                try {
-                  var closeBridge = window.AndroidInterface || nativeBridge;
-                  if (closeBridge && closeBridge.close) {
-                    closeBridge.close();
-                  }
-                } catch(e) {
-                  console.error('Error in mobileApp.close:', e);
+        String closeBridgeBody = String.format(
+            """
+            close: function() {
+              try {
+                if (postMessageBridge && postMessageBridge.postMessage) {
+                  postMessageBridge.postMessage('%sclose');
+                  return;
                 }
-              }""";
+                var closeBridge = window.AndroidInterface || nativeBridge;
+                if (closeBridge && closeBridge.close) {
+                  closeBridge.close();
+                }
+              } catch(e) {
+                console.error('Error in mobileApp.close:', e);
+              }
+            }""",
+            BRIDGE_ACTION_PREFIX
+        );
 
         String printOverride = webMessageOriginBound
             ? String.format(

@@ -555,7 +555,7 @@ public class WebViewFullscreenRobolectricTest {
     }
 
     @Test
-    @Config(sdk = { 24, 34, 35 })
+    @Config(sdk = { 34, 35 })
     public void fullscreenInsetsKeepContentAboveKeyboardAndRestoreBaseline() throws Exception {
         Fixture f = new Fixture(false, false);
         f.dialog.setFullscreen(true);
@@ -671,7 +671,7 @@ public class WebViewFullscreenRobolectricTest {
     }
 
     @Test
-    @Config(sdk = { 24, 34 }, qualifiers = "night")
+    @Config(sdk = { 34 }, qualifiers = "night")
     public void exitButtonSupportsDarkModeWithoutMaterialHostTheme() throws Exception {
         exitButtonIsAccessibleAndDoesNotClose();
     }

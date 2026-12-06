@@ -114,8 +114,8 @@ extension WKWebViewController {
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
             configuration.baseForegroundColor = .label
             let button = UIButton(configuration: configuration)
-            button.accessibilityLabel = NSLocalizedString("Exit fullscreen", comment: "Browser fullscreen exit button")
-            button.accessibilityHint = NSLocalizedString("Restores the browser controls", comment: "Browser fullscreen exit hint")
+            button.accessibilityLabel = PluginLocalization.string("Exit fullscreen")
+            button.accessibilityHint = PluginLocalization.string("Restores the browser controls")
             button.accessibilityIdentifier = "inappbrowser.exitFullscreen"
             button.isPointerInteractionEnabled = true
             button.translatesAutoresizingMaskIntoConstraints = false
