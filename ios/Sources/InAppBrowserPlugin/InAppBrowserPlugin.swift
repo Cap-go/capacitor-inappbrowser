@@ -1072,10 +1072,15 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             ? webViewController.view.safeAreaLayoutGuide.topAnchor
             : webViewController.view.topAnchor
 
+        let horizontalAnchors = WebViewSafeAreaLayoutSupport.horizontalAnchors(
+            in: webViewController.view,
+            enabledSafeTopMargin: webViewController.enabledSafeTopMargin
+        )
+
         NSLayoutConstraint.activate([
             webView.topAnchor.constraint(equalTo: topAnchor),
-            webView.leadingAnchor.constraint(equalTo: webViewController.view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: webViewController.view.trailingAnchor),
+            webView.leadingAnchor.constraint(equalTo: horizontalAnchors.leading),
+            webView.trailingAnchor.constraint(equalTo: horizontalAnchors.trailing),
             webView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
