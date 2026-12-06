@@ -202,6 +202,7 @@ const scenarios = {
     const webViewId = await openDownloadPage("blobnav");
     await waitUntil(() => firstStarted(recorder.events, webViewId), 20_000, "blob downloadStarted");
     const replacedId = startedDownloadId(recorder.events, webViewId);
+    assert(typeof replacedId === "string" && replacedId.length > 0, "replaced blob download has no downloadId");
     assert(terminalEvents(recorder.events, replacedId).length === 0, "blob download ended before the page was replaced");
     await InAppBrowser.executeScript({ id: webViewId, code: "window.location.href = '/page/blobnext';" });
     await waitUntil(
@@ -209,13 +210,13 @@ const scenarios = {
       15_000,
       "terminal event for the replaced page's blob download",
     );
-    await waitUntil(
-      () => recorder.events.some((entry) => entry.type === "started" && entry.event.downloadId !== replacedId),
-      20_000,
-      "blob downloadStarted from the new page",
-    );
-    const nextId = recorder.events.find((entry) => entry.type === "started" && entry.event.downloadId !== replacedId).event
-      .downloadId;
+    const isNextStart = (entry) =>
+      entry.type === "started" &&
+      typeof entry.event.downloadId === "string" &&
+      entry.event.downloadId.length > 0 &&
+      entry.event.downloadId !== replacedId;
+    await waitUntil(() => recorder.events.some(isNextStart), 20_000, "blob downloadStarted with a downloadId from the new page");
+    const nextId = recorder.events.find(isNextStart).event.downloadId;
     await waitUntil(() => terminalEvents(recorder.events, nextId).length > 0, 30_000, "terminal event for the new page's blob download");
     await sleep(QUIET_WINDOW_MS);
 
