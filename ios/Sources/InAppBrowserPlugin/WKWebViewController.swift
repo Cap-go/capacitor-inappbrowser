@@ -32,12 +32,6 @@ private struct UrlsHandledByApp {
     static var schemes = CustomSchemeInterceptSupport.standardHandledSchemes
 }
 
-private struct WKDownloadState {
-    let destinationURL: URL?
-    let mimeType: String?
-    let sourceURL: String?
-}
-
 private enum DownloadReservationStore {
     static var paths: Set<String> = []
     static let lock = NSLock()
@@ -59,6 +53,20 @@ enum BlobDownloadSupport {
             return nil
         }
         return size
+    }
+
+    /// A start belongs to the current document only when it carries the generation the producer was injected with.
+    /// A missing or older value means the document that ran the producer was already replaced.
+    static func isCurrentDocument(payloadGeneration: Any?, currentGeneration: Int) -> Bool {
+        guard let generation = (payloadGeneration as? NSNumber)?.intValue else {
+            return false
+        }
+        return generation == currentGeneration
+    }
+
+    /// Sessions started by a document older than `currentGeneration` lost their page-side producer.
+    static func sessionIdsFromReplacedDocument(_ sessionGenerations: [String: Int], currentGeneration: Int) -> [String] {
+        sessionGenerations.filter { $0.value < currentGeneration }.map(\.key).sorted()
     }
 
     /// Creates the empty destination file, then opens it for writing.
@@ -101,12 +109,17 @@ enum ScriptMessageHandlerSupport {
 }
 
 private struct BlobDownloadSession {
+    let downloadId: String
     let destinationURL: URL
     let sourceURL: String?
     let mimeType: String?
     let fileHandle: FileHandle
     let expectedSize: Int64?
+    let documentGeneration: Int
     var bytesWritten: Int64 = 0
+    var lastProgressEmit: TimeInterval = 0
+    var cancelRequested = false
+    let endingGuard = ManagedDownloadEndingGuard()
 }
 
 public struct WKWebViewCredentials {
@@ -574,9 +587,12 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     }
 
     private var lastInjectedSafeAreaInsets: InjectedSafeAreaInsets?
-    private var downloadStates: [ObjectIdentifier: WKDownloadState] = [:]
+    private var downloadRecords: [ObjectIdentifier: ManagedDownloadRecord] = [:]
+    private var downloadRecordsById: [String: ManagedDownloadRecord] = [:]
     private var blobDownloadSessions: [String: BlobDownloadSession] = [:]
     private var rejectedBlobDownloadSessionIds: Set<String> = []
+    // Incremented when the main document is replaced so in-flight blob producers from the old page can be cancelled.
+    private var blobDocumentGeneration = 0
     private var previewItemURL: URL?
 
     func setHeaders(headers: [String: String]) {
@@ -604,12 +620,110 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     }
 
     private func register(download: WKDownload, response: URLResponse?, sourceURL: String? = nil) {
+        let downloadId = UUID().uuidString
+        let resolvedSourceURL = sourceURL ?? response?.url?.absoluteString
+        let record = ManagedDownloadRecord(downloadId: downloadId, sourceURL: resolvedSourceURL, mimeType: response?.mimeType)
+        record.wkDownload = download
         download.delegate = self
-        downloadStates[ObjectIdentifier(download)] = WKDownloadState(
-            destinationURL: nil,
-            mimeType: response?.mimeType,
-            sourceURL: sourceURL ?? response?.url?.absoluteString
-        )
+        let identifier = ObjectIdentifier(download)
+        downloadRecords[identifier] = record
+        downloadRecordsById[downloadId] = record
+        emitDownloadStarted(downloadId: downloadId, sourceURL: resolvedSourceURL)
+        record.endingGuard.markStarted()
+        attachProgressObserver(to: download, record: record)
+    }
+
+    private func attachProgressObserver(to download: WKDownload, record: ManagedDownloadRecord) {
+        // Observe the byte count, not fractionCompleted: the fraction never moves when the server sends no length.
+        // The record owns the observation, so the closure must not own the record.
+        record.progressObservation = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self, weak record] progress, _ in
+            guard let self, let record else {
+                return
+            }
+            // Monotonic clock: a wall clock that moves back must not silence progress.
+            let now = ProcessInfo.processInfo.systemUptime
+            guard ManagedDownloadSupport.shouldEmitProgress(lastEmit: record.lastProgressEmit, now: now) else {
+                return
+            }
+            record.lastProgressEmit = now
+            let bytesReceived = progress.completedUnitCount
+            let bytesExpected = ManagedDownloadSupport.resolvedBytesExpected(progress.totalUnitCount)
+            emitDownloadProgress(
+                downloadId: record.downloadId,
+                bytesReceived: bytesReceived,
+                bytesExpected: bytesExpected,
+                fileName: record.fileName ?? record.destinationURL?.lastPathComponent
+            )
+        }
+    }
+
+    func cancelManagedDownload(downloadId: String) -> Bool {
+        if let record = downloadRecordsById[downloadId] {
+            record.cancelRequested = true
+            // WebKit does not call didFailWithError after an explicit cancel, so finish the record here.
+            if let download = record.wkDownload {
+                download.cancel { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.finishCancelledDownload(record, download: download)
+                    }
+                }
+            } else {
+                finishCancelledDownload(record, download: nil)
+            }
+            return true
+        }
+        if let entry = blobDownloadSessions.first(where: { $0.value.downloadId == downloadId }) {
+            var session = entry.value
+            session.cancelRequested = true
+            blobDownloadSessions[entry.key] = session
+            abortBlobDownloadSession(sessionId: entry.key, deleteFile: true)
+            // Stop the page-side producer and remember the id so its late finish or abort is ignored.
+            signalBlobDownloadRejected(sessionId: entry.key, reason: "Blob download cancelled")
+            if session.endingGuard.trySetEnding("cancelled") {
+                emitDownloadCancelled(downloadId: downloadId, sourceURL: session.sourceURL)
+            }
+            return true
+        }
+        return false
+    }
+
+    private func finishCancelledDownload(_ record: ManagedDownloadRecord, download: WKDownload?) {
+        if let download {
+            downloadRecords.removeValue(forKey: ObjectIdentifier(download))
+        }
+        downloadRecordsById.removeValue(forKey: record.downloadId)
+        // Claim the terminal state first: only the first caller may touch the reserved path, a stale second
+        // call (finish callback plus cancel completion) must not delete a file another download now owns.
+        guard record.endingGuard.trySetEnding("cancelled") else {
+            return
+        }
+        record.progressObservation?.invalidate()
+        releaseDownloadDestination(record.destinationURL)
+        if let destinationURL = record.destinationURL {
+            try? FileManager.default.removeItem(at: destinationURL)
+        }
+        emitDownloadCancelled(downloadId: record.downloadId, sourceURL: record.sourceURL)
+    }
+
+    private func cancelAllManagedDownloadsOnClose() {
+        for record in downloadRecordsById.values {
+            guard !record.endingGuard.hasEnded() else {
+                continue
+            }
+            record.cancelRequested = true
+            record.wkDownload?.cancel(nil)
+            record.progressObservation?.invalidate()
+            // Late delegate callbacks find no record, so release the reserved path and drop the partial file here.
+            if record.endingGuard.trySetEnding("cancelled") {
+                releaseDownloadDestination(record.destinationURL)
+                if let destinationURL = record.destinationURL {
+                    try? FileManager.default.removeItem(at: destinationURL)
+                }
+                emitDownloadCancelled(downloadId: record.downloadId, sourceURL: record.sourceURL)
+            }
+        }
+        downloadRecords.removeAll()
+        downloadRecordsById.removeAll()
     }
 
     private func attachmentDisposition(_ response: URLResponse) -> String? {
@@ -790,13 +904,50 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             normalizedMimeType.starts(with: "image/")
     }
 
-    private func emitDownloadCompleted(_ fileURL: URL, mimeType: String?, sourceURL: String?, handledBy: String) {
+    private func emitDownloadStarted(downloadId: String, sourceURL: String?) {
+        var data: [String: Any] = ["downloadId": downloadId]
+        if let sourceURL {
+            data["sourceUrl"] = sourceURL
+        }
+        emit("downloadStarted", data: data)
+    }
+
+    private func emitDownloadProgress(downloadId: String, bytesReceived: Int64, bytesExpected: Int64, fileName: String?) {
+        var data: [String: Any] = [
+            "downloadId": downloadId,
+            "bytesReceived": bytesReceived,
+            "bytesExpected": bytesExpected
+        ]
+        if let fileName {
+            data["fileName"] = fileName
+        }
+        emit("downloadProgress", data: data)
+    }
+
+    private func emitDownloadCancelled(downloadId: String, sourceURL: String?) {
+        var data: [String: Any] = ["downloadId": downloadId]
+        if let sourceURL {
+            data["sourceUrl"] = sourceURL
+        }
+        emit("downloadCancelled", data: data)
+    }
+
+    private func emitDownloadCompleted(
+        downloadId: String?,
+        fileURL: URL,
+        mimeType: String?,
+        sourceURL: String?,
+        handledBy: String
+    ) {
         var data: [String: Any] = [
             "fileName": fileURL.lastPathComponent,
             "path": fileURL.path,
             "localUrl": fileURL.absoluteString,
             "handledBy": handledBy
         ]
+        if let downloadId {
+            data["downloadId"] = downloadId
+        }
         if let sourceURL {
             data["sourceUrl"] = sourceURL
         }
@@ -806,8 +957,17 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         emit("downloadCompleted", data: data)
     }
 
-    private func emitDownloadFailed(sourceURL: String?, fileName: String? = nil, mimeType: String? = nil, error: String) {
+    private func emitDownloadFailed(
+        downloadId: String?,
+        sourceURL: String?,
+        fileName: String? = nil,
+        mimeType: String? = nil,
+        error: String
+    ) {
         var data: [String: Any] = ["error": error]
+        if let downloadId {
+            data["downloadId"] = downloadId
+        }
         if let sourceURL {
             data["sourceUrl"] = sourceURL
         }
@@ -820,11 +980,11 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         emit("downloadFailed", data: data)
     }
 
-    private func previewDownloadedFile(_ fileURL: URL, mimeType: String?, sourceURL: String?) {
+    private func previewDownloadedFile(_ fileURL: URL, mimeType: String?, sourceURL: String?, downloadId: String?) {
         DispatchQueue.main.async {
             if self.openWalletPasses &&
                 WalletPassSupport.isWalletPass(mimeType: mimeType, fileURL: fileURL) &&
-                self.presentWalletPass(fileURL, sourceURL: sourceURL) {
+                self.presentWalletPass(fileURL, sourceURL: sourceURL, downloadId: downloadId) {
                 return
             }
 
@@ -833,7 +993,13 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 let accessURL = fileURL.deletingLastPathComponent()
                 self.source = .file(fileURL, access: accessURL)
                 self.load(file: fileURL, access: accessURL)
-                self.emitDownloadCompleted(fileURL, mimeType: mimeType, sourceURL: sourceURL, handledBy: "inAppBrowser")
+                self.emitDownloadCompleted(
+                    downloadId: downloadId,
+                    fileURL: fileURL,
+                    mimeType: mimeType,
+                    sourceURL: sourceURL,
+                    handledBy: "inAppBrowser"
+                )
                 return
             }
 
@@ -842,13 +1008,19 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             previewController.dataSource = self
             previewController.delegate = self
             self.present(previewController, animated: true)
-            self.emitDownloadCompleted(fileURL, mimeType: mimeType, sourceURL: sourceURL, handledBy: "systemPreview")
+            self.emitDownloadCompleted(
+                downloadId: downloadId,
+                fileURL: fileURL,
+                mimeType: mimeType,
+                sourceURL: sourceURL,
+                handledBy: "systemPreview"
+            )
         }
     }
 
     /// Returns false when the device can't add passes or nothing can present the sheet,
     /// so the caller falls back to the regular download preview.
-    private func presentWalletPass(_ fileURL: URL, sourceURL: String?) -> Bool {
+    private func presentWalletPass(_ fileURL: URL, sourceURL: String?, downloadId: String?) -> Bool {
         guard PKAddPassesViewController.canAddPasses(), let presenter = walletPassPresenter() else {
             return false
         }
@@ -857,6 +1029,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             pass = try PKPass(data: Data(contentsOf: fileURL))
         } catch {
             emitDownloadFailed(
+                downloadId: downloadId,
                 sourceURL: sourceURL,
                 fileName: fileURL.lastPathComponent,
                 mimeType: WalletPassSupport.mimeType,
@@ -868,7 +1041,13 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             return false
         }
         presenter.present(addPassesViewController, animated: true) { [weak self] in
-            self?.emitDownloadCompleted(fileURL, mimeType: WalletPassSupport.mimeType, sourceURL: sourceURL, handledBy: "wallet")
+            self?.emitDownloadCompleted(
+                downloadId: downloadId,
+                fileURL: fileURL,
+                mimeType: WalletPassSupport.mimeType,
+                sourceURL: sourceURL,
+                handledBy: "wallet"
+            )
         }
         return true
     }
@@ -920,11 +1099,33 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     }
 
     private func abortAllBlobDownloadSessions() {
-        for session in blobDownloadSessions.values {
+        for (sessionId, session) in blobDownloadSessions {
+            if !session.endingGuard.hasEnded(), session.endingGuard.trySetEnding("cancelled") {
+                emitDownloadCancelled(downloadId: session.downloadId, sourceURL: session.sourceURL)
+            }
             cleanupBlobDownloadSession(session, deleteFile: true)
         }
         blobDownloadSessions.removeAll()
         rejectedBlobDownloadSessionIds.removeAll()
+    }
+
+    private func cancelBlobDownloadsFromReplacedDocument() {
+        blobDocumentGeneration += 1
+        let replacedSessionIds = BlobDownloadSupport.sessionIdsFromReplacedDocument(
+            blobDownloadSessions.mapValues(\.documentGeneration),
+            currentGeneration: blobDocumentGeneration
+        )
+        for sessionId in replacedSessionIds {
+            guard let session = abortBlobDownloadSession(sessionId: sessionId, deleteFile: true) else {
+                continue
+            }
+            // The old document is gone, so there is no page to signal. Remember the id so a late
+            // finish or abort still queued from that document is ignored instead of reported again.
+            rejectedBlobDownloadSessionIds.insert(sessionId)
+            if session.endingGuard.trySetEnding("cancelled") {
+                emitDownloadCancelled(downloadId: session.downloadId, sourceURL: session.sourceURL)
+            }
+        }
     }
 
     private func signalBlobDownloadRejected(sessionId: String, reason: String) {
@@ -973,47 +1174,60 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         }
 
         guard let jsonPayload = parseBlobBridgePayload(payload) else {
-            emitDownloadFailed(sourceURL: nil, error: "Blob download payload is missing")
+            emitDownloadFailed(downloadId: nil, sourceURL: nil, error: "Blob download payload is missing")
             return
         }
 
         let base64 = jsonPayload["base64"] as? String ?? ""
         guard !base64.isEmpty else {
-            emitDownloadFailed(sourceURL: jsonPayload["sourceUrl"] as? String, error: "Blob download payload is empty")
+            emitDownloadFailed(downloadId: nil, sourceURL: jsonPayload["sourceUrl"] as? String, error: "Blob download payload is empty")
             return
         }
 
         let declaredSize = (jsonPayload["size"] as? NSNumber)?.int64Value
         let estimatedSize = Int64((Double(base64.count) * 3.0 / 4.0).rounded(.up))
         let decodedSize = max(declaredSize ?? estimatedSize, estimatedSize)
+        let sourceURL = jsonPayload["sourceUrl"] as? String
+        let fileName = blobDownloadFileName(from: jsonPayload)
+        let mimeType = jsonPayload["mimeType"] as? String
         if decodedSize > Int64(BlobDownloadSupport.maxLegacyBytes) {
             emitDownloadFailed(
-                sourceURL: jsonPayload["sourceUrl"] as? String,
-                fileName: blobDownloadFileName(from: jsonPayload),
-                mimeType: jsonPayload["mimeType"] as? String,
+                downloadId: nil,
+                sourceURL: sourceURL,
+                fileName: fileName,
+                mimeType: mimeType,
                 error: "Blob download is too large for the legacy bridge"
             )
             return
         }
+
+        let downloadId = UUID().uuidString
+        let endingGuard = ManagedDownloadEndingGuard()
+        emitDownloadStarted(downloadId: downloadId, sourceURL: sourceURL)
+        endingGuard.markStarted()
 
         do {
             guard let data = Data(base64Encoded: base64) else {
                 throw NSError(domain: "InAppBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "Blob download payload is invalid"])
             }
 
-            let fileName = blobDownloadFileName(from: jsonPayload)
             let destinationURL = try uniqueDownloadDestination(for: fileName)
             try data.write(to: destinationURL, options: .atomic)
-            let mimeType = jsonPayload["mimeType"] as? String
-            let sourceURL = jsonPayload["sourceUrl"] as? String
-            previewDownloadedFile(destinationURL, mimeType: mimeType, sourceURL: sourceURL)
+            // The saved file is the truth: report its real size, not the base64 based estimate.
+            emitDownloadProgress(downloadId: downloadId, bytesReceived: Int64(data.count), bytesExpected: Int64(data.count), fileName: destinationURL.lastPathComponent)
+            if endingGuard.trySetEnding("completed") {
+                previewDownloadedFile(destinationURL, mimeType: mimeType, sourceURL: sourceURL, downloadId: downloadId)
+            }
         } catch {
-            emitDownloadFailed(
-                sourceURL: jsonPayload["sourceUrl"] as? String,
-                fileName: blobDownloadFileName(from: jsonPayload),
-                mimeType: jsonPayload["mimeType"] as? String,
-                error: "Failed to save blob download: \(error.localizedDescription)"
-            )
+            if endingGuard.trySetEnding("failed") {
+                emitDownloadFailed(
+                    downloadId: downloadId,
+                    sourceURL: sourceURL,
+                    fileName: fileName,
+                    mimeType: mimeType,
+                    error: "Failed to save blob download: \(error.localizedDescription)"
+                )
+            }
         }
     }
 
@@ -1034,6 +1248,16 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 throw NSError(domain: "InAppBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "Blob download session id is missing"])
             }
 
+            // A start queued by a document that was replaced after the producer was injected has no
+            // producer left to finish it: drop it without a start event, as Android does.
+            guard BlobDownloadSupport.isCurrentDocument(
+                payloadGeneration: jsonPayload["documentGeneration"],
+                currentGeneration: blobDocumentGeneration
+            ) else {
+                signalBlobDownloadRejected(sessionId: sessionId, reason: "Blob download page was replaced")
+                return
+            }
+
             if blobDownloadSessions[sessionId] != nil {
                 shouldSignalRejection = false
                 throw NSError(domain: "InAppBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: "Blob download session already exists"])
@@ -1051,13 +1275,20 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             let destinationURL = try uniqueDownloadDestination(for: fileName)
             reservedDestinationURL = destinationURL
             let fileHandle = try BlobDownloadSupport.openWriteHandle(at: destinationURL)
-            blobDownloadSessions[sessionId] = BlobDownloadSession(
+            let downloadId = UUID().uuidString
+            let sourceURL = jsonPayload["sourceUrl"] as? String
+            var session = BlobDownloadSession(
+                downloadId: downloadId,
                 destinationURL: destinationURL,
-                sourceURL: jsonPayload["sourceUrl"] as? String,
+                sourceURL: sourceURL,
                 mimeType: jsonPayload["mimeType"] as? String,
                 fileHandle: fileHandle,
-                expectedSize: expectedSize
+                expectedSize: expectedSize,
+                documentGeneration: blobDocumentGeneration
             )
+            blobDownloadSessions[sessionId] = session
+            emitDownloadStarted(downloadId: downloadId, sourceURL: sourceURL)
+            session.endingGuard.markStarted()
         } catch {
             let sessionId = (parseBlobBridgePayload(payload)?["sessionId"] as? String) ?? ""
             if let reservedDestinationURL {
@@ -1068,7 +1299,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             if !sessionId.isEmpty && shouldSignalRejection {
                 signalBlobDownloadRejected(sessionId: sessionId, reason: reason)
             }
-            emitDownloadFailed(sourceURL: nil, error: "Failed to start blob download: \(reason)")
+            emitDownloadFailed(downloadId: nil, sourceURL: nil, error: "Failed to start blob download: \(reason)")
         }
     }
 
@@ -1088,7 +1319,15 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         guard !base64.isEmpty, let data = Data(base64Encoded: base64) else {
             abortBlobDownloadSession(sessionId: sessionId, deleteFile: true)
             signalBlobDownloadRejected(sessionId: sessionId, reason: "Failed to save blob download")
-            emitDownloadFailed(sourceURL: session.sourceURL, error: "Failed to save blob download")
+            emitDownloadFailed(downloadId: session.downloadId, sourceURL: session.sourceURL, error: "Failed to save blob download")
+            return
+        }
+
+        if session.cancelRequested {
+            abortBlobDownloadSession(sessionId: sessionId, deleteFile: true)
+            if session.endingGuard.trySetEnding("cancelled") {
+                emitDownloadCancelled(downloadId: session.downloadId, sourceURL: session.sourceURL)
+            }
             return
         }
 
@@ -1099,12 +1338,25 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
             try session.fileHandle.write(contentsOf: data)
             session.bytesWritten += Int64(data.count)
+            let now = ProcessInfo.processInfo.systemUptime
+            if ManagedDownloadSupport.shouldEmitProgress(lastEmit: session.lastProgressEmit, now: now) {
+                session.lastProgressEmit = now
+                let bytesExpected = session.expectedSize ?? -1
+                emitDownloadProgress(
+                    downloadId: session.downloadId,
+                    bytesReceived: session.bytesWritten,
+                    bytesExpected: bytesExpected,
+                    fileName: session.destinationURL.lastPathComponent
+                )
+            }
             blobDownloadSessions[sessionId] = session
         } catch {
             abortBlobDownloadSession(sessionId: sessionId, deleteFile: true)
             let reason = error.localizedDescription
             signalBlobDownloadRejected(sessionId: sessionId, reason: reason)
-            emitDownloadFailed(sourceURL: session.sourceURL, error: "Failed to save blob download: \(reason)")
+            if session.endingGuard.trySetEnding("failed") {
+                emitDownloadFailed(downloadId: session.downloadId, sourceURL: session.sourceURL, error: "Failed to save blob download: \(reason)")
+            }
         }
     }
 
@@ -1116,7 +1368,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         guard let jsonPayload = parseBlobBridgePayload(payload),
               let sessionId = jsonPayload["sessionId"] as? String,
               !sessionId.isEmpty else {
-            emitDownloadFailed(sourceURL: nil, error: "Blob download session was not initialized")
+            emitDownloadFailed(downloadId: nil, sourceURL: nil, error: "Blob download session was not initialized")
             return
         }
 
@@ -1124,7 +1376,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             if rejectedBlobDownloadSessionIds.remove(sessionId) != nil {
                 return
             }
-            emitDownloadFailed(sourceURL: nil, error: "Blob download session was not initialized")
+            emitDownloadFailed(downloadId: nil, sourceURL: nil, error: "Blob download session was not initialized")
             return
         }
 
@@ -1134,17 +1386,34 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
         if let expectedSize = session.expectedSize, session.bytesWritten != expectedSize {
             cleanupBlobDownloadSession(session, deleteFile: true)
-            emitDownloadFailed(
-                sourceURL: session.sourceURL,
-                fileName: session.destinationURL.lastPathComponent,
-                mimeType: session.mimeType,
-                error: "Blob download size mismatch"
-            )
+            if session.endingGuard.trySetEnding("failed") {
+                emitDownloadFailed(
+                    downloadId: session.downloadId,
+                    sourceURL: session.sourceURL,
+                    fileName: session.destinationURL.lastPathComponent,
+                    mimeType: session.mimeType,
+                    error: "Blob download size mismatch"
+                )
+            }
             return
         }
 
         releaseDownloadDestination(session.destinationURL)
-        previewDownloadedFile(session.destinationURL, mimeType: session.mimeType, sourceURL: session.sourceURL)
+        if session.endingGuard.trySetEnding("completed") {
+            // The throttle can hold back the last chunk, and an empty blob has no chunk at all.
+            emitDownloadProgress(
+                downloadId: session.downloadId,
+                bytesReceived: session.bytesWritten,
+                bytesExpected: session.expectedSize ?? -1,
+                fileName: session.destinationURL.lastPathComponent
+            )
+            previewDownloadedFile(
+                session.destinationURL,
+                mimeType: session.mimeType,
+                sourceURL: session.sourceURL,
+                downloadId: session.downloadId
+            )
+        }
     }
 
     private func abortBlobDownloadPayload(_ payload: Any) {
@@ -1156,12 +1425,30 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         let sessionId = jsonPayload?["sessionId"] as? String ?? ""
         let session = abortBlobDownloadSession(sessionId: sessionId, deleteFile: true)
         let reason = jsonPayload?["reason"] as? String ?? "Blob download aborted"
-        emitDownloadFailed(
-            sourceURL: session?.sourceURL ?? jsonPayload?["sourceUrl"] as? String,
-            fileName: session?.destinationURL.lastPathComponent ?? jsonPayload?["fileName"] as? String,
-            mimeType: session?.mimeType ?? jsonPayload?["mimeType"] as? String,
-            error: reason
-        )
+        guard let session else {
+            // A cancelled session is already reported; ignore the producer's late abort for it.
+            if !sessionId.isEmpty, rejectedBlobDownloadSessionIds.remove(sessionId) != nil {
+                return
+            }
+            // The page failed before the native session existed (for example a revoked blob URL).
+            emitDownloadFailed(
+                downloadId: nil,
+                sourceURL: jsonPayload?["sourceUrl"] as? String,
+                fileName: jsonPayload?["fileName"] as? String,
+                mimeType: jsonPayload?["mimeType"] as? String,
+                error: reason
+            )
+            return
+        }
+        if session.endingGuard.trySetEnding("failed") {
+            emitDownloadFailed(
+                downloadId: session.downloadId,
+                sourceURL: session.sourceURL ?? jsonPayload?["sourceUrl"] as? String,
+                fileName: session.destinationURL.lastPathComponent,
+                mimeType: session.mimeType ?? jsonPayload?["mimeType"] as? String,
+                error: reason
+            )
+        }
     }
 
     private func acknowledgeBlobDownloadRejectionPayload(_ payload: Any) {
@@ -1175,7 +1462,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     private func handleBlobDownloadFromPage(blobUrl: String, mimeType: String?, contentDisposition: String?) {
         guard handleDownloads, let webView else {
-            emitDownloadFailed(sourceURL: blobUrl, error: "Blob download requires an active WebView")
+            emitDownloadFailed(downloadId: nil, sourceURL: blobUrl, error: "Blob download requires an active WebView")
             return
         }
 
@@ -1191,13 +1478,14 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             "fallbackMimeType": fallbackMimeType,
             "fallbackFileName": fallbackFileName,
             "legacyMaxBytes": BlobDownloadSupport.maxLegacyBytes,
-            "chunkSize": BlobDownloadSupport.chunkBytes
+            "chunkSize": BlobDownloadSupport.chunkBytes,
+            "documentGeneration": blobDocumentGeneration
         ]
 
         guard JSONSerialization.isValidJSONObject(params),
               let paramsData = try? JSONSerialization.data(withJSONObject: params),
               let paramsJson = String(data: paramsData, encoding: .utf8) else {
-            emitDownloadFailed(sourceURL: blobUrl, error: "Failed to prepare blob download script")
+            emitDownloadFailed(downloadId: nil, sourceURL: blobUrl, error: "Failed to prepare blob download script")
             return
         }
 
@@ -1208,6 +1496,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
           const fallbackFileName = params.fallbackFileName;
           const legacyMaxBytes = params.legacyMaxBytes;
           const chunkSize = params.chunkSize;
+          const documentGeneration = params.documentGeneration;
           const matchingLink = Array.from(document.querySelectorAll('a[download]')).find(function(link) { return link.href === blobUrl; });
           const bridge = (window.mobileApp && window.mobileApp.startBlobDownload && window.mobileApp.appendBlobDownloadChunk && window.mobileApp.finishBlobDownload)
             ? window.mobileApp
@@ -1219,6 +1508,15 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
           if (!window.__capgoBlobDownloadRejections) {
             window.__capgoBlobDownloadRejections = {};
           }
+          // Once the page is being replaced, native cancels the session on commit and owns its ending event.
+          // Teardown aborts the FileReader, so stop here instead of sending an empty chunk or an abort.
+          let pageHidden = false;
+          window.addEventListener('pagehide', function() { pageHidden = true; }, { once: true });
+          const ensurePageNotHidden = function() {
+            if (pageHidden) {
+              throw new Error('Blob download page was replaced');
+            }
+          };
           const blobDownloadRejectionReason = function(id) {
             return window.__capgoBlobDownloadRejections && window.__capgoBlobDownloadRejections[id];
           };
@@ -1232,6 +1530,10 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             return new Promise(function(resolve, reject) {
               const reader = new FileReader();
               reader.onloadend = function() {
+                if (reader.error) {
+                  reject(reader.error);
+                  return;
+                }
                 const dataUrl = reader.result || '';
                 resolve(String(dataUrl).split(',').pop() || '');
               };
@@ -1240,6 +1542,22 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
               };
               reader.readAsDataURL(chunk);
             });
+          };
+          // Starting a main-frame navigation stops the page's in-flight loads, which fails a chunk read that is
+          // in progress even though the blob is still readable. Retry it: if the navigation does replace the page,
+          // pagehide stops the producer, and if it does not (a download or a failed load), the transfer goes on.
+          const readChunkWithRetry = async function(chunk) {
+            let lastError = null;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              ensurePageNotHidden();
+              try {
+                return await readChunkAsBase64(chunk);
+              } catch (error) {
+                lastError = error;
+                await new Promise(function(resolve) { setTimeout(resolve, 50); });
+              }
+            }
+            throw lastError;
           };
 
           return (async function() {
@@ -1257,16 +1575,19 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 fileName: fileName,
                 sourceUrl: blobUrl,
                 mimeType: blob.type || fallbackMimeType,
-                size: blob.size
+                size: blob.size,
+                documentGeneration: documentGeneration
               }));
               await new Promise(function(resolve) { setTimeout(resolve, 0); });
               ensureBlobDownloadNotRejected(sessionId);
               for (let offset = 0; offset < blob.size; offset += chunkSize) {
                 ensureBlobDownloadNotRejected(sessionId);
-                const base64 = await readChunkAsBase64(blob.slice(offset, offset + chunkSize));
+                const base64 = await readChunkWithRetry(blob.slice(offset, offset + chunkSize));
+                ensurePageNotHidden();
                 ensureBlobDownloadNotRejected(sessionId);
                 bridge.appendBlobDownloadChunk(JSON.stringify({ sessionId: sessionId, base64: base64 }));
               }
+              ensurePageNotHidden();
               ensureBlobDownloadNotRejected(sessionId);
               bridge.finishBlobDownload(JSON.stringify({ sessionId: sessionId }));
               return;
@@ -1286,6 +1607,10 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             }));
           })().catch(function(error) {
             const reason = String((error && error.message) || error || 'Blob download failed');
+            if (pageHidden) {
+              console.error('Blob download stopped because the page was replaced', error);
+              return;
+            }
             if (blobDownloadRejectionReason(sessionId)) {
               delete window.__capgoBlobDownloadRejections[sessionId];
               if (bridge && bridge.acknowledgeBlobDownloadRejection) {
@@ -1306,12 +1631,15 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             console.error('Failed to capture blob download', error);
           });
         })(\(paramsJson));
+        // The producer reports its own outcome over the bridge. Ending on undefined keeps evaluateJavaScript
+        // from failing on the returned Promise, which used to emit a stray downloadFailed for every blob.
+        undefined;
         """
 
         DispatchQueue.main.async {
             webView.evaluateJavaScript(script) { _, error in
                 if let error {
-                    self.emitDownloadFailed(sourceURL: blobUrl, error: "Failed to capture blob download: \(error.localizedDescription)")
+                    self.emitDownloadFailed(downloadId: nil, sourceURL: blobUrl, error: "Failed to capture blob download: \(error.localizedDescription)")
                 }
             }
         }
@@ -2825,6 +3153,7 @@ public extension WKWebViewController {
 
     func cleanupWebView() {
         setBrowserFullscreen(false)
+        cancelAllManagedDownloadsOnClose()
         abortAllBlobDownloadSessions()
         guard let webView = self.webView else { return }
         webView.stopLoading()
@@ -3867,6 +4196,12 @@ extension WKWebViewController: WKNavigationDelegate {
         }
         emit("browserPageLoadStart")
     }
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // The main document was replaced (navigation or reload), so the page-side blob producer died
+        // with it and finish or abort never arrive. Same-document navigations do not commit.
+        cancelBlobDownloadsFromReplacedDocument()
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if !didpageInit && self.capBrowserPlugin?.isPresentAfterPageLoad == true {
             // Only inject preShowScript if it wasn't already injected at document start
@@ -4217,47 +4552,103 @@ extension WKWebViewController: WKNavigationDelegate {
 extension WKWebViewController: WKDownloadDelegate {
     public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let identifier = ObjectIdentifier(download)
-        let sourceURL = downloadStates[identifier]?.sourceURL ?? response.url?.absoluteString
+        guard let record = downloadRecords[identifier] else {
+            completionHandler(nil)
+            return
+        }
+        let sourceURL = record.sourceURL ?? response.url?.absoluteString
         do {
             let destinationURL = try uniqueDownloadDestination(for: suggestedFilename)
-            downloadStates[identifier] = WKDownloadState(destinationURL: destinationURL, mimeType: response.mimeType, sourceURL: sourceURL)
+            record.destinationURL = destinationURL
+            record.mimeType = response.mimeType ?? record.mimeType
+            // uniqueDownloadDestination may suffix the name when the path is already reserved.
+            record.fileName = destinationURL.lastPathComponent
+            record.sourceURL = sourceURL
             completionHandler(destinationURL)
         } catch {
             print("[InAppBrowser] Failed to prepare download destination: \(error)")
-            downloadStates.removeValue(forKey: identifier)
-            emitDownloadFailed(
-                sourceURL: sourceURL,
-                fileName: suggestedFilename,
-                mimeType: response.mimeType,
-                error: "Failed to prepare download destination: \(error.localizedDescription)"
-            )
+            downloadRecords.removeValue(forKey: identifier)
+            downloadRecordsById.removeValue(forKey: record.downloadId)
+            record.progressObservation?.invalidate()
+            if record.endingGuard.trySetEnding("failed") {
+                emitDownloadFailed(
+                    downloadId: record.downloadId,
+                    sourceURL: sourceURL,
+                    fileName: suggestedFilename,
+                    mimeType: response.mimeType,
+                    error: "Failed to prepare download destination: \(error.localizedDescription)"
+                )
+            }
             completionHandler(nil)
         }
     }
 
     public func downloadDidFinish(_ download: WKDownload) {
         let identifier = ObjectIdentifier(download)
-        guard let state = downloadStates.removeValue(forKey: identifier) else {
+        guard let record = downloadRecords.removeValue(forKey: identifier) else {
             return
         }
-        releaseDownloadDestination(state.destinationURL)
-        guard let destinationURL = state.destinationURL else {
-            emitDownloadFailed(sourceURL: state.sourceURL, mimeType: state.mimeType, error: "Download finished without a destination URL")
+        if record.cancelRequested {
+            // A cancel was requested but its completion has not run yet: the cancel owns the terminal state.
+            finishCancelledDownload(record, download: download)
+            return
+        }
+        downloadRecordsById.removeValue(forKey: record.downloadId)
+        record.progressObservation?.invalidate()
+        releaseDownloadDestination(record.destinationURL)
+        guard let destinationURL = record.destinationURL else {
+            if record.endingGuard.trySetEnding("failed") {
+                emitDownloadFailed(
+                    downloadId: record.downloadId,
+                    sourceURL: record.sourceURL,
+                    mimeType: record.mimeType,
+                    error: "Download finished without a destination URL"
+                )
+            }
             return
         }
 
-        previewDownloadedFile(destinationURL, mimeType: state.mimeType, sourceURL: state.sourceURL)
+        if record.endingGuard.trySetEnding("completed") {
+            // The throttle can drop the last sample, so report the final byte count before the terminal event.
+            let progress = download.progress
+            emitDownloadProgress(
+                downloadId: record.downloadId,
+                bytesReceived: progress.completedUnitCount,
+                bytesExpected: ManagedDownloadSupport.resolvedBytesExpected(progress.totalUnitCount),
+                fileName: record.fileName ?? destinationURL.lastPathComponent
+            )
+            previewDownloadedFile(
+                destinationURL,
+                mimeType: record.mimeType,
+                sourceURL: record.sourceURL,
+                downloadId: record.downloadId
+            )
+        }
     }
 
     public func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        let state = downloadStates.removeValue(forKey: ObjectIdentifier(download))
-        releaseDownloadDestination(state?.destinationURL)
-        emitDownloadFailed(
-            sourceURL: state?.sourceURL,
-            fileName: state?.destinationURL?.lastPathComponent,
-            mimeType: state?.mimeType,
-            error: "Download failed: \(error.localizedDescription)"
-        )
+        let identifier = ObjectIdentifier(download)
+        guard let record = downloadRecords.removeValue(forKey: identifier) else {
+            return
+        }
+        downloadRecordsById.removeValue(forKey: record.downloadId)
+        record.progressObservation?.invalidate()
+        releaseDownloadDestination(record.destinationURL)
+        let nsError = error as NSError
+        let cancelled = record.cancelRequested || nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+        if cancelled {
+            if record.endingGuard.trySetEnding("cancelled") {
+                emitDownloadCancelled(downloadId: record.downloadId, sourceURL: record.sourceURL)
+            }
+        } else if record.endingGuard.trySetEnding("failed") {
+            emitDownloadFailed(
+                downloadId: record.downloadId,
+                sourceURL: record.sourceURL,
+                fileName: record.destinationURL?.lastPathComponent,
+                mimeType: record.mimeType,
+                error: "Download failed: \(error.localizedDescription)"
+            )
+        }
         print("[InAppBrowser] Download failed: \(error.localizedDescription)")
     }
 }
