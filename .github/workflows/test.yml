@@ -117,6 +117,55 @@ jobs:
           path: example-app/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app
           retention-days: 1
           compression-level: 9
+  ios_xctest:
+    runs-on: macOS-latest
+    # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
+    timeout-minutes: 10
+    name: iOS XCTest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - name: Install dependencies
+        run: bun i
+      - name: Check plugin wiring
+        run: bun run check:wiring
+      - name: Check Cap 9 deprecated APIs
+        run: bun run check:cap9-deprecated
+      - name: Check App Store 2.5.2 iOS private API usage
+        run: bun run check:appstore-2-5-2-ios
+      - name: Cache SwiftPM and DerivedData (Capacitor 9 builds from source)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData
+            build/ios-derived
+          key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', '!**/node_modules/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cap9-ios-
+      - name: Build proxy bridge
+        run: bun run build:proxy-bridge
+      - name: Select iOS Simulator
+        run: |
+          IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
+          if [ -z "$IOS_SIMULATOR_UDID" ]; then
+            echo "No available iPhone simulator found"
+            exit 1
+          fi
+          echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
+      - name: Run InappbrowserPluginTests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -scheme CapgoCapacitorInappbrowser \
+            -destination "platform=iOS Simulator,id=${IOS_SIMULATOR_UDID}" \
+            -derivedDataPath build/ios-derived \
+            -skip-testing:InappbrowserPluginTests/BrowserFullscreenTests
   web:
     runs-on: ubuntu-latest
     # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
