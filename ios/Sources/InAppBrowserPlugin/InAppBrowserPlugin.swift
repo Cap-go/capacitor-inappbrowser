@@ -495,7 +495,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         case aware = "AWARE"
         case fakeVisible = "FAKE_VISIBLE"
     }
-    private let pluginVersion: String = "9.0.1"
+    private let pluginVersion: String = "9.0.2"
     public let identifier = "CapgoInAppBrowserPlugin"
     public let jsName = "CapgoInAppBrowser"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -525,7 +525,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setEnabledSafeBottomMargin", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPluginVersion", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSecureWindow", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "handleProxyRequest", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "handleProxyRequest", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelDownload", returnType: CAPPluginReturnPromise)
     ]
     var navigationWebViewController: UINavigationController?
     private var navigationControllers: [String: UINavigationController] = [:]
@@ -1072,10 +1073,15 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             ? webViewController.view.safeAreaLayoutGuide.topAnchor
             : webViewController.view.topAnchor
 
+        let horizontalAnchors = WebViewSafeAreaLayoutSupport.horizontalAnchors(
+            in: webViewController.view,
+            enabledSafeTopMargin: webViewController.enabledSafeTopMargin
+        )
+
         NSLayoutConstraint.activate([
             webView.topAnchor.constraint(equalTo: topAnchor),
-            webView.leadingAnchor.constraint(equalTo: webViewController.view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: webViewController.view.trailingAnchor),
+            webView.leadingAnchor.constraint(equalTo: horizontalAnchors.leading),
+            webView.trailingAnchor.constraint(equalTo: horizontalAnchors.trailing),
             webView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
@@ -2664,6 +2670,22 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             proxyHandler.handleResponse(requestId: requestId, phase: phase, responseData: responseDict)
         }
         call.resolve()
+    }
+
+    @objc func cancelDownload(_ call: CAPPluginCall) {
+        guard let downloadId = call.getString("downloadId"), !downloadId.isEmpty else {
+            call.reject("downloadId is required")
+            return
+        }
+
+        DispatchQueue.main.async {
+            for controller in self.webViewControllers.values {
+                if controller.cancelManagedDownload(downloadId: downloadId) {
+                    break
+                }
+            }
+            call.resolve()
+        }
     }
 
     @objc func close(_ call: CAPPluginCall) {

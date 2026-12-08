@@ -58,7 +58,8 @@ body {
 }
 
 .qa-tools-panel {
-  margin: 16px 12px calc(12px + var(--safe-bottom));
+  /* Line up with the demo's 720px content column (696px cards) on wide, unfolded screens. */
+  margin: 16px max(12px, calc((100% - 696px) / 2)) calc(12px + var(--safe-bottom));
   border: 1px solid var(--capgo-border);
   border-radius: var(--capgo-radius);
   background: var(--capgo-card);

@@ -18,6 +18,7 @@ const sourceFiles = [
   path.join(exampleDir, "src/js/download-preview-regression.js"),
   path.join(exampleDir, "src/js/download-failure-regression.js"),
   path.join(rootDir, "scripts/maestro-download-server.mjs"),
+  path.join(exampleDir, "src/js/download-lifecycle-regression.js"),
   path.join(exampleDir, "android/app/src/main/java/app/capgo/inappbrowser/MainActivity.java"),
 ];
 
