@@ -204,14 +204,20 @@ async function lowMemory(setStatus) {
 // Phase 1: leave a download streaming and return. The Maestro flow kills the app process while it runs.
 async function killStart(setStatus) {
   const session = await openSession();
-  await clickLink(session, "slow-link");
-  await waitUntil(
-    () => session.server.slow.inflight >= 1 && session.server.slow.bytesSent >= 80_000,
-    45_000,
-    "the slow download to be in flight",
-  );
+  try {
+    await clickLink(session, "slow-link");
+    await waitUntil(
+      () => session.server.slow.inflight >= 1 && session.server.slow.bytesSent >= 80_000,
+      45_000,
+      "the slow download to be in flight",
+    );
+  } catch (error) {
+    // Preparation failed, so no kill will follow: close the webview and drop the listeners before reporting.
+    await cleanupSession(session);
+    throw error;
+  }
   setStatus("Download kill in flight", `server bytes sent: ${session.server.slow.bytesSent}`);
-  // Intentionally no cleanup: the process is killed with the download still running.
+  // Intentionally no cleanup on success: the process is killed with the download still running.
 }
 
 // Phase 2: in the relaunched process, the interrupted download must be gone and a new download must work.
