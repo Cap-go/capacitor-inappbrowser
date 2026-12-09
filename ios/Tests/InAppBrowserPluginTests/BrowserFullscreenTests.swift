@@ -48,14 +48,14 @@ final class BrowserFullscreenTests: XCTestCase {
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
 
         let firstResult = try await call(plugin.openWebView, options: [
-            "url": "data:text/html;charset=utf-8,first", "fullscreen": true, "isPresentAfterPageLoad": true
+            "url": "data:text/html,first", "fullscreen": true, "isPresentAfterPageLoad": false
         ])
         let first = try XCTUnwrap(plugin.webViewController)
         first.capableWebView?.navigationDelegate = nil
         let firstNavigation = try XCTUnwrap(plugin.navigationWebViewController)
         let firstId = try XCTUnwrap(firstResult["id"] as? String)
         let secondResult = try await call(plugin.openWebView, options: [
-            "url": "data:text/html;charset=utf-8,second", "isPresentAfterPageLoad": true
+            "url": "data:text/html,second", "isPresentAfterPageLoad": false
         ])
         let second = try XCTUnwrap(plugin.webViewController)
         let secondId = try XCTUnwrap(secondResult["id"] as? String)
@@ -227,16 +227,14 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    func testBecomingActiveAppliesVisibleStartupOnlyOnce() async {
-        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+    func testBecomingActiveAppliesVisibleStartupOnlyOnce() {
+        let controller = WKWebViewController(source: nil)
         let navigation = BrowserNavigationController(rootViewController: controller)
         let presenter = UIViewController()
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = presenter
         window.makeKeyAndVisible()
-        await withCheckedContinuation { continuation in
-            presenter.present(navigation, animated: false) { continuation.resume() }
-        }
+        presenter.present(navigation, animated: false)
         let plugin = CapgoInAppBrowserPlugin()
         plugin.webViewController = controller
         plugin.navigationWebViewController = navigation
@@ -249,16 +247,14 @@ final class BrowserFullscreenTests: XCTestCase {
         controller.setBrowserFullscreen(false)
         plugin.appDidBecomeActive(notification)
         XCTAssertFalse(controller.isBrowserFullscreen)
-        await withCheckedContinuation { continuation in
-            presenter.dismiss(animated: false) { continuation.resume() }
-        }
+        presenter.dismiss(animated: false)
         window.isHidden = true
         controller.cleanupWebView()
     }
 
     @MainActor
-    func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() async {
-        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+    func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() {
+        let controller = WKWebViewController(source: nil)
         let navigation = BrowserNavigationController(rootViewController: controller)
         let plugin = CapgoInAppBrowserPlugin()
         plugin.webViewController = controller
@@ -273,14 +269,10 @@ final class BrowserFullscreenTests: XCTestCase {
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = presenter
         window.makeKeyAndVisible()
-        await withCheckedContinuation { continuation in
-            presenter.present(navigation, animated: false) { continuation.resume() }
-        }
+        presenter.present(navigation, animated: false)
         XCTAssertTrue(controller.isBrowserFullscreen)
         XCTAssertFalse(controller.pendingStartupFullscreen)
-        await withCheckedContinuation { continuation in
-            presenter.dismiss(animated: false) { continuation.resume() }
-        }
+        presenter.dismiss(animated: false)
         window.isHidden = true
         controller.cleanupWebView()
     }
