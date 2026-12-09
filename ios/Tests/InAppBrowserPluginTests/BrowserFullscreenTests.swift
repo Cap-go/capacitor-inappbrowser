@@ -58,6 +58,17 @@ final class BrowserFullscreenTests: XCTestCase {
         }
     }
 
+    /// Unit-test bundles may not route `sendActions` through UIApplication; mirror control dispatch.
+    @MainActor
+    private func simulateTouchUpInside(_ control: UIControl) {
+        control.sendActions(for: .touchUpInside)
+        for case let target as NSObject in control.allTargets {
+            for action in control.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
+                UIApplication.shared.sendAction(NSSelectorFromString(action), to: target, from: control, for: nil)
+            }
+        }
+    }
+
     @MainActor
     private final class KeyWindowHost {
         let window: UIWindow
@@ -185,7 +196,7 @@ final class BrowserFullscreenTests: XCTestCase {
     @MainActor
     func testFullscreenPreservesWebViewAndRestoresNavigationAndSafeMargins() throws {
         try overrideApplicationState(.active) {
-            let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+            let controller = WKWebViewController(source: .remote(URL(string: "data:text/html,fullscreen-exit")!))
             controller.enabledSafeTopMargin = true
             controller.enabledSafeBottomMargin = true
             let navigation = BrowserNavigationController(rootViewController: controller)
@@ -214,12 +225,11 @@ final class BrowserFullscreenTests: XCTestCase {
             XCTAssertTrue(controller.capableWebView === webView)
             XCTAssertTrue(navigation.childForStatusBarHidden === controller)
             XCTAssertTrue(navigation.childForStatusBarStyle === controller)
-            let exit = controller.view.subviews.compactMap { $0 as? UIButton }.first {
-                $0.accessibilityIdentifier == "inappbrowser.exitFullscreen"
-            }
-            XCTAssertEqual(exit?.accessibilityLabel, "Exit fullscreen")
-            XCTAssertEqual(exit?.constraints.filter { $0.constant == 44 }.count, 2)
-            exit?.sendActions(for: .touchUpInside)
+            let exit = try XCTUnwrap(controller.browserFullscreen.exitButton)
+            XCTAssertEqual(exit.accessibilityIdentifier, "inappbrowser.exitFullscreen")
+            XCTAssertEqual(exit.accessibilityLabel, "Exit fullscreen")
+            XCTAssertEqual(exit.constraints.filter { $0.constant == 44 }.count, 2)
+            simulateTouchUpInside(exit)
             waitUntilMain(2) { !controller.isBrowserFullscreen }
             XCTAssertFalse(controller.isBrowserFullscreen)
             XCTAssertFalse(controller.prefersStatusBarHidden)
@@ -228,7 +238,7 @@ final class BrowserFullscreenTests: XCTestCase {
             XCTAssertTrue(controller.enabledSafeTopMargin)
             XCTAssertTrue(controller.enabledSafeBottomMargin)
             XCTAssertTrue(controller.capableWebView === webView)
-            XCTAssertNil(exit?.superview)
+            XCTAssertNil(exit.superview)
         }
     }
 
