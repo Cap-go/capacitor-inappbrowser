@@ -124,7 +124,8 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertNotNil(navigation.presentingViewController)
         controller.loadViewIfNeeded()
         waitUntilMain(2) {
-            plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller)
+            controller.viewIfLoaded?.window != nil
+                && plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation)
         }
         plugin.appDidBecomeActive(NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil))
 
@@ -134,7 +135,7 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertFalse(controller.isBrowserFullscreen)
         controller.pendingStartupFullscreen = true
         controller.loadViewIfNeeded()
-        XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller))
+        XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation))
         plugin.appDidBecomeActive(NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil))
         XCTAssertTrue(controller.isBrowserFullscreen)
 
@@ -297,9 +298,9 @@ final class BrowserFullscreenTests: XCTestCase {
             plugin.navigationWebViewController = navigation
             controller.pendingStartupFullscreen = true
             waitUntilMain(2) {
-                plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller)
+                plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation)
             }
-            XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller))
+            XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation))
             let notification = NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil)
             plugin.appDidBecomeActive(notification)
             XCTAssertTrue(controller.isBrowserFullscreen)
@@ -327,9 +328,9 @@ final class BrowserFullscreenTests: XCTestCase {
         host.present(navigation)
         controller.pendingStartupFullscreen = true
         waitUntilMain(2) {
-            plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller)
+            plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation)
         }
-        XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller))
+        XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation))
         XCTAssertTrue(controller.shouldApplyPendingStartupFullscreen(applicationState: .active))
         controller.setBrowserFullscreen(true)
         XCTAssertTrue(controller.isBrowserFullscreen)
