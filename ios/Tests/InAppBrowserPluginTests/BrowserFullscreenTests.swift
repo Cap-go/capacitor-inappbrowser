@@ -58,13 +58,14 @@ final class BrowserFullscreenTests: XCTestCase {
         }
     }
 
-    /// Unit-test bundles may not route `sendActions` through UIApplication; mirror control dispatch.
+    /// Unit-test bundles may not route `sendActions` through UIApplication; use the control's own dispatch.
     @MainActor
     private func simulateTouchUpInside(_ control: UIControl) {
-        control.sendActions(for: .touchUpInside)
-        for case let target as NSObject in control.allTargets {
-            for action in control.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
-                UIApplication.shared.sendAction(NSSelectorFromString(action), to: target, from: control, for: nil)
+        let event = UIControl.Event.touchUpInside
+        control.sendActions(for: event)
+        for target in control.allTargets {
+            for action in control.actions(forTarget: target, forControlEvent: event) ?? [] {
+                control.sendAction(NSSelectorFromString(action), to: target, for: nil)
             }
         }
     }
@@ -229,6 +230,8 @@ final class BrowserFullscreenTests: XCTestCase {
             XCTAssertEqual(exit.accessibilityIdentifier, "inappbrowser.exitFullscreen")
             XCTAssertEqual(exit.accessibilityLabel, "Exit fullscreen")
             XCTAssertEqual(exit.constraints.filter { $0.constant == 44 }.count, 2)
+            XCTAssertFalse(exit.allTargets.isEmpty)
+            XCTAssertFalse((exit.actions(forTarget: controller, forControlEvent: .touchUpInside) ?? []).isEmpty)
             simulateTouchUpInside(exit)
             waitUntilMain(2) { !controller.isBrowserFullscreen }
             XCTAssertFalse(controller.isBrowserFullscreen)
