@@ -2785,11 +2785,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
               navigationController.presentingViewController != nil,
               navigationController.presentedViewController == nil,
               controller.presentedViewController == nil,
-              let view = controller.viewIfLoaded,
-              view.window != nil else { return false }
-        if let webView = controller.capableWebView, !webView.isDescendant(of: view) {
-            return false
-        }
+              controller.viewIfLoaded != nil else { return false }
         return true
     }
 
