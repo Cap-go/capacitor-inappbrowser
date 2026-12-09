@@ -72,6 +72,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
         func present(_ controller: UIViewController) {
             presenter.present(controller, animated: false)
+            waitUntilMainOnHost(2) { controller.presentingViewController != nil && !controller.isBeingPresented }
             controller.loadViewIfNeeded()
             if let navigation = controller as? UINavigationController,
                let webViewController = navigation.viewControllers.first as? WKWebViewController {
@@ -79,6 +80,14 @@ final class BrowserFullscreenTests: XCTestCase {
                 webViewController.view.layoutIfNeeded()
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        private func waitUntilMainOnHost(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if condition() { return }
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
         }
 
         func cleanup() {
@@ -113,6 +122,8 @@ final class BrowserFullscreenTests: XCTestCase {
             navigation.presentingViewController != nil && !navigation.isBeingPresented
         }
         XCTAssertNotNil(navigation.presentingViewController)
+        controller.loadViewIfNeeded()
+        plugin.appDidBecomeActive(NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil))
 
         let state = try await call(plugin.getFullscreen)
         XCTAssertEqual(state["enabled"] as? Bool, true)
