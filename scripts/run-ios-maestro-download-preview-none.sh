@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# Used by the maestro_ios_download_preview_none job in .github/workflows/test.yml.
 
 set -eu
 
