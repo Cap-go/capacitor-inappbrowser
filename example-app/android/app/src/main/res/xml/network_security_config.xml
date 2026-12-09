@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<!-- Cleartext is only allowed for the local test servers used by the Maestro flows (download lifecycle and download failure,
-     scripts/maestro-download-server.mjs). 10.0.2.2 is the emulator's alias for the host. -->
+<!-- Cleartext is only allowed for the local test server used by the download lifecycle Maestro flow
+     (example-app/scripts/download-lifecycle-server.mjs). 10.0.2.2 is the emulator's alias for the host. -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">10.0.2.2</domain>

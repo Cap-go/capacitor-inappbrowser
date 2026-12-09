@@ -16,8 +16,6 @@ const sourceFiles = [
   path.join(exampleDir, "src/js/visual-regression.js"),
   path.join(exampleDir, "src/js/deep-link-prevented-regression.js"),
   path.join(exampleDir, "src/js/download-preview-regression.js"),
-  path.join(exampleDir, "src/js/download-failure-regression.js"),
-  path.join(rootDir, "scripts/maestro-download-server.mjs"),
   path.join(exampleDir, "src/js/download-lifecycle-regression.js"),
   path.join(exampleDir, "android/app/src/main/java/app/capgo/inappbrowser/MainActivity.java"),
 ];
@@ -89,7 +87,7 @@ async function main() {
   const allTexts = new Set();
   for (const file of yamlFiles) {
     const yamlText = await readFile(file, "utf8");
-    const { ids, texts } = collectSelectors(yamlText, path.basename(file).startsWith("download-failure-"));
+    const { ids, texts } = collectSelectors(yamlText);
     ids.forEach((id) => allIds.add(id));
     texts.forEach((text) => allTexts.add(text));
   }

@@ -54,14 +54,6 @@ public class MainActivity extends BridgeActivity {
         installMaestroHarness();
     }
 
-    // Evidence for the low memory Maestro flow: the runner reads this line from logcat before it tells the
-    // test server the trigger was delivered (`adb shell am send-trim-memory ... RUNNING_CRITICAL`).
-    @Override
-    public void onTrimMemory(int level) {
-        super.onTrimMemory(level);
-        Log.i("IABTEST", "onTrimMemory level=" + level);
-    }
-
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);

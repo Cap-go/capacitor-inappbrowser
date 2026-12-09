@@ -48,14 +48,14 @@ final class BrowserFullscreenTests: XCTestCase {
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
 
         let firstResult = try await call(plugin.openWebView, options: [
-            "url": "https://first.example.test", "fullscreen": true, "isPresentAfterPageLoad": true
+            "url": "data:text/html;charset=utf-8,first", "fullscreen": true, "isPresentAfterPageLoad": true
         ])
         let first = try XCTUnwrap(plugin.webViewController)
         first.capableWebView?.navigationDelegate = nil
         let firstNavigation = try XCTUnwrap(plugin.navigationWebViewController)
         let firstId = try XCTUnwrap(firstResult["id"] as? String)
         let secondResult = try await call(plugin.openWebView, options: [
-            "url": "https://second.example.test", "isPresentAfterPageLoad": true
+            "url": "data:text/html;charset=utf-8,second", "isPresentAfterPageLoad": true
         ])
         let second = try XCTUnwrap(plugin.webViewController)
         let secondId = try XCTUnwrap(secondResult["id"] as? String)

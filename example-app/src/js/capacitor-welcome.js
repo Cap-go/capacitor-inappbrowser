@@ -18,7 +18,6 @@ import { attachVisualRegressionHarness } from './visual-regression.js';
 import { attachFeatureSmokeHarness } from './feature-smoke.js';
 import { attachDeepLinkPreventedRegressionHarness } from './deep-link-prevented-regression.js';
 import { attachDownloadPreviewRegressionHarness } from './download-preview-regression.js';
-import { attachDownloadFailureRegressionHarness } from './download-failure-regression.js';
 import { attachDownloadLifecycleRegressionHarness } from './download-lifecycle-regression.js';
 import { setupFullscreenDemo } from './fullscreen-demo.js';
 import { url as configuredTestWebappUrl } from './url.js';
@@ -431,7 +430,6 @@ window.customElements.define(
       attachFeatureSmokeHarness();
       attachDeepLinkPreventedRegressionHarness();
       attachDownloadPreviewRegressionHarness();
-      attachDownloadFailureRegressionHarness();
       attachDownloadLifecycleRegressionHarness();
 
       // Helper function to validate URL

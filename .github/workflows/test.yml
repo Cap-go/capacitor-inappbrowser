@@ -164,8 +164,7 @@ jobs:
           xcodebuild test \
             -scheme CapgoCapacitorInappbrowser \
             -destination "platform=iOS Simulator,id=${IOS_SIMULATOR_UDID}" \
-            -derivedDataPath build/ios-derived \
-            -skip-testing:InappbrowserPluginTests/BrowserFullscreenTests
+            -derivedDataPath build/ios-derived
   web:
     runs-on: ubuntu-latest
     # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
