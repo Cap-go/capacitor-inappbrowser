@@ -2775,16 +2775,25 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         self.privacyScreen?.removeFromSuperview()
     }
 
-    @objc func appDidBecomeActive(_ notification: NSNotification) {
-        self.hidePrivacyScreen()
-        guard let controller = webViewController,
-              controller.pendingStartupFullscreen,
+    func shouldApplyPendingStartupFullscreenOnBecomeActive(for controller: WKWebViewController) -> Bool {
+        guard controller.pendingStartupFullscreen,
               let navigation = controller.navigationController,
               navigation.presentingViewController != nil,
               navigation.presentedViewController == nil,
               controller.presentedViewController == nil,
-              controller.viewIfLoaded?.window != nil,
-              controller.capableWebView?.superview === controller.viewIfLoaded else { return }
+              let view = controller.viewIfLoaded,
+              view.window != nil else { return false }
+        if let webView = controller.capableWebView,
+           !view.subviews.contains(where: { $0 === webView }) {
+            return false
+        }
+        return true
+    }
+
+    @objc func appDidBecomeActive(_ notification: NSNotification) {
+        self.hidePrivacyScreen()
+        guard let controller = webViewController,
+              shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller) else { return }
         controller.setBrowserFullscreen(true)
     }
 
