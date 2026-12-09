@@ -58,7 +58,7 @@ final class BrowserFullscreenTests: XCTestCase {
         }
     }
 
-    /// Unit-test bundles may not route `sendActions` through UIApplication; invoke registered target actions.
+    /// Unit-test bundles may not route `sendActions` through UIApplication; invoke the button's target actions.
     @MainActor
     private func simulateTouchUpInside(_ control: UIControl) {
         let event = UIControl.Event.touchUpInside
