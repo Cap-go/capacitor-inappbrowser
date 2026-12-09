@@ -123,6 +123,9 @@ final class BrowserFullscreenTests: XCTestCase {
         }
         XCTAssertNotNil(navigation.presentingViewController)
         controller.loadViewIfNeeded()
+        waitUntilMain(2) {
+            plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller)
+        }
         plugin.appDidBecomeActive(NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil))
 
         let state = try await call(plugin.getFullscreen)
@@ -293,6 +296,9 @@ final class BrowserFullscreenTests: XCTestCase {
             plugin.webViewController = controller
             plugin.navigationWebViewController = navigation
             controller.pendingStartupFullscreen = true
+            waitUntilMain(2) {
+                plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller)
+            }
             XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller))
             let notification = NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil)
             plugin.appDidBecomeActive(notification)
@@ -320,6 +326,9 @@ final class BrowserFullscreenTests: XCTestCase {
         defer { host.cleanup() }
         host.present(navigation)
         controller.pendingStartupFullscreen = true
+        waitUntilMain(2) {
+            plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller)
+        }
         XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller))
         XCTAssertTrue(controller.shouldApplyPendingStartupFullscreen(applicationState: .active))
         controller.setBrowserFullscreen(true)
