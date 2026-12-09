@@ -24,7 +24,7 @@ Record new baselines locally with `visual-regression-record.yaml` after intentio
 
 `download-preview-none-android.yaml` and `download-preview-none-ios.yaml` run the example app harness in `example-app/src/js/download-preview-regression.js`. It opens a webview with `handleDownloads: true` and `downloadPreview: 'none'`, downloads a PDF and a text file, and checks the plugin's `downloadCompleted` events (`handledBy: 'none'`) plus that the same page instance keeps running. The flow then asserts the page is still on screen with no Open with sheet or Quick Look, and runs a failure case where an invalid `downloadPreview` rejects with and without `handleDownloads`. Run on Android with `bun run maestro:test:android:download-preview-none` and on iOS with `sh ./scripts/run-ios-maestro-download-preview-none.sh`.
 
-CI runs both `download-preview-none` flows in `.github/workflows/test.yml` (`maestro_android_download_preview_none` and `maestro_ios_download_preview_none`, each `timeout-minutes: 10`).
+CI runs both `download-preview-none` flows in `.github/workflows/test.yml` as `maestro_android_download_preview_none` and `maestro_ios_download_preview_none` (each job uses `timeout-minutes: 10`).
 
 ### Run locally
 
