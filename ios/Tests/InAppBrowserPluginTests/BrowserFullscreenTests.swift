@@ -220,10 +220,7 @@ final class BrowserFullscreenTests: XCTestCase {
             XCTAssertEqual(exit?.accessibilityLabel, "Exit fullscreen")
             XCTAssertEqual(exit?.constraints.filter { $0.constant == 44 }.count, 2)
             exit?.sendActions(for: .touchUpInside)
-            if controller.isBrowserFullscreen {
-                controller.exitBrowserFullscreen()
-            }
-
+            waitUntilMain(2) { !controller.isBrowserFullscreen }
             XCTAssertFalse(controller.isBrowserFullscreen)
             XCTAssertFalse(controller.prefersStatusBarHidden)
             XCTAssertEqual(navigation.modalPresentationCapturesStatusBarAppearance, capturesStatusBarAppearance)
