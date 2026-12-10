@@ -617,7 +617,7 @@ export interface OpenOptions {
    * Toolbar background color in hex format (e.g., "#1A1A2E").
    * Applied to both light and dark color schemes.
    * Also sets the navigation bar color to match.
-   * **Android only** — ignored on iOS.
+   * **Android only**, ignored on iOS.
    * @since 8.2.0
    */
   toolbarColor?: string;
@@ -625,7 +625,7 @@ export interface OpenOptions {
   /**
    * Whether the URL bar should auto-hide when the user scrolls down.
    * The bar reappears on any upward scroll.
-   * **Android only** — ignored on iOS.
+   * **Android only**, ignored on iOS.
    * @default false
    * @since 8.2.0
    */
@@ -634,7 +634,7 @@ export interface OpenOptions {
   /**
    * Show the page's HTML <title> in the toolbar instead of the raw URL.
    * The true URL is still visible when the user taps the title area.
-   * **Android only** — ignored on iOS.
+   * **Android only**, ignored on iOS.
    * @default false
    * @since 8.2.0
    */
@@ -643,7 +643,7 @@ export interface OpenOptions {
   /**
    * Replace the default "X" close icon with a back arrow.
    * Makes the Custom Tab feel like a native navigation push rather than a modal overlay.
-   * **Android only** — ignored on iOS.
+   * **Android only**, ignored on iOS.
    * @default false
    * @since 8.2.0
    */
@@ -651,7 +651,7 @@ export interface OpenOptions {
 
   /**
    * Remove the share action from the overflow menu.
-   * **Android only** — ignored on iOS.
+   * **Android only**, ignored on iOS.
    * @default false
    * @since 8.2.0
    */
@@ -659,8 +659,8 @@ export interface OpenOptions {
 
   /**
    * Hide the bookmark star icon in the overflow menu.
-   * Uses an undocumented Chromium intent extra — may stop working on future Chrome updates.
-   * **Android only** — ignored on iOS.
+   * Uses an undocumented Chromium intent extra, so it may stop working on future Chrome updates.
+   * **Android only**, ignored on iOS.
    * @default false
    * @since 8.2.0
    */
@@ -668,8 +668,8 @@ export interface OpenOptions {
 
   /**
    * Hide the download icon in the overflow menu.
-   * Uses an undocumented Chromium intent extra — may stop working on future Chrome updates.
-   * **Android only** — ignored on iOS.
+   * Uses an undocumented Chromium intent extra, so it may stop working on future Chrome updates.
+   * **Android only**, ignored on iOS.
    * @default false
    * @since 8.2.0
    */
@@ -1248,7 +1248,7 @@ export interface OpenWebViewOptions {
    *
    * When unset at all levels, the system default applies (device-recommended).
    *
-   * **iOS only** — ignored on Android and Web.
+   * **iOS only**, ignored on Android and Web.
    *
    * @since 8.18.0
    * @example
@@ -1261,7 +1261,7 @@ export interface OpenWebViewOptions {
    * app switcher shows that image instead of the page. Set this to show the page content,
    * like the main Capacitor WebView.
    *
-   * **iOS only** — ignored on Android and Web.
+   * **iOS only**, ignored on Android and Web.
    *
    * @since 8.23.0
    * @default false
@@ -1539,7 +1539,7 @@ export interface OpenWebViewOptions {
   /**
    * enableZoom: enables pinch-to-zoom gestures in the Android WebView.
    * When true, built-in zoom controls are enabled and the zoom buttons are hidden.
-   * **Android only** — ignored on iOS where zoom is enabled by default.
+   * **Android only**, ignored on iOS where zoom is enabled by default.
    * @since 8.5.0
    * @default false
    * @example
@@ -1563,7 +1563,7 @@ export interface OpenWebViewOptions {
   preventDeeplink?: boolean;
 
   /**
-   * **iOS only** — ignored on Android, which already attempts to open any custom scheme.
+   * **iOS only**, ignored on Android, which already attempts to open any custom scheme.
    * When true, non-http(s) custom scheme URLs are handed off with `UIApplication.open` without
    * calling `canOpenURL` first, so undeclared schemes in `LSApplicationQueriesSchemes` can still
    * open when a handler app is installed. `customSchemeIntercepted.opened` reflects the open
