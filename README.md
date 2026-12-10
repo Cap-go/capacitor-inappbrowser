@@ -43,6 +43,8 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 - **OAuth**: `openSecureWindow()` runs an auth flow with ASWebAuthenticationSession on iOS and Custom Tabs on Android, and a popup on web.
 - **Platforms**: iOS and Android. On web only `openSecureWindow()` and a few helpers do real work.
 
+<a id="why-inappbrowser"></a>
+
 ## Why use the Capacitor InAppBrowser plugin?
 
 The official Capacitor Browser plugin has strict security limitations that prevent advanced features. InAppBrowser removes these restrictions, enabling:
@@ -63,6 +65,8 @@ Perfect for OAuth flows, embedded web apps, checkout screens, browser-backed pay
 
 Read the full [Capacitor InAppBrowser plugin documentation](https://capgo.app/docs/plugins/inappbrowser/) on the Capgo docs.
 
+<a id="compatibility"></a>
+
 ## Capacitor version compatibility
 
 | Plugin version | Capacitor compatibility | Maintained |
@@ -81,6 +85,8 @@ The in-app browser keeps its toolbar clear of the iPhone Duo camera and status r
 
 - **iPhone Duo**: tested on the iPhone Duo simulator (iOS 27.2) on the folded cover screen, the unfolded inner screen, and through a live fold and unfold.
 - **Android foldables**: tested on a Pixel 9 Pro Fold emulator (Android 16) folded, unfolded and through a live fold. The browser and its close dialog survive the fold when the host activity declares `orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|navigation|density` in `android:configChanges` (the fold-related entries of the current Capacitor app template, which also lists `locale|uiMode`; only add `uiMode` if your app handles theme changes itself, and check projects created from older templates for missing entries).
+
+<a id="install"></a>
 
 ## Install the Capacitor InAppBrowser plugin
 
@@ -797,6 +803,8 @@ APIs that were deprecated in v8 are removed in v9:
 
 - `clientCertificatePrompt` option: use `clientCertificate: 'prompt'`.
 - Native `InAppBrowserPlugin` class alias (Android) and typealias (iOS): use `CapgoInAppBrowserPlugin`.
+
+<a id="api"></a>
 
 ## Capacitor InAppBrowser plugin API
 
