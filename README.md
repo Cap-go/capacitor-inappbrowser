@@ -798,6 +798,15 @@ await InAppBrowser.openWebView({
 
 ## API
 
+<!-- capgo-related-plugins:start -->
+## Related Capgo Plugins
+
+### Related & complementary Capgo plugins
+
+- [`@capgo/capacitor-social-login`](https://github.com/Cap-go/capacitor-social-login) ([docs](https://capgo.app/docs/plugins/social-login/)) — `openSecureWindow` (ASWebAuthenticationSession / Chrome Custom Tabs) for OAuth redirect flows. Use `capacitor-inappbrowser` when you also need full managed in-app WebViews, multi-window layering, script injection, proxy interception, or cookie/cache control.
+
+<!-- capgo-related-plugins:end -->
+
 <docgen-index>
 
 * [`goBack(...)`](#goback)
