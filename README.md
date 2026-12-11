@@ -796,8 +796,6 @@ await InAppBrowser.openWebView({
 
 `open()` uses the system browser (Safari / Custom Tabs) and still requires a real remote URL.
 
-## API
-
 <!-- capgo-related-plugins:start -->
 ## Related Capgo Plugins
 
@@ -806,6 +804,8 @@ await InAppBrowser.openWebView({
 - [`@capgo/capacitor-social-login`](https://github.com/Cap-go/capacitor-social-login) ([docs](https://capgo.app/docs/plugins/social-login/)) — `openSecureWindow` (ASWebAuthenticationSession / Chrome Custom Tabs) for OAuth redirect flows. Use `capacitor-inappbrowser` when you also need full managed in-app WebViews, multi-window layering, script injection, proxy interception, or cookie/cache control.
 
 <!-- capgo-related-plugins:end -->
+
+## API
 
 <docgen-index>
 
