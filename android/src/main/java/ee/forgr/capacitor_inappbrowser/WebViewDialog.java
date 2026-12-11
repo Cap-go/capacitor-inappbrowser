@@ -88,6 +88,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewAssetLoader;
@@ -5723,6 +5724,60 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         String userAgent = resolveWebViewUserAgent();
         if (!TextUtils.isEmpty(userAgent)) {
             _webView.getSettings().setUserAgentString(userAgent);
+            alignUserAgentClientHints(userAgent);
+        }
+    }
+
+    // WebView sends user agent client hints (Sec-CH-UA and related headers) on every request,
+    // including redirects, and setUserAgentString doesn't change them. They keep the "Android
+    // WebView" brand, so servers that read client hints see a different browser than the custom
+    // user agent names. When the custom UA matches a known browser, align the WebView brand entry.
+    private void alignUserAgentClientHints(String userAgent) {
+        String clientHintBrand = UserAgentClientHintsSupport.clientHintBrandForUserAgent(userAgent);
+        if (clientHintBrand == null) {
+            return;
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            return;
+        }
+        WebSettings settings = _webView.getSettings();
+        try {
+            UserAgentMetadata metadata = WebSettingsCompat.getUserAgentMetadata(settings);
+            String clientHintMajorVersion = UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(userAgent);
+            String clientHintFullVersion = UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(userAgent);
+            String chromiumMajorVersion = UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(userAgent);
+            String chromiumFullVersion = UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(userAgent);
+            List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
+            for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
+                if (UserAgentClientHintsSupport.isClientHintBrandVersionTarget(brand.getBrand(), userAgent, clientHintBrand)) {
+                    UserAgentMetadata.BrandVersion.Builder brandBuilder = new UserAgentMetadata.BrandVersion.Builder(brand);
+                    if ("Android WebView".equals(brand.getBrand())) {
+                        brandBuilder.setBrand(clientHintBrand);
+                        if (clientHintMajorVersion != null) {
+                            brandBuilder.setMajorVersion(clientHintMajorVersion);
+                        }
+                        if (clientHintFullVersion != null) {
+                            brandBuilder.setFullVersion(clientHintFullVersion);
+                        }
+                    } else if ("Chromium".equals(brand.getBrand())) {
+                        if (chromiumMajorVersion != null) {
+                            brandBuilder.setMajorVersion(chromiumMajorVersion);
+                        }
+                        if (chromiumFullVersion != null) {
+                            brandBuilder.setFullVersion(chromiumFullVersion);
+                        }
+                    }
+                    brand = brandBuilder.build();
+                }
+                brands.add(brand);
+            }
+            UserAgentMetadata.Builder metadataBuilder = new UserAgentMetadata.Builder(metadata).setBrandVersionList(brands);
+            if (clientHintFullVersion != null) {
+                metadataBuilder.setFullVersion(clientHintFullVersion);
+            }
+            WebSettingsCompat.setUserAgentMetadata(settings, metadataBuilder.build());
+        } catch (Exception e) {
+            Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
         }
     }
 
