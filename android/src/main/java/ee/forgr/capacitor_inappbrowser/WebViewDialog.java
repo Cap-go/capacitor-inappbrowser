@@ -2544,6 +2544,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private void finalizeDownload(String downloadId, File outputFile, String mimeType, String sourceUrl) {
         managedHttpDownloads.remove(downloadId);
         mainHandler.post(() -> {
+            String downloadPreview = _options != null ? _options.getDownloadPreview() : DownloadPreviewSupport.DEFAULT_MODE;
+            if (DownloadPreviewSupport.skipsPreview(downloadPreview)) {
+                notifyDownloadCompleted(downloadId, outputFile, mimeType, sourceUrl, "none");
+                return;
+            }
+
             if (isTextPreviewMimeType(mimeType) && _webView != null) {
                 previewDownloadedFileInWebView(downloadId, outputFile, mimeType, sourceUrl);
                 return;

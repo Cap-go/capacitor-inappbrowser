@@ -982,6 +982,17 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     private func previewDownloadedFile(_ fileURL: URL, mimeType: String?, sourceURL: String?, downloadId: String?) {
         DispatchQueue.main.async {
+            if DownloadPreviewSupport.skipsPreview(self.downloadPreview) {
+                self.emitDownloadCompleted(
+                    downloadId: downloadId,
+                    fileURL: fileURL,
+                    mimeType: mimeType,
+                    sourceURL: sourceURL,
+                    handledBy: "none"
+                )
+                return
+            }
+
             if self.openWalletPasses &&
                 WalletPassSupport.isWalletPass(mimeType: mimeType, fileURL: fileURL) &&
                 self.presentWalletPass(fileURL, sourceURL: sourceURL, downloadId: downloadId) {
@@ -2968,7 +2979,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         }
 
         // Apply only when presented; hidden startup must not change the host's system bars.
-        if pendingStartupFullscreen && UIApplication.shared.applicationState == .active {
+        if shouldApplyPendingStartupFullscreen() {
             setBrowserFullscreen(true)
         }
 
