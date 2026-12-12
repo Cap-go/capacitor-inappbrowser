@@ -4,7 +4,7 @@ import {
   syncMaestroNativeRunning,
   syncMaestroNativeStatus,
 } from "./maestro-native-harness.js";
-import { openQaToolsPanel } from "./qa-tools.js";
+import { openQaToolsPanel, setMaestroReadyBanner } from "./qa-tools.js";
 
 const harnessState = {
   attached: false,
@@ -43,7 +43,7 @@ export function attachVisualRegressionHarness() {
     syncMaestroNativeStatus(text, detailText);
 
     if (text === "Not started") {
-      readyBanner.textContent = "Maestro Ready";
+      setMaestroReadyBanner(readyBanner);
       return;
     }
 
@@ -71,7 +71,7 @@ export function attachVisualRegressionHarness() {
     run.messageHandle = null;
   };
 
-  readyBanner.textContent = "Maestro Ready";
+  setMaestroReadyBanner(readyBanner);
   openQaToolsPanel();
   runButton.disabled = false;
   setStatus("Not started");
