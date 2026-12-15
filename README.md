@@ -9,7 +9,7 @@ Open web content inside your Capacitor app with a full-featured in-app browser: 
 <div align="center">
   <p><b>Capgo</b>: push fixes to your Capacitor users in minutes, build signed iOS and Android apps without a Mac, and roll back in one click.</p>
   <h2><a href="https://capgo.app/register/?ref=plugin_inappbrowser">➡️ Get started for free</a></h2>
-  <p>14-day free trial. No credit card required</p>
+  <p>14-day unlimited free trial. No credit card required</p>
 </div>
 
 > 🤖 **Building with an AI coding agent?** Install [Capgo skills](https://capgo.app/skills/?ref=plugin_inappbrowser) so Claude Code, Codex, Cursor, Copilot, or Gemini CLI know how to install and use `@capgo/capacitor-inappbrowser` in your Capacitor app: `npx skills add Cap-go/capgo-skills`. Then ask your agent: *"Add @capgo/capacitor-inappbrowser to my Capacitor app and wire it up."* [Agent setup guides](https://capgo.app/agents/?ref=plugin_inappbrowser) · [Hosted MCP](https://capgo.app/docs/ai/mcp/?ref=plugin_inappbrowser)
@@ -41,7 +41,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 - **Layout control**: `updateDimensions()`, fullscreen, safe-area margins, `hide()`, `show()` and `sendToBack()` to place the browser behind your Ionic UI.
 - **Session data**: `getCookies()`, `clearCookies()`, `clearCache()` and `clearAllBrowsingData()`.
 - **OAuth**: `openSecureWindow()` runs an auth flow with ASWebAuthenticationSession on iOS and Custom Tabs on Android, and a popup on web.
-- **Platforms**: iOS and Android. On web only `openSecureWindow()` and a few helpers do real work.
+- **Platforms**: iOS and Android. On web, `open()` and `openWebView()` open a new tab or popup, `openSecureWindow()` runs the OAuth popup, and native-only features (toolbars, layering, screenshots, fullscreen) log, do nothing, or reject.
 
 <a id="why-inappbrowser"></a>
 
