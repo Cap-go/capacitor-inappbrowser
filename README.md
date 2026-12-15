@@ -804,6 +804,15 @@ APIs that were deprecated in v8 are removed in v9:
 - `clientCertificatePrompt` option: use `clientCertificate: 'prompt'`.
 - Native `InAppBrowserPlugin` class alias (Android) and typealias (iOS): use `CapgoInAppBrowserPlugin`.
 
+<!-- capgo-related-plugins:start -->
+## Related Capgo Plugins
+
+### Related & complementary Capgo plugins
+
+- [`@capgo/capacitor-social-login`](https://github.com/Cap-go/capacitor-social-login) ([docs](https://capgo.app/docs/plugins/social-login/)) — `openSecureWindow` (ASWebAuthenticationSession / Chrome Custom Tabs) for OAuth redirect flows. Use `capacitor-inappbrowser` when you also need full managed in-app WebViews, multi-window layering, script injection, proxy interception, or cookie/cache control.
+
+<!-- capgo-related-plugins:end -->
+
 <a id="api"></a>
 
 ## Capacitor InAppBrowser plugin API
@@ -2371,7 +2380,9 @@ Construct a type with the properties of T except for those in type K.
 
 From T, pick a set of properties whose keys are in the union K
 
-<code>{ [P in K]: T[P]; }</code>
+<code>{
+ [P in K]: T[P];
+ }</code>
 
 
 #### Exclude
@@ -2385,7 +2396,9 @@ From T, pick a set of properties whose keys are in the union K
 
 Construct a type with a set of properties K of type T
 
-<code>{ [P in K]: T; }</code>
+<code>{
+ [P in K]: T;
+ }</code>
 
 
 #### GetCookieOptions
