@@ -1,3 +1,5 @@
+<a id="capgocapacitor-inappbrowser"></a>
+
 # Capacitor InAppBrowser Plugin: In-App Browser for iOS and Android
 
 Open web content inside your Capacitor app with a full-featured in-app browser: custom toolbars, two-way messaging, JavaScript injection, navigation events and native layering behind your UI.
