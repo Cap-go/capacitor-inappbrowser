@@ -49,6 +49,7 @@ cd "$example_dir/android"
 ./gradlew :app:assembleDebug
 
 mkdir -p "$(dirname "$before_png")"
+adb uninstall "$app_id" >/dev/null 2>&1 || true
 sh "$repo_root/scripts/install-android-apk-with-retry.sh" "$apk_path"
 sh "$repo_root/scripts/start-android-maestro-app.sh" "$app_id" "$app_id/.MainActivity"
 "$maestro_bin" test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${before_png}" "$repo_root/.maestro/safe-area-814-android.yaml"
@@ -56,5 +57,6 @@ sh "$repo_root/scripts/start-android-maestro-app.sh" "$app_id" "$app_id/.MainAct
 restore_plugin_files
 trap - EXIT
 
+adb uninstall "$app_id" >/dev/null 2>&1 || true
 sh "$repo_root/scripts/install-android-apk-with-retry.sh" "$head_apk"
 sh "$repo_root/scripts/start-android-maestro-app.sh" "$app_id" "$app_id/.MainActivity"
