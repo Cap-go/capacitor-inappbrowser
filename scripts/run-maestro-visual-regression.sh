@@ -20,6 +20,7 @@ esac
 
 flow_path=".maestro/visual-regression-assert.yaml"
 record_flow_path=".maestro/visual-regression-record.yaml"
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 
 maestro_bin="${HOME}/.maestro/bin/maestro"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
@@ -122,10 +123,21 @@ if [ "$baseline_bytes" -lt 500 ]; then
   exit 1
 fi
 
+if [ "$platform" = "android" ]; then
+  sh "$script_dir/capture-safe-area-814-before-only.sh"
+fi
+
 set +e
 run_flow
 first_status=$?
 set -e
+
+if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
+  safe_area_after="$(pwd)/maestro-artifacts/safe-area-814/after-head.png"
+  mkdir -p "$(dirname "$safe_area_after")"
+  echo "Recording safe area after screenshot at ${safe_area_after}"
+  maestro_cmd test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${safe_area_after}" ".maestro/safe-area-814-android.yaml"
+fi
 
 if [ "$platform" != "ios" ] || [ "$first_status" -eq 0 ]; then
   exit "$first_status"

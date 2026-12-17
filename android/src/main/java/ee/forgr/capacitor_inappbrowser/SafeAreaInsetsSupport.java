@@ -188,6 +188,23 @@ final class SafeAreaInsetsSupport {
             return Math.max(0, layoutBottomInset);
         }
 
+        int reportedInset = resolveSafeBottomInsetWithFallback(
+            systemBarsTop,
+            systemBarsBottom,
+            navigationBarsBottom,
+            systemGesturesBottom,
+            mandatoryGesturesBottom,
+            systemBarsLeft,
+            systemBarsRight,
+            navigationBarsLeft,
+            navigationBarsRight,
+            0,
+            false
+        );
+        if (reportedInset > 0) {
+            return reportedInset;
+        }
+
         return Math.max(
             0,
             resolveSafeBottomInsetWithFallback(
