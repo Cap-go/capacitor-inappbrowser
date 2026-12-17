@@ -317,6 +317,25 @@ enum WebViewViewportLayoutSupport {
 }
 
 enum WebViewSafeAreaLayoutSupport {
+    struct InjectedSafeAreaInsets: Equatable {
+        let top: Int
+        let bottom: Int
+        let left: Int
+        let right: Int
+
+        static func rounded(top: CGFloat, bottom: CGFloat, left: CGFloat, right: CGFloat) -> InjectedSafeAreaInsets {
+            InjectedSafeAreaInsets(
+                top: Int(top.rounded()),
+                bottom: Int(bottom.rounded()),
+                left: Int(left.rounded()),
+                right: Int(right.rounded())
+            )
+        }
+    }
+
+    static func shouldInjectSafeAreaCssVariables(last: InjectedSafeAreaInsets?, next: InjectedSafeAreaInsets) -> Bool {
+        last != next
+    }
     static func contentInsetAdjustmentBehavior(enabledSafeBottomMargin: Bool) -> UIScrollView.ContentInsetAdjustmentBehavior {
         enabledSafeBottomMargin ? .automatic : .never
     }
@@ -581,14 +600,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     private var isWebViewInitialized = false
     private var isObservingKeyboardViewportChanges = false
     private var lastViewportRefreshSize: CGSize?
-    private struct InjectedSafeAreaInsets: Equatable {
-        let top: Int
-        let bottom: Int
-        let left: Int
-        let right: Int
-    }
-
-    private var lastInjectedSafeAreaInsets: InjectedSafeAreaInsets?
+    private var lastInjectedSafeAreaInsets: WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets?
     private var downloadRecords: [ObjectIdentifier: ManagedDownloadRecord] = [:]
     private var downloadRecordsById: [String: ManagedDownloadRecord] = [:]
     private var blobDownloadSessions: [String: BlobDownloadSession] = [:]
@@ -2214,13 +2226,16 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             safeAreaInset: view.safeAreaInsets.right
         )
 
-        let roundedInsets = InjectedSafeAreaInsets(
-            top: Int(topInset.rounded()),
-            bottom: Int(bottomInset.rounded()),
-            left: Int(leftInset.rounded()),
-            right: Int(rightInset.rounded())
+        let roundedInsets = WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets.rounded(
+            top: topInset,
+            bottom: bottomInset,
+            left: leftInset,
+            right: rightInset
         )
-        if lastInjectedSafeAreaInsets == roundedInsets {
+        if !WebViewSafeAreaLayoutSupport.shouldInjectSafeAreaCssVariables(
+            last: lastInjectedSafeAreaInsets,
+            next: roundedInsets
+        ) {
             return
         }
         lastInjectedSafeAreaInsets = roundedInsets
@@ -4202,6 +4217,8 @@ extension WKWebViewController: WKNavigationDelegate {
         // The main document was replaced (navigation or reload), so the page-side blob producer died
         // with it and finish or abort never arrive. Same-document navigations do not commit.
         cancelBlobDownloadsFromReplacedDocument()
+        lastInjectedSafeAreaInsets = nil
+        syncWebViewSafeAreaLayout()
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -328,6 +328,32 @@ final class InAppBrowserPluginTests: XCTestCase {
         XCTAssertTrue(script.contains("--safe-area-inset-bottom','0px'"))
     }
 
+    func testSafeAreaCssInjectionSkipsUnchangedInsetsWithinDocument() {
+        let inset = WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets.rounded(
+            top: 59,
+            bottom: 34,
+            left: 0,
+            right: 0
+        )
+
+        XCTAssertFalse(
+            WebViewSafeAreaLayoutSupport.shouldInjectSafeAreaCssVariables(last: inset, next: inset)
+        )
+    }
+
+    func testSafeAreaCssInjectionRepublishesAfterDocumentCacheReset() {
+        let inset = WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets.rounded(
+            top: 59,
+            bottom: 34,
+            left: 0,
+            right: 0
+        )
+
+        XCTAssertTrue(
+            WebViewSafeAreaLayoutSupport.shouldInjectSafeAreaCssVariables(last: nil, next: inset)
+        )
+    }
+
     func testLegacyProxyRequestsConfigurationSupportsBooleanValues() {
         let enabled = ProxySchemeRequestSupport.legacyProxyRequestsConfiguration(from: true)
         XCTAssertTrue(enabled.isEnabled)

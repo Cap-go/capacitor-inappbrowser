@@ -77,6 +77,14 @@ export function attachSafeAreaFullscreenRegressionHarness() {
       }
       handles.closeHandle = null;
     }
+    if (handles.pageLoadErrorHandle) {
+      try {
+        await handles.pageLoadErrorHandle.remove();
+      } catch (_error) {
+        // ignore
+      }
+      handles.pageLoadErrorHandle = null;
+    }
     runButton.disabled = false;
     syncMaestroNativeRunning(false);
   };
@@ -86,9 +94,13 @@ export function attachSafeAreaFullscreenRegressionHarness() {
     syncMaestroNativeRunning(true);
     setStatus("Safe area probe booting", "Opening blank fullscreen webview...");
 
-    const handles = { messageHandle: null, closeHandle: null };
+    const handles = { messageHandle: null, closeHandle: null, pageLoadErrorHandle: null };
+    let probeWebViewId = null;
     try {
       handles.messageHandle = await InAppBrowser.addListener("messageFromWebview", (event) => {
+        if (probeWebViewId && event.id && event.id !== probeWebViewId) {
+          return;
+        }
         if (event.detail?.type !== "safeAreaFullscreenProbeReady") {
           return;
         }
@@ -96,11 +108,24 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         setStatus("Safe area probe ready", event.detail.text ?? "");
       });
 
-      handles.closeHandle = await InAppBrowser.addListener("closeEvent", () => {
+      handles.closeHandle = await InAppBrowser.addListener("closeEvent", (event) => {
+        if (!probeWebViewId || event.id !== probeWebViewId) {
+          return;
+        }
         void cleanupProbeRun(handles);
       });
 
-      await InAppBrowser.openWebView({
+      handles.pageLoadErrorHandle = await InAppBrowser.addListener("pageLoadError", (event) => {
+        if (!probeWebViewId || event.id !== probeWebViewId) {
+          return;
+        }
+        void (async () => {
+          await cleanupProbeRun(handles);
+          setStatus("Safe area probe failed", "pageLoadError");
+        })();
+      });
+
+      const { id } = await InAppBrowser.openWebView({
         url: resolveSafeAreaFullscreenProbeUrl(),
         toolbarType: ToolBarType.BLANK,
         visibleTitle: false,
@@ -109,6 +134,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         enabledSafeBottomMargin: false,
         isPresentAfterPageLoad: true,
       });
+      probeWebViewId = id;
     } catch (error) {
       await cleanupProbeRun(handles);
       const errorMessage = error instanceof Error ? error.message : String(error);
