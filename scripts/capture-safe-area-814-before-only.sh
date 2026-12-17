@@ -107,10 +107,7 @@ sh "$repo_root/scripts/install-android-apk-with-retry.sh" "$apk_path"
 sh "$repo_root/scripts/start-android-maestro-app.sh" "$app_id" "$app_id/.MainActivity"
 cd "$repo_root"
 "$maestro_bin" test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${before_png_maestro}" "$repo_root/.maestro/safe-area-814-android.yaml"
-if [ ! -f "$before_png_file" ]; then
-  echo "Expected Maestro screenshot at $before_png_file"
-  exit 1
-fi
+sh "$repo_root/scripts/collect-maestro-labeled-screenshot.sh" before-main "$before_png_file"
 
 restore_plugin_files
 trap - EXIT
