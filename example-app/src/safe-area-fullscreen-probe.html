@@ -115,6 +115,17 @@
           }
         };
 
+        window.addEventListener("resize", publish);
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener("resize", publish);
+        }
+
+        const rootObserver = new MutationObserver(publish);
+        rootObserver.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ["style"],
+        });
+
         window.requestAnimationFrame(() => window.requestAnimationFrame(publish));
         setTimeout(publish, 250);
       })();
