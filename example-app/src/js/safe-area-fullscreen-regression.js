@@ -60,19 +60,44 @@ export function attachSafeAreaFullscreenRegressionHarness() {
     runButton.click();
   };
 
+  const cleanupProbeRun = async (handles) => {
+    if (handles.messageHandle) {
+      try {
+        await handles.messageHandle.remove();
+      } catch (_error) {
+        // ignore
+      }
+      handles.messageHandle = null;
+    }
+    if (handles.closeHandle) {
+      try {
+        await handles.closeHandle.remove();
+      } catch (_error) {
+        // ignore
+      }
+      handles.closeHandle = null;
+    }
+    runButton.disabled = false;
+    syncMaestroNativeRunning(false);
+  };
+
   runButton.addEventListener("click", async () => {
     runButton.disabled = true;
     syncMaestroNativeRunning(true);
     setStatus("Safe area probe booting", "Opening blank fullscreen webview...");
 
-    let messageHandle;
+    const handles = { messageHandle: null, closeHandle: null };
     try {
-      messageHandle = await InAppBrowser.addListener("messageFromWebview", (event) => {
+      handles.messageHandle = await InAppBrowser.addListener("messageFromWebview", (event) => {
         if (event.detail?.type !== "safeAreaFullscreenProbeReady") {
           return;
         }
 
         setStatus("Safe area probe ready", event.detail.text ?? "");
+      });
+
+      handles.closeHandle = await InAppBrowser.addListener("closeEvent", () => {
+        void cleanupProbeRun(handles);
       });
 
       await InAppBrowser.openWebView({
@@ -85,18 +110,9 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         isPresentAfterPageLoad: true,
       });
     } catch (error) {
-      runButton.disabled = false;
-      syncMaestroNativeRunning(false);
+      await cleanupProbeRun(handles);
       const errorMessage = error instanceof Error ? error.message : String(error);
       setStatus("Safe area probe failed", errorMessage);
-    } finally {
-      if (messageHandle) {
-        try {
-          await messageHandle.remove();
-        } catch (_error) {
-          // ignore
-        }
-      }
     }
   });
 }

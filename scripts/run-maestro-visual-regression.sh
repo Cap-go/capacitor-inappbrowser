@@ -129,10 +129,6 @@ first_status=$?
 set -e
 
 if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
-  sh "$script_dir/capture-safe-area-814-before-only.sh"
-fi
-
-if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
   safe_area_after_maestro="maestro-artifacts/safe-area-814/after-head"
   safe_area_after_file="$(pwd)/maestro-artifacts/safe-area-814/after-head.png"
   mkdir -p "$(dirname "$safe_area_after_file")"
