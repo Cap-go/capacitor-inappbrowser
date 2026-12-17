@@ -13,9 +13,9 @@ androidWebViewHierarchy: devtools
     text: "Run Safe Area Fullscreen (Maestro)"
     retryTapIfNoChange: true
 - extendedWaitUntil:
-    visible: "Safe area probe ready"
+    visible: "Safe area fullscreen"
     timeout: 120000
 - extendedWaitUntil:
-    visible: "Bottom anchor"
+    visible: "Bottom anchor (must clear nav bar)"
     timeout: 60000
 - takeScreenshot: ${SCREENSHOT_PATH}

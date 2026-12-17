@@ -48,9 +48,14 @@ restore_plugin_files() {
     if [ ! -f "$backup" ]; then
       continue
     fi
-    cp "$backup" "$repo_root/$relative_path"
+    repo_target="$repo_root/$relative_path"
+    consumed_target=""
     if [ -n "$consumed_android" ]; then
-      cp "$backup" "$consumed_android/${relative_path#android/}"
+      consumed_target="$consumed_android/${relative_path#android/}"
+    fi
+    cp "$backup" "$repo_target"
+    if [ -n "$consumed_target" ] && [ "$repo_target" != "$consumed_target" ] && ! [ "$repo_target" -ef "$consumed_target" ]; then
+      cp "$backup" "$consumed_target"
     fi
   done
   rm -rf "$backup_dir"
@@ -75,7 +80,9 @@ apply_origin_main_android_sources() {
 
     cp "$repo_target" "$backup"
     git -C "$repo_root" show "origin/main:$relative_path" >"$repo_target"
-    cp "$repo_target" "$consumed_target"
+    if [ "$repo_target" != "$consumed_target" ] && ! [ "$repo_target" -ef "$consumed_target" ]; then
+      cp "$repo_target" "$consumed_target"
+    fi
   done
 }
 
