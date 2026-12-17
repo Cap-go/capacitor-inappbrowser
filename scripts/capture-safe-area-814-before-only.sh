@@ -39,14 +39,23 @@ restore_plugin_files() {
 }
 
 echo "Recording safe area before screenshot from origin/main plugin sources"
+if ! git -C "$repo_root" diff --quiet -- $plugin_paths && ! git -C "$repo_root" diff --cached --quiet -- $plugin_paths; then
+  echo "Refusing to overwrite local plugin edits in: $plugin_paths"
+  exit 1
+fi
+
 git -C "$repo_root" fetch origin main
 git -C "$repo_root" checkout origin/main -- $plugin_paths
 trap restore_plugin_files EXIT
 
 cd "$repo_root"
 bun run build
-cd "$example_dir/android"
+cd "$example_dir"
+bun install --ignore-scripts
+bunx cap sync android
+cd android
 ./gradlew :app:assembleDebug
+apk_path="$example_dir/android/app/build/outputs/apk/debug/app-debug.apk"
 
 mkdir -p "$(dirname "$before_png")"
 adb uninstall "$app_id" >/dev/null 2>&1 || true
