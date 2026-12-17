@@ -330,19 +330,21 @@ enum WebViewSafeAreaLayoutSupport {
     }
 
     static func additionalBottomSafeAreaOffset(enabledSafeBottomMargin: Bool, safeAreaBottomInset: CGFloat) -> CGFloat {
-        guard !enabledSafeBottomMargin, safeAreaBottomInset > 0 else {
-            return 0
-        }
-
-        return -safeAreaBottomInset
+        _ = enabledSafeBottomMargin
+        _ = safeAreaBottomInset
+        return 0
     }
 
+    /// CSS variables mirror physical safe-area insets even when layout margins are off so pages can pad with
+    /// `env(safe-area-inset-*)` or `var(--safe-area-inset-*)` in fullscreen mode (#814).
     static func cssBottomInset(enabledSafeBottomMargin: Bool, safeAreaBottomInset: CGFloat) -> CGFloat {
-        enabledSafeBottomMargin ? safeAreaBottomInset : 0
+        _ = enabledSafeBottomMargin
+        return max(0, safeAreaBottomInset)
     }
 
     static func cssTopInset(enabledSafeTopMargin: Bool, safeAreaTopInset: CGFloat) -> CGFloat {
-        enabledSafeTopMargin ? safeAreaTopInset : 0
+        _ = enabledSafeTopMargin
+        return max(0, safeAreaTopInset)
     }
 
     /// The side safe-area insets (a landscape notch, or the iOS 27.1 vertical status bar on the

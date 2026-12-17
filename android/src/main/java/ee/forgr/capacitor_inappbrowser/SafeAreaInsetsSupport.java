@@ -144,19 +144,66 @@ final class SafeAreaInsetsSupport {
     }
 
     /**
-     * CSS custom-property inset for the top safe area. Only published when enabledSafeTopMargin is
-     * on; otherwise apps rely on env(safe-area-inset-*) like the main Capacitor WebView (#672).
+     * CSS custom-property inset for the top safe area. When enabledSafeTopMargin is on this matches
+     * the container top padding. When off, publishes the physical inset so pages can pad themselves
+     * in edge-to-edge fullscreen (#814).
      */
-    static int cssTopInset(boolean enabledSafeTopMargin, int containerTopPadding) {
-        return enabledSafeTopMargin ? Math.max(0, containerTopPadding) : 0;
+    static int cssTopInset(boolean enabledSafeTopMargin, int containerTopPadding, int safeTopInset) {
+        if (enabledSafeTopMargin) {
+            return Math.max(0, containerTopPadding);
+        }
+
+        return Math.max(0, safeTopInset);
     }
 
     /**
-     * CSS custom-property inset for the bottom safe area. Only published when enabledSafeBottomMargin
-     * is on; container padding and env() insets are handled separately (#672).
+     * CSS custom-property inset for the bottom safe area. Container padding still follows
+     * enabledSafeBottomMargin; the CSS variables always carry the physical inset for env() fallbacks
+     * (#814).
      */
     static int cssBottomInset(boolean enabledSafeBottomMargin, int safeBottomInset) {
-        return enabledSafeBottomMargin ? Math.max(0, safeBottomInset) : 0;
+        return Math.max(0, safeBottomInset);
+    }
+
+    /**
+     * Bottom inset forwarded to the page as CSS variables. Container padding keeps using the layout
+     * inset; when enabledSafeBottomMargin is off, fall back to navigation bar height if the window
+     * reports zero (#814).
+     */
+    static int resolveCssBottomInset(
+        boolean enabledSafeBottomMargin,
+        int layoutBottomInset,
+        int systemBarsTop,
+        int systemBarsBottom,
+        int navigationBarsBottom,
+        int systemGesturesBottom,
+        int mandatoryGesturesBottom,
+        int systemBarsLeft,
+        int systemBarsRight,
+        int navigationBarsLeft,
+        int navigationBarsRight,
+        int navigationBarHeightFallback
+    ) {
+        if (enabledSafeBottomMargin) {
+            return Math.max(0, layoutBottomInset);
+        }
+
+        return Math.max(
+            0,
+            resolveSafeBottomInsetWithFallback(
+                systemBarsTop,
+                systemBarsBottom,
+                navigationBarsBottom,
+                systemGesturesBottom,
+                mandatoryGesturesBottom,
+                systemBarsLeft,
+                systemBarsRight,
+                navigationBarsLeft,
+                navigationBarsRight,
+                navigationBarHeightFallback,
+                true
+            )
+        );
     }
 
     /**

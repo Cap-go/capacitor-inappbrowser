@@ -4728,6 +4728,20 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             fallbackBottomInset,
             applyBottomInset
         );
+        int cssBottomInset = SafeAreaInsetsSupport.resolveCssBottomInset(
+            _options.getEnabledSafeMargin(),
+            safeBottomInset,
+            bars.top,
+            bars.bottom,
+            navigationBars.bottom,
+            systemGestures.bottom,
+            mandatoryGestures.bottom,
+            bars.left,
+            bars.right,
+            navigationBars.left,
+            navigationBars.right,
+            getSystemNavigationBarHeight()
+        );
         // Android 15+ uses edge-to-edge (decorFitsSystemWindows=false) and needs the IME inset applied.
         // Older dialogs still resize for the keyboard; re-applying decor IME creates a black gap (#622).
         int imeBottom = SafeAreaInsetsSupport.resolveImeBottomInset(keyboardVisible, ime.bottom, isEdgeToEdge);
@@ -4763,8 +4777,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             container.setPadding(bars.left, padTop, bars.right, padBottom);
         }
 
-        int cssTop = SafeAreaInsetsSupport.cssTopInset(_options.getEnabledSafeTopMargin(), padTop);
-        int cssBottom = SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), safeBottomInset);
+        int safeTopInset = Math.max(statusBarTop, bars.top);
+        int cssTop = SafeAreaInsetsSupport.cssTopInset(_options.getEnabledSafeTopMargin(), padTop, safeTopInset);
+        int cssBottom = SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset);
         float density = _context.getResources().getDisplayMetrics().density;
         injectSafeAreaCssVariables(
             SafeAreaInsetsSupport.physicalToCssPixels(cssTop, density),

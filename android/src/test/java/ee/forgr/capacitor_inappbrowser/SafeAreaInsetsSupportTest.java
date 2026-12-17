@@ -170,8 +170,8 @@ public class SafeAreaInsetsSupportTest {
 
     @Test
     public void cssTopInsetFollowsSafeTopOption() {
-        assertEquals(87, SafeAreaInsetsSupport.cssTopInset(true, 87));
-        assertEquals(0, SafeAreaInsetsSupport.cssTopInset(false, 87));
+        assertEquals(87, SafeAreaInsetsSupport.cssTopInset(true, 87, 63));
+        assertEquals(63, SafeAreaInsetsSupport.cssTopInset(false, 0, 63));
     }
 
     @Test
@@ -187,8 +187,15 @@ public class SafeAreaInsetsSupportTest {
     }
 
     @Test
-    public void cssBottomInsetFollowsSafeBottomOption() {
+    public void cssBottomInsetPublishesPhysicalInsetInFullscreen() {
         assertEquals(84, SafeAreaInsetsSupport.cssBottomInset(true, 84));
-        assertEquals(0, SafeAreaInsetsSupport.cssBottomInset(false, 84));
+        assertEquals(84, SafeAreaInsetsSupport.cssBottomInset(false, 84));
+    }
+
+    @Test
+    public void cssBottomInsetFallsBackWhenFullscreenReportsZero() {
+        assertEquals(48, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48));
+        assertEquals(24, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 16, 24, 8, 0, 0, 0, 0, 48));
+        assertEquals(84, SafeAreaInsetsSupport.resolveCssBottomInset(true, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48));
     }
 }

@@ -211,20 +211,30 @@ final class InAppBrowserPluginTests: XCTestCase {
         )
     }
 
-    func testSafeAreaLayoutNegatesBottomInsetWhenDisabled() {
+    func testSafeAreaLayoutPublishesBottomInsetForFullscreenCss() {
         XCTAssertEqual(
             WebViewSafeAreaLayoutSupport.additionalBottomSafeAreaOffset(
                 enabledSafeBottomMargin: false,
                 safeAreaBottomInset: 34
             ),
-            -34
+            0
         )
         XCTAssertEqual(
             WebViewSafeAreaLayoutSupport.cssBottomInset(
                 enabledSafeBottomMargin: false,
                 safeAreaBottomInset: 34
             ),
-            0
+            34
+        )
+    }
+
+    func testSafeAreaLayoutPublishesTopInsetForFullscreenCss() {
+        XCTAssertEqual(
+            WebViewSafeAreaLayoutSupport.cssTopInset(
+                enabledSafeTopMargin: false,
+                safeAreaTopInset: 59
+            ),
+            59
         )
     }
 
