@@ -6,7 +6,9 @@ script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 repo_root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
 example_dir="$repo_root/example-app"
 head_apk="/tmp/safe-area-814-head-debug.apk"
-before_png="$repo_root/maestro-artifacts/safe-area-814/before-main.png"
+before_png_dir="$repo_root/maestro-artifacts/safe-area-814"
+before_png_file="$before_png_dir/before-main.png"
+before_png_maestro="maestro-artifacts/safe-area-814/before-main"
 backup_dir="/tmp/safe-area-814-main-plugin-backup"
 
 android_repo_java_paths="
@@ -99,11 +101,16 @@ trap restore_plugin_files EXIT
 cd "$example_dir/android"
 ./gradlew :app:assembleDebug
 
-mkdir -p "$(dirname "$before_png")"
+mkdir -p "$before_png_dir"
 adb uninstall "$app_id" >/dev/null 2>&1 || true
 sh "$repo_root/scripts/install-android-apk-with-retry.sh" "$apk_path"
 sh "$repo_root/scripts/start-android-maestro-app.sh" "$app_id" "$app_id/.MainActivity"
-"$maestro_bin" test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${before_png}" "$repo_root/.maestro/safe-area-814-android.yaml"
+cd "$repo_root"
+"$maestro_bin" test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${before_png_maestro}" "$repo_root/.maestro/safe-area-814-android.yaml"
+if [ ! -f "$before_png_file" ]; then
+  echo "Expected Maestro screenshot at $before_png_file"
+  exit 1
+fi
 
 restore_plugin_files
 trap - EXIT

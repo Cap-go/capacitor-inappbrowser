@@ -133,10 +133,15 @@ if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
 fi
 
 if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
-  safe_area_after="$(pwd)/maestro-artifacts/safe-area-814/after-head.png"
-  mkdir -p "$(dirname "$safe_area_after")"
-  echo "Recording safe area after screenshot at ${safe_area_after}"
-  maestro_cmd test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${safe_area_after}" ".maestro/safe-area-814-android.yaml"
+  safe_area_after_maestro="maestro-artifacts/safe-area-814/after-head"
+  safe_area_after_file="$(pwd)/maestro-artifacts/safe-area-814/after-head.png"
+  mkdir -p "$(dirname "$safe_area_after_file")"
+  echo "Recording safe area after screenshot at ${safe_area_after_file}"
+  maestro_cmd test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${safe_area_after_maestro}" ".maestro/safe-area-814-android.yaml"
+  if [ ! -f "$safe_area_after_file" ]; then
+    echo "Expected Maestro screenshot at $safe_area_after_file"
+    exit 1
+  fi
 fi
 
 if [ "$platform" != "ios" ] || [ "$first_status" -eq 0 ]; then
