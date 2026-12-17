@@ -123,14 +123,14 @@ if [ "$baseline_bytes" -lt 500 ]; then
   exit 1
 fi
 
-if [ "$platform" = "android" ]; then
-  sh "$script_dir/capture-safe-area-814-before-only.sh"
-fi
-
 set +e
 run_flow
 first_status=$?
 set -e
+
+if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
+  sh "$script_dir/capture-safe-area-814-before-only.sh"
+fi
 
 if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
   safe_area_after="$(pwd)/maestro-artifacts/safe-area-814/after-head.png"

@@ -7,11 +7,11 @@ repo_root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
 example_dir="$repo_root/example-app"
 head_apk="/tmp/safe-area-814-head-debug.apk"
 before_png="$repo_root/maestro-artifacts/safe-area-814/before-main.png"
+backup_dir="/tmp/safe-area-814-main-plugin-backup"
 
-plugin_paths="
+android_repo_java_paths="
 android/src/main/java/ee/forgr/capacitor_inappbrowser/SafeAreaInsetsSupport.java
 android/src/main/java/ee/forgr/capacitor_inappbrowser/WebViewDialog.java
-ios/Sources/InAppBrowserPlugin/WKWebViewController.swift
 "
 
 maestro_bin="${HOME}/.maestro/bin/maestro"
@@ -34,28 +34,63 @@ fi
 
 cp "$apk_path" "$head_apk"
 
-restore_plugin_files() {
-  git -C "$repo_root" checkout HEAD -- $plugin_paths
+find_consumed_plugin_android_dir() {
+  find "$example_dir/node_modules" -path '*/@capgo/capacitor-inappbrowser/android' -type d 2>/dev/null | head -n 1
 }
 
-echo "Recording safe area before screenshot from origin/main plugin sources"
-if ! git -C "$repo_root" diff --quiet -- $plugin_paths && ! git -C "$repo_root" diff --cached --quiet -- $plugin_paths; then
-  echo "Refusing to overwrite local plugin edits in: $plugin_paths"
+restore_plugin_files() {
+  if [ ! -d "$backup_dir" ]; then
+    return 0
+  fi
+  consumed_android="$(find_consumed_plugin_android_dir)"
+  for relative_path in $android_repo_java_paths; do
+    backup="$backup_dir/$(echo "$relative_path" | tr '/' '_')"
+    if [ ! -f "$backup" ]; then
+      continue
+    fi
+    cp "$backup" "$repo_root/$relative_path"
+    if [ -n "$consumed_android" ]; then
+      cp "$backup" "$consumed_android/${relative_path#android/}"
+    fi
+  done
+  rm -rf "$backup_dir"
+}
+
+apply_origin_main_android_sources() {
+  git -C "$repo_root" fetch origin main
+
+  consumed_android="$(find_consumed_plugin_android_dir)"
+  if [ -z "$consumed_android" ]; then
+    echo "Could not locate consumed @capgo/capacitor-inappbrowser/android directory"
+    exit 1
+  fi
+
+  rm -rf "$backup_dir"
+  mkdir -p "$backup_dir"
+
+  for relative_path in $android_repo_java_paths; do
+    backup="$backup_dir/$(echo "$relative_path" | tr '/' '_')"
+    repo_target="$repo_root/$relative_path"
+    consumed_target="$consumed_android/${relative_path#android/}"
+
+    cp "$repo_target" "$backup"
+    git -C "$repo_root" show "origin/main:$relative_path" >"$repo_target"
+    cp "$repo_target" "$consumed_target"
+  done
+}
+
+echo "Recording safe area before screenshot from origin/main Android plugin sources"
+if ! git -C "$repo_root" diff --quiet -- $android_repo_java_paths \
+  && ! git -C "$repo_root" diff --cached --quiet -- $android_repo_java_paths; then
+  echo "Refusing to overwrite local plugin edits in: $android_repo_java_paths"
   exit 1
 fi
 
-git -C "$repo_root" fetch origin main
-git -C "$repo_root" checkout origin/main -- $plugin_paths
+apply_origin_main_android_sources
 trap restore_plugin_files EXIT
 
-cd "$repo_root"
-bun run build
-cd "$example_dir"
-bun install --ignore-scripts
-bunx cap sync android
-cd android
+cd "$example_dir/android"
 ./gradlew :app:assembleDebug
-apk_path="$example_dir/android/app/build/outputs/apk/debug/app-debug.apk"
 
 mkdir -p "$(dirname "$before_png")"
 adb uninstall "$app_id" >/dev/null 2>&1 || true
