@@ -95,8 +95,8 @@ if ! git -C "$repo_root" diff --quiet -- $android_repo_java_paths \
   exit 1
 fi
 
-apply_origin_main_android_sources
 trap restore_plugin_files EXIT
+apply_origin_main_android_sources
 
 cd "$example_dir/android"
 ./gradlew :app:assembleDebug
