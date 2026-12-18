@@ -7215,6 +7215,47 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                             Intent intent;
                             if (url.startsWith("intent:")) {
                                 intent = BrowsableIntentSupport.parseBrowsableIntent(url);
+                                if (
+                                    !BrowsableIntentSupport.shouldLaunchBrowsableIntent(
+                                        context.getPackageManager(),
+                                        intent,
+                                        context.getPackageName()
+                                    )
+                                ) {
+                                    String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
+                                    if (fallbackUrl != null) {
+                                        Log.w(
+                                            "InAppBrowser",
+                                            "Refusing non-exported intent target, loading browser_fallback_url: " +
+                                                fallbackUrl
+                                        );
+                                        view.post(() -> {
+                                            if (isDismissing || _webView == null || _webView != view) {
+                                                return;
+                                            }
+                                            _webView.loadUrl(fallbackUrl);
+                                        });
+                                        if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                            _options.getCallbacks().customSchemeIntercepted(url, true);
+                                        }
+                                        if (request.isForMainFrame()) {
+                                            stopReloadGesture();
+                                        }
+                                        return true;
+                                    }
+                                    Log.w("InAppBrowser", "Refusing non-exported intent target with no fallback: " + url);
+                                    if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                        _options.getCallbacks().customSchemeIntercepted(url, false);
+                                    }
+                                    if (_options.getCallbacks() != null && request.isForMainFrame()) {
+                                        _options.getCallbacks().pageLoadError();
+                                        rejectOpenWebViewIfNeeded("No exported handler available for intent URL: " + url);
+                                    }
+                                    if (request.isForMainFrame()) {
+                                        stopReloadGesture();
+                                    }
+                                    return true;
+                                }
                             } else {
                                 intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                             }

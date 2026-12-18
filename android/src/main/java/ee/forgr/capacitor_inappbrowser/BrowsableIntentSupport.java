@@ -1,7 +1,10 @@
 package ee.forgr.capacitor_inappbrowser;
 
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import java.net.URISyntaxException;
+import java.util.List;
 
 /**
  * Parses and sanitizes page-controlled {@code intent:} URLs for external activity resolution.
@@ -22,6 +25,57 @@ final class BrowsableIntentSupport {
         intent.addCategory(Intent.CATEGORY_BROWSABLE);
         intent.setComponent(null);
         intent.setSelector(null);
+    }
+
+    /**
+     * Returns false when {@link PackageManager} resolves a concrete non-exported activity target.
+     * A null resolve result is treated as allowed so external handlers outside manifest queries still
+     * reach {@link android.content.Context#startActivity(Intent)}.
+     */
+    static boolean shouldLaunchBrowsableIntent(PackageManager packageManager, Intent intent, String hostPackageName) {
+        if (packageManager == null || intent == null) {
+            return true;
+        }
+
+        ResolveInfo resolved = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
+        List<ResolveInfo> hostMatches = null;
+        String targetPackage = intent.getPackage();
+        if (hostPackageName != null && hostPackageName.equals(targetPackage) && (resolved == null || resolved.activityInfo == null)) {
+            hostMatches = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+        }
+
+        return evaluateBrowsableLaunch(resolved, hostMatches, hostPackageName, targetPackage);
+    }
+
+    static boolean evaluateBrowsableLaunch(
+        ResolveInfo resolved,
+        List<ResolveInfo> hostPackageMatches,
+        String hostPackageName,
+        String intentTargetPackage
+    ) {
+        if (resolved != null && resolved.activityInfo != null) {
+            return resolved.activityInfo.exported;
+        }
+
+        if (hostPackageName == null || hostPackageName.isEmpty()) {
+            return true;
+        }
+
+        if (!hostPackageName.equals(intentTargetPackage)) {
+            return true;
+        }
+
+        if (hostPackageMatches == null || hostPackageMatches.isEmpty()) {
+            return true;
+        }
+
+        for (ResolveInfo match : hostPackageMatches) {
+            if (match.activityInfo != null && hostPackageName.equals(match.activityInfo.packageName) && !match.activityInfo.exported) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     static String getBrowserFallbackUrl(Intent intent) {

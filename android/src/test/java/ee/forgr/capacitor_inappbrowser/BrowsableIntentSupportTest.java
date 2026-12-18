@@ -1,17 +1,23 @@
 package ee.forgr.capacitor_inappbrowser;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import java.net.URISyntaxException;
+import java.util.Arrays;
+import java.util.Collections;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
@@ -88,5 +94,56 @@ public class BrowsableIntentSupportTest {
         Intent intent = BrowsableIntentSupport.parseBrowsableIntent("intent:#Intent;action=android.intent.action.VIEW;scheme=https;end");
         assertNotNull(intent);
         assertNull(BrowsableIntentSupport.getBrowserFallbackUrl(intent));
+    }
+
+    @Test
+    public void refusesNonExportedHostBrowsableTarget() {
+        String hostPackage = RuntimeEnvironment.getApplication().getPackageName();
+        ResolveInfo resolveInfo = new ResolveInfo();
+        resolveInfo.activityInfo = new ActivityInfo();
+        resolveInfo.activityInfo.packageName = hostPackage;
+        resolveInfo.activityInfo.name = hostPackage + ".InternalBrowsableActivity";
+        resolveInfo.activityInfo.exported = false;
+
+        assertFalse(
+            BrowsableIntentSupport.evaluateBrowsableLaunch(resolveInfo, Collections.emptyList(), hostPackage, hostPackage)
+        );
+    }
+
+    @Test
+    public void allowsExportedResolvableTarget() {
+        String hostPackage = RuntimeEnvironment.getApplication().getPackageName();
+        ResolveInfo resolveInfo = new ResolveInfo();
+        resolveInfo.activityInfo = new ActivityInfo();
+        resolveInfo.activityInfo.packageName = "com.partner.app";
+        resolveInfo.activityInfo.name = "com.partner.app.ExportedActivity";
+        resolveInfo.activityInfo.exported = true;
+
+        assertTrue(
+            BrowsableIntentSupport.evaluateBrowsableLaunch(resolveInfo, Collections.emptyList(), hostPackage, "com.partner.app")
+        );
+    }
+
+    @Test
+    public void allowsWhenResolveActivityReturnsNull() {
+        String hostPackage = RuntimeEnvironment.getApplication().getPackageName();
+
+        assertTrue(
+            BrowsableIntentSupport.evaluateBrowsableLaunch(null, Collections.emptyList(), hostPackage, "com.external.unqueried.app")
+        );
+    }
+
+    @Test
+    public void refusesHostPackageQueryMatchWhenResolveIsNull() {
+        String hostPackage = "com.example.host";
+        ResolveInfo nonExported = new ResolveInfo();
+        nonExported.activityInfo = new ActivityInfo();
+        nonExported.activityInfo.packageName = hostPackage;
+        nonExported.activityInfo.name = hostPackage + ".PrivateActivity";
+        nonExported.activityInfo.exported = false;
+
+        assertFalse(
+            BrowsableIntentSupport.evaluateBrowsableLaunch(null, Arrays.asList(nonExported), hostPackage, hostPackage)
+        );
     }
 }
