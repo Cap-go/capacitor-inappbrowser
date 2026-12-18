@@ -7214,7 +7214,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         try {
                             Intent intent;
                             if (url.startsWith("intent:")) {
-                                intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                                intent = BrowsableIntentSupport.parseBrowsableIntent(url);
                             } else {
                                 intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                             }
