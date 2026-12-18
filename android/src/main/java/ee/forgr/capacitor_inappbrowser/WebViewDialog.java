@@ -2252,26 +2252,13 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-        Uri uri = Uri.parse(url);
-        String host = uri.getHost();
-
-        if (host == null || host.isEmpty()) {
-            return false;
+        boolean blocked = BlockedHostSupport.shouldBlockHost(url, blockedHosts);
+        if (blocked) {
+            Uri uri = Uri.parse(url);
+            String host = uri.getHost();
+            Log.d("InAppBrowser", "Blocked managed download host detected: " + host);
         }
-
-        if (blockedHosts == null || blockedHosts.isEmpty()) {
-            return false;
-        }
-
-        String normalizedHost = host.toLowerCase(Locale.US);
-        for (String blockPattern : blockedHosts) {
-            if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase(Locale.US))) {
-                Log.d("InAppBrowser", "Blocked managed download host detected: " + host);
-                return true;
-            }
-        }
-
-        return false;
+        return blocked;
     }
 
     private boolean matchesBlockPattern(String host, String pattern) {
@@ -7049,27 +7036,13 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                  * @return true if the host should be blocked, false otherwise
                  */
                 private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-                    Uri uri = Uri.parse(url);
-                    String host = uri.getHost();
-
-                    if (host == null || host.isEmpty()) {
-                        return false;
+                    boolean blocked = BlockedHostSupport.shouldBlockHost(url, blockedHosts);
+                    if (blocked) {
+                        Uri uri = Uri.parse(url);
+                        String host = uri.getHost();
+                        Log.d("InAppBrowser", "Blocked host detected: " + host);
                     }
-
-                    if (blockedHosts == null || blockedHosts.isEmpty()) {
-                        return false;
-                    }
-
-                    String normalizedHost = host.toLowerCase();
-
-                    for (String blockPattern : blockedHosts) {
-                        if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase())) {
-                            Log.d("InAppBrowser", "Blocked host detected: " + host);
-                            return true;
-                        }
-                    }
-
-                    return false;
+                    return blocked;
                 }
 
                 /**
@@ -7225,18 +7198,22 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                     String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
                                     if (fallbackUrl != null) {
                                         List<String> blockedHosts = _options.getBlockedHosts();
-                                        if (
-                                            blockedHosts != null &&
-                                            !blockedHosts.isEmpty() &&
-                                            request.isForMainFrame() &&
-                                            shouldBlockHost(fallbackUrl, blockedHosts)
-                                        ) {
+                                        if (blockedHosts != null && !blockedHosts.isEmpty() && shouldBlockHost(fallbackUrl, blockedHosts)) {
                                             if (_options.getCallbacks() != null) {
                                                 _options.getCallbacks().urlChangeEvent(fallbackUrl);
                                             }
                                             Log.d("InAppBrowser", "Navigation blocked for URL: " + fallbackUrl);
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
+                                            }
                                             if (request.isForMainFrame()) {
                                                 stopReloadGesture();
+                                            }
+                                            return true;
+                                        }
+                                        if (!request.isForMainFrame()) {
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
                                             }
                                             return true;
                                         }
@@ -7244,14 +7221,15 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                             "InAppBrowser",
                                             "Refusing non-exported intent target, loading browser_fallback_url: " + fallbackUrl
                                         );
-                                        view.post(() -> {
+                                        final String loadFallbackUrl = fallbackUrl;
+                                        mainHandler.post(() -> {
                                             if (isDismissing || _webView == null || _webView != view) {
                                                 return;
                                             }
-                                            _webView.loadUrl(fallbackUrl);
+                                            _webView.loadUrl(loadFallbackUrl);
                                         });
                                         if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
-                                            _options.getCallbacks().customSchemeIntercepted(url, true);
+                                            _options.getCallbacks().customSchemeIntercepted(url, false);
                                         }
                                         if (request.isForMainFrame()) {
                                             stopReloadGesture();
