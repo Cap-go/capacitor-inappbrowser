@@ -26,6 +26,28 @@ final class BrowsableIntentSupport {
         return intent;
     }
 
+    /**
+     * Parses an {@code intent:} URL using legacy behavior when restriction is off, or browsable sanitization when on.
+     */
+    static Intent parseIntentForLaunch(String url, boolean restrictIntentToBrowsable) throws URISyntaxException {
+        if (restrictIntentToBrowsable) {
+            return parseBrowsableIntent(url);
+        }
+        return Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+    }
+
+    static boolean isIntentLaunchAllowed(
+        PackageManager packageManager,
+        Intent intent,
+        String hostPackageName,
+        boolean restrictIntentToBrowsable
+    ) {
+        if (!restrictIntentToBrowsable) {
+            return true;
+        }
+        return shouldLaunchBrowsableIntent(packageManager, intent, hostPackageName);
+    }
+
     static void sanitizeBrowsableIntent(Intent intent) {
         intent.addCategory(Intent.CATEGORY_BROWSABLE);
         intent.setComponent(null);

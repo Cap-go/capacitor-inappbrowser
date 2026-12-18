@@ -25,6 +25,38 @@ import org.robolectric.annotation.Config;
 public class BrowsableIntentSupportTest {
 
     @Test
+    public void parseIntentForLaunch_whenRestricted_stripsExplicitComponent() throws Exception {
+        String url = "intent:#Intent;component=com.example.host/com.example.host.NonExportedActivity;action=android.intent.action.VIEW;end";
+        Intent intent = BrowsableIntentSupport.parseIntentForLaunch(url, true);
+
+        assertNull(intent.getComponent());
+        assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE));
+    }
+
+    @Test
+    public void parseIntentForLaunch_whenNotRestricted_preservesLegacyIntentShape() throws Exception {
+        String url = "intent:#Intent;component=com.example.host/com.example.host.NonExportedActivity;action=android.intent.action.VIEW;end";
+        Intent restricted = BrowsableIntentSupport.parseIntentForLaunch(url, true);
+        Intent legacy = BrowsableIntentSupport.parseIntentForLaunch(url, false);
+
+        assertNotNull(legacy.getComponent());
+        assertFalse(legacy.hasCategory(Intent.CATEGORY_BROWSABLE));
+        assertEquals(restricted.getAction(), legacy.getAction());
+    }
+
+    @Test
+    public void isIntentLaunchAllowed_whenNotRestricted_skipsBrowsableExportChecks() {
+        String hostPackage = RuntimeEnvironment.getApplication().getPackageName();
+        ResolveInfo nonExported = new ResolveInfo();
+        nonExported.activityInfo = new ActivityInfo();
+        nonExported.activityInfo.packageName = hostPackage;
+        nonExported.activityInfo.exported = false;
+
+        assertFalse(BrowsableIntentSupport.evaluateBrowsableLaunch(null, Collections.singletonList(nonExported), hostPackage, null));
+        assertTrue(BrowsableIntentSupport.isIntentLaunchAllowed(null, new Intent(), hostPackage, false));
+    }
+
+    @Test
     public void stripsExplicitComponent() throws Exception {
         String url = "intent:#Intent;component=com.example.host/com.example.host.NonExportedActivity;action=android.intent.action.VIEW;end";
         Intent intent = BrowsableIntentSupport.parseBrowsableIntent(url);

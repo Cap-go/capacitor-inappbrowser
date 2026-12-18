@@ -7187,12 +7187,14 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         try {
                             Intent intent;
                             if (url.startsWith("intent:")) {
-                                intent = BrowsableIntentSupport.parseBrowsableIntent(url);
+                                boolean restrictIntentToBrowsable = _options.getRestrictIntentToBrowsable();
+                                intent = BrowsableIntentSupport.parseIntentForLaunch(url, restrictIntentToBrowsable);
                                 if (
-                                    !BrowsableIntentSupport.shouldLaunchBrowsableIntent(
+                                    !BrowsableIntentSupport.isIntentLaunchAllowed(
                                         context.getPackageManager(),
                                         intent,
-                                        context.getPackageName()
+                                        context.getPackageName(),
+                                        restrictIntentToBrowsable
                                     )
                                 ) {
                                     String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
