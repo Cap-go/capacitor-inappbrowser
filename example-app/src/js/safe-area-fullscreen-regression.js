@@ -119,9 +119,16 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         if (!probeWebViewId || event.id !== probeWebViewId) {
           return;
         }
+        const failedId = probeWebViewId;
         void (async () => {
           await cleanupProbeRun(handles);
           setStatus("Safe area probe failed", "pageLoadError");
+          probeWebViewId = null;
+          try {
+            await InAppBrowser.close({ id: failedId });
+          } catch (_error) {
+            // ignore
+          }
         })();
       });
 

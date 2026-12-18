@@ -197,7 +197,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
             @Override
             public void releaseManagedInstance() {
-                unregisterWebView(webViewId);
+                Runnable unregister = () -> unregisterWebView(webViewId);
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(unregister);
+                } else {
+                    unregister.run();
+                }
             }
 
             @Override

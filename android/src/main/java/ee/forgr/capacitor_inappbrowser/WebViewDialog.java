@@ -566,6 +566,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return SystemBarsControllerState.capture(hostWindow).isStatusVisible();
     }
 
+    private int resolveStatusBarTopFallback() {
+        return isHostStatusBarVisible() && !isFullscreen() ? getSystemStatusBarHeight() : 0;
+    }
+
     private void updateFullscreenExitInsets(WindowInsetsCompat insets) {
         if (fullscreenExitButton == null || insets == null) return;
         // Hidden status bars need no space in landscape; cutouts and navigation gestures always do.
@@ -1189,11 +1193,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     private void rollbackUninitializedOpenWebView() {
-        if (_options != null && _options.getCallbacks() != null) {
-            _options.getCallbacks().releaseManagedInstance();
-        }
-
-        Runnable dismissRunnable = () -> {
+        Runnable rollbackRunnable = () -> {
+            if (_options != null && _options.getCallbacks() != null) {
+                _options.getCallbacks().releaseManagedInstance();
+            }
             if (isDismissing) {
                 return;
             }
@@ -1205,9 +1208,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         };
 
         if (activity != null) {
-            activity.runOnUiThread(dismissRunnable);
+            activity.runOnUiThread(rollbackRunnable);
         } else {
-            dismissRunnable.run();
+            rollbackRunnable.run();
         }
     }
 
@@ -4737,13 +4740,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             isEdgeToEdge,
             layoutBehindNavigationBar
         );
-        boolean hostStatusBarVisible = isHostStatusBarVisible();
         int statusBarTop = SafeAreaInsetsSupport.resolveStatusBarTop(
             bars.top,
             bars.bottom,
             bars.left,
             bars.right,
-            hostStatusBarVisible ? getSystemStatusBarHeight() : 0
+            resolveStatusBarTopFallback()
         );
         int fallbackBottomInset = applyBottomInset ? getSystemNavigationBarHeight() : 0;
         int safeBottomInset = SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(
@@ -4794,7 +4796,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             // instead of the status_bar_height resource used for the initial layout.
             View toolbarView = findBrowserContentDescendant(R.id.tool_bar);
             if (toolbarView != null && toolbarView.getParent() instanceof com.google.android.material.appbar.AppBarLayout appBarLayout) {
-                int appBarTopInset = hostStatusBarVisible ? statusBarTop : 0;
+                int appBarTopInset = isHostStatusBarVisible() ? statusBarTop : 0;
                 applyAppBarTopInset(appBarLayout, appBarTopInset);
             }
         }
@@ -4830,13 +4832,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             isEdgeToEdge,
             layoutBehindNavigationBar
         );
-        boolean hostStatusBarVisible = isHostStatusBarVisible();
         int statusBarTop = SafeAreaInsetsSupport.resolveStatusBarTop(
             bars.top,
             bars.bottom,
             bars.left,
             bars.right,
-            hostStatusBarVisible ? getSystemStatusBarHeight() : 0
+            resolveStatusBarTopFallback()
         );
         int fallbackBottomInset = applyBottomInset ? getSystemNavigationBarHeight() : 0;
         int safeBottomInset = SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(
