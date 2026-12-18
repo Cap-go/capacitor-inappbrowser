@@ -97,6 +97,31 @@ public class BrowsableIntentSupportTest {
     }
 
     @Test
+    public void rejectsNonHttpBrowserFallbackSchemes() {
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("javascript:alert(1)"));
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("file:///etc/passwd"));
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("data:text/html,hello"));
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("intent://scan/#Intent;end"));
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("content://com.example/files/doc"));
+    }
+
+    @Test
+    public void rejectsHttpFallbackWithoutHost() {
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("https://"));
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("http:///path"));
+    }
+
+    @Test
+    public void acceptsHttpAndHttpsBrowserFallbackUrls() {
+        assertEquals("https://play.google.com/store", BrowsableIntentSupport.normalizeHttpFallbackUrl("https://play.google.com/store"));
+        assertEquals("http://example.com/path", BrowsableIntentSupport.normalizeHttpFallbackUrl("http://example.com/path"));
+
+        Intent intent = new Intent();
+        intent.putExtra(BrowsableIntentSupport.BROWSER_FALLBACK_URL_EXTRA, "HTTPS://Example.COM/page");
+        assertEquals("HTTPS://Example.COM/page", BrowsableIntentSupport.getBrowserFallbackUrl(intent));
+    }
+
+    @Test
     public void refusesNonExportedHostBrowsableTarget() {
         String hostPackage = RuntimeEnvironment.getApplication().getPackageName();
         ResolveInfo resolveInfo = new ResolveInfo();

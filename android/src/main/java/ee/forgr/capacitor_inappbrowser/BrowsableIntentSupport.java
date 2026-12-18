@@ -3,8 +3,10 @@ package ee.forgr.capacitor_inappbrowser;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import java.net.URISyntaxException;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Parses and sanitizes page-controlled {@code intent:} URLs for external activity resolution.
@@ -82,10 +84,30 @@ final class BrowsableIntentSupport {
         if (intent == null) {
             return null;
         }
-        String fallback = intent.getStringExtra(BROWSER_FALLBACK_URL_EXTRA);
-        if (fallback == null || fallback.isEmpty()) {
+        return normalizeHttpFallbackUrl(intent.getStringExtra(BROWSER_FALLBACK_URL_EXTRA));
+    }
+
+    static String normalizeHttpFallbackUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) {
             return null;
         }
-        return fallback;
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        Uri uri = Uri.parse(trimmed);
+        String scheme = uri.getScheme();
+        if (scheme == null) {
+            return null;
+        }
+        String normalizedScheme = scheme.toLowerCase(Locale.ROOT);
+        if (!"http".equals(normalizedScheme) && !"https".equals(normalizedScheme)) {
+            return null;
+        }
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) {
+            return null;
+        }
+        return trimmed;
     }
 }

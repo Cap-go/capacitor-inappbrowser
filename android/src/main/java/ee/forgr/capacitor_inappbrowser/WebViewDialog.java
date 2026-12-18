@@ -7224,6 +7224,22 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                 ) {
                                     String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
                                     if (fallbackUrl != null) {
+                                        List<String> blockedHosts = _options.getBlockedHosts();
+                                        if (
+                                            blockedHosts != null &&
+                                            !blockedHosts.isEmpty() &&
+                                            request.isForMainFrame() &&
+                                            shouldBlockHost(fallbackUrl, blockedHosts)
+                                        ) {
+                                            if (_options.getCallbacks() != null) {
+                                                _options.getCallbacks().urlChangeEvent(fallbackUrl);
+                                            }
+                                            Log.d("InAppBrowser", "Navigation blocked for URL: " + fallbackUrl);
+                                            if (request.isForMainFrame()) {
+                                                stopReloadGesture();
+                                            }
+                                            return true;
+                                        }
                                         Log.w(
                                             "InAppBrowser",
                                             "Refusing non-exported intent target, loading browser_fallback_url: " + fallbackUrl
