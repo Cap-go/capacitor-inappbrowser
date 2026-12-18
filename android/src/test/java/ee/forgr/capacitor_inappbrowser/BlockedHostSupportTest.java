@@ -34,7 +34,14 @@ public class BlockedHostSupportTest {
     }
 
     @Test
-    public void skipsNonAsciiHostnameForBlocking() {
+    public void blocksUnicodeSubdomainUnderAsciiWildcardRule() {
+        assertTrue(
+            BlockedHostSupport.shouldBlockHost("https://sub\u00FC.blocked.com/download", Collections.singletonList("*.blocked.com"))
+        );
+    }
+
+    @Test
+    public void doesNotBlockUnrelatedUnicodeHost() {
         assertFalse(
             BlockedHostSupport.shouldBlockHost(
                 "https://\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45.com/",

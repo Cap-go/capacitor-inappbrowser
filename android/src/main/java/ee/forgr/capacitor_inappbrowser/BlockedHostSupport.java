@@ -25,7 +25,7 @@ final class BlockedHostSupport {
         Uri uri = Uri.parse(url);
         String host = uri.getHost();
 
-        if (host == null || host.isEmpty() || !isAsciiHostname(host)) {
+        if (host == null || host.isEmpty()) {
             return false;
         }
 

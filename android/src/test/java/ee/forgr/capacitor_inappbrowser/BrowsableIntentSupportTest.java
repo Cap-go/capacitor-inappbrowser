@@ -223,4 +223,9 @@ public class BrowsableIntentSupportTest {
     public void rejectsFullwidthHostInBrowserFallbackUrl() {
         assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("https://\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45.com/path"));
     }
+
+    @Test
+    public void rejectsUnicodeSubdomainFallbackEvenWhenAsciiSuffixWouldMatchBlockList() {
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("https://sub\u00FC.blocked.com/path"));
+    }
 }
