@@ -11,9 +11,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Parses and sanitizes page-controlled {@code intent:} URLs for external activity resolution.
- */
+/** Opt-in sanitization and resolution checks for page-controlled {@code intent:} URLs. */
 final class BrowsableIntentSupport {
 
     static final String BROWSER_FALLBACK_URL_EXTRA = "browser_fallback_url";
@@ -22,43 +20,12 @@ final class BrowsableIntentSupport {
 
     static Intent parseBrowsableIntent(String url) throws URISyntaxException {
         Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
-        sanitizeBrowsableIntent(intent);
-        return intent;
-    }
-
-    /**
-     * Parses an {@code intent:} URL using legacy behavior when restriction is off, or browsable sanitization when on.
-     */
-    static Intent parseIntentForLaunch(String url, boolean restrictIntentToBrowsable) throws URISyntaxException {
-        if (restrictIntentToBrowsable) {
-            return parseBrowsableIntent(url);
-        }
-        return Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
-    }
-
-    static boolean isIntentLaunchAllowed(
-        PackageManager packageManager,
-        Intent intent,
-        String hostPackageName,
-        boolean restrictIntentToBrowsable
-    ) {
-        if (!restrictIntentToBrowsable) {
-            return true;
-        }
-        return shouldLaunchBrowsableIntent(packageManager, intent, hostPackageName);
-    }
-
-    static void sanitizeBrowsableIntent(Intent intent) {
         intent.addCategory(Intent.CATEGORY_BROWSABLE);
         intent.setComponent(null);
         intent.setSelector(null);
+        return intent;
     }
 
-    /**
-     * Returns false when {@link PackageManager} resolves a concrete non-exported activity target.
-     * A null resolve result is treated as allowed so external handlers outside manifest queries still
-     * reach {@link android.content.Context#startActivity(Intent)}.
-     */
     static boolean shouldLaunchBrowsableIntent(PackageManager packageManager, Intent intent, String hostPackageName) {
         if (packageManager == null || intent == null) {
             return true;
@@ -138,8 +105,10 @@ final class BrowsableIntentSupport {
         if (rawUrl == null || rawUrl.isEmpty()) {
             return null;
         }
-        if (containsDisallowedControlCharacter(rawUrl)) {
-            return null;
+        for (int index = 0; index < rawUrl.length(); index++) {
+            if (rawUrl.charAt(index) <= 0x1F) {
+                return null;
+            }
         }
         String trimmed = rawUrl.trim();
         if (trimmed.isEmpty()) {
@@ -155,18 +124,9 @@ final class BrowsableIntentSupport {
             return null;
         }
         String host = uri.getHost();
-        if (host == null || host.isEmpty() || !BlockedHostSupport.isAsciiHostname(host)) {
+        if (host == null || host.isEmpty()) {
             return null;
         }
         return trimmed;
-    }
-
-    private static boolean containsDisallowedControlCharacter(String value) {
-        for (int index = 0; index < value.length(); index++) {
-            if (value.charAt(index) <= 0x1F) {
-                return true;
-            }
-        }
-        return false;
     }
 }

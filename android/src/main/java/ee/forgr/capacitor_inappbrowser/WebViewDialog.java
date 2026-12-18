@@ -2252,13 +2252,26 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-        boolean blocked = BlockedHostSupport.shouldBlockHost(url, blockedHosts);
-        if (blocked) {
-            Uri uri = Uri.parse(url);
-            String host = uri.getHost();
-            Log.d("InAppBrowser", "Blocked managed download host detected: " + host);
+        Uri uri = Uri.parse(url);
+        String host = uri.getHost();
+
+        if (host == null || host.isEmpty()) {
+            return false;
         }
-        return blocked;
+
+        if (blockedHosts == null || blockedHosts.isEmpty()) {
+            return false;
+        }
+
+        String normalizedHost = host.toLowerCase(Locale.US);
+        for (String blockPattern : blockedHosts) {
+            if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase(Locale.US))) {
+                Log.d("InAppBrowser", "Blocked managed download host detected: " + host);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private boolean matchesBlockPattern(String host, String pattern) {
@@ -7036,13 +7049,27 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                  * @return true if the host should be blocked, false otherwise
                  */
                 private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-                    boolean blocked = BlockedHostSupport.shouldBlockHost(url, blockedHosts);
-                    if (blocked) {
-                        Uri uri = Uri.parse(url);
-                        String host = uri.getHost();
-                        Log.d("InAppBrowser", "Blocked host detected: " + host);
+                    Uri uri = Uri.parse(url);
+                    String host = uri.getHost();
+
+                    if (host == null || host.isEmpty()) {
+                        return false;
                     }
-                    return blocked;
+
+                    if (blockedHosts == null || blockedHosts.isEmpty()) {
+                        return false;
+                    }
+
+                    String normalizedHost = host.toLowerCase();
+
+                    for (String blockPattern : blockedHosts) {
+                        if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase())) {
+                            Log.d("InAppBrowser", "Blocked host detected: " + host);
+                            return true;
+                        }
+                    }
+
+                    return false;
                 }
 
                 /**
@@ -7187,72 +7214,69 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         try {
                             Intent intent;
                             if (url.startsWith("intent:")) {
-                                boolean restrictIntentToBrowsable = _options.getRestrictIntentToBrowsable();
-                                intent = BrowsableIntentSupport.parseIntentForLaunch(url, restrictIntentToBrowsable);
-                                if (
-                                    !BrowsableIntentSupport.isIntentLaunchAllowed(
-                                        context.getPackageManager(),
-                                        intent,
-                                        context.getPackageName(),
-                                        restrictIntentToBrowsable
-                                    )
-                                ) {
-                                    String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
-                                    if (fallbackUrl != null) {
-                                        if (!request.isForMainFrame()) {
+                                if (_options.getRestrictIntentToBrowsable()) {
+                                    intent = BrowsableIntentSupport.parseBrowsableIntent(url);
+                                    if (
+                                        !BrowsableIntentSupport.shouldLaunchBrowsableIntent(
+                                            context.getPackageManager(),
+                                            intent,
+                                            context.getPackageName()
+                                        )
+                                    ) {
+                                        String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
+                                        if (fallbackUrl != null && request.isForMainFrame()) {
+                                            List<String> blockedHosts = _options.getBlockedHosts();
+                                            if (
+                                                blockedHosts != null &&
+                                                !blockedHosts.isEmpty() &&
+                                                shouldBlockHost(fallbackUrl, blockedHosts)
+                                            ) {
+                                                if (_options.getCallbacks() != null) {
+                                                    _options.getCallbacks().urlChangeEvent(fallbackUrl);
+                                                }
+                                                Log.d("InAppBrowser", "Navigation blocked for URL: " + fallbackUrl);
+                                                if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                    _options.getCallbacks().customSchemeIntercepted(url, false);
+                                                }
+                                                if (_options.getCallbacks() != null) {
+                                                    _options.getCallbacks().pageLoadError();
+                                                }
+                                                stopReloadGesture();
+                                                return true;
+                                            }
+                                            final String loadFallbackUrl = fallbackUrl;
+                                            mainHandler.post(() -> {
+                                                if (isDismissing || _webView == null || _webView != view) {
+                                                    return;
+                                                }
+                                                _webView.loadUrl(loadFallbackUrl);
+                                            });
                                             if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
                                                 _options.getCallbacks().customSchemeIntercepted(url, false);
-                                            }
-                                            return true;
-                                        }
-                                        List<String> blockedHosts = _options.getBlockedHosts();
-                                        if (blockedHosts != null && !blockedHosts.isEmpty() && shouldBlockHost(fallbackUrl, blockedHosts)) {
-                                            if (_options.getCallbacks() != null) {
-                                                _options.getCallbacks().urlChangeEvent(fallbackUrl);
-                                            }
-                                            Log.d("InAppBrowser", "Navigation blocked for URL: " + fallbackUrl);
-                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
-                                                _options.getCallbacks().customSchemeIntercepted(url, false);
-                                            }
-                                            if (_options.getCallbacks() != null) {
-                                                _options.getCallbacks().pageLoadError();
-                                                rejectOpenWebViewIfNeeded("Navigation blocked for intent fallback URL: " + fallbackUrl);
                                             }
                                             stopReloadGesture();
                                             return true;
                                         }
-                                        Log.w(
-                                            "InAppBrowser",
-                                            "Refusing non-exported intent target, loading browser_fallback_url: " + fallbackUrl
-                                        );
-                                        final String loadFallbackUrl = fallbackUrl;
-                                        mainHandler.post(() -> {
-                                            if (isDismissing || _webView == null || _webView != view) {
-                                                rejectOpenWebViewIfNeeded("WebView was dismissed before intent fallback navigation");
-                                                return;
+                                        if (fallbackUrl != null) {
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
                                             }
-                                            _webView.loadUrl(loadFallbackUrl);
-                                        });
+                                            return true;
+                                        }
+                                        Log.w("InAppBrowser", "Refusing non-exported intent target with no fallback: " + url);
                                         if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
                                             _options.getCallbacks().customSchemeIntercepted(url, false);
+                                        }
+                                        if (_options.getCallbacks() != null && request.isForMainFrame()) {
+                                            _options.getCallbacks().pageLoadError();
                                         }
                                         if (request.isForMainFrame()) {
                                             stopReloadGesture();
                                         }
                                         return true;
                                     }
-                                    Log.w("InAppBrowser", "Refusing non-exported intent target with no fallback: " + url);
-                                    if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
-                                        _options.getCallbacks().customSchemeIntercepted(url, false);
-                                    }
-                                    if (_options.getCallbacks() != null && request.isForMainFrame()) {
-                                        _options.getCallbacks().pageLoadError();
-                                        rejectOpenWebViewIfNeeded("No exported handler available for intent URL: " + url);
-                                    }
-                                    if (request.isForMainFrame()) {
-                                        stopReloadGesture();
-                                    }
-                                    return true;
+                                } else {
+                                    intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
                                 }
                             } else {
                                 intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
@@ -8063,12 +8087,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         scheduleHostWebViewInsetRestore();
         detachBackLayer();
 
-        isDismissing = true;
-        rejectOpenWebViewIfNeeded("WebView was dismissed before openWebView completed");
-
         // First, stop any ongoing operations and disable further interactions
         if (_webView != null) {
             try {
+                isDismissing = true;
+
                 // Stop loading first to prevent any ongoing operations
                 _webView.stopLoading();
 
