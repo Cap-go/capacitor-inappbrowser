@@ -196,6 +196,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
 
             @Override
+            public void releaseManagedInstance() {
+                unregisterWebView(webViewId);
+            }
+
+            @Override
             public void customSchemeIntercepted(String url, boolean opened) {
                 notifyListeners("customSchemeIntercepted", new JSObject().put("id", webViewId).put("url", url).put("opened", opened));
             }

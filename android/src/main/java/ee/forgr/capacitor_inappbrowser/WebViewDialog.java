@@ -1183,6 +1183,32 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
         call.reject(message);
         openWebViewResolved = true;
+        if (!isInitialized) {
+            rollbackUninitializedOpenWebView();
+        }
+    }
+
+    private void rollbackUninitializedOpenWebView() {
+        if (_options != null && _options.getCallbacks() != null) {
+            _options.getCallbacks().releaseManagedInstance();
+        }
+
+        Runnable dismissRunnable = () -> {
+            if (isDismissing) {
+                return;
+            }
+            try {
+                dismiss();
+            } catch (Exception e) {
+                Log.w("InAppBrowser", "Failed to dismiss browser after open rejection: " + e.getMessage());
+            }
+        };
+
+        if (activity != null) {
+            activity.runOnUiThread(dismissRunnable);
+        } else {
+            dismissRunnable.run();
+        }
     }
 
     // Add this class to provide safer JavaScript interface
@@ -4584,6 +4610,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     : 0;
                 container.setPadding(0, 0, 0, imeBottom);
             }
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets navigationBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            Insets systemGestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures());
+            Insets mandatoryGestures = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
+            publishSafeAreaCssFromInsetTypes(bars, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0);
             return;
         }
         Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -4777,8 +4808,66 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             container.setPadding(bars.left, padTop, bars.right, padBottom);
         }
 
+        publishSafeAreaCssFromInsetTypes(bars, navigationBars, systemGestures, mandatoryGestures, isEdgeToEdge, padTop);
+    }
+
+    private void publishSafeAreaCssFromInsetTypes(
+        Insets bars,
+        Insets navigationBars,
+        Insets systemGestures,
+        Insets mandatoryGestures,
+        boolean isEdgeToEdge,
+        int containerTopPaddingForCss
+    ) {
+        if (_webView == null || _options == null) {
+            return;
+        }
+
+        boolean layoutBehindNavigationBar =
+            !backLayerActive && SystemUiChromeSupport.usesLayoutBehindNavigationBar(Build.VERSION.SDK_INT, isEdgeToEdge);
+        boolean applyBottomInset = SafeAreaInsetsSupport.shouldInsetBottomForContainer(
+            _options.getEnabledSafeMargin(),
+            isEdgeToEdge,
+            layoutBehindNavigationBar
+        );
+        boolean hostStatusBarVisible = isHostStatusBarVisible();
+        int statusBarTop = SafeAreaInsetsSupport.resolveStatusBarTop(
+            bars.top,
+            bars.bottom,
+            bars.left,
+            bars.right,
+            hostStatusBarVisible ? getSystemStatusBarHeight() : 0
+        );
+        int fallbackBottomInset = applyBottomInset ? getSystemNavigationBarHeight() : 0;
+        int safeBottomInset = SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(
+            bars.top,
+            bars.bottom,
+            navigationBars.bottom,
+            systemGestures.bottom,
+            mandatoryGestures.bottom,
+            bars.left,
+            bars.right,
+            navigationBars.left,
+            navigationBars.right,
+            fallbackBottomInset,
+            applyBottomInset
+        );
+        int cssBottomInset = SafeAreaInsetsSupport.resolveCssBottomInset(
+            _options.getEnabledSafeMargin(),
+            safeBottomInset,
+            bars.top,
+            bars.bottom,
+            navigationBars.bottom,
+            systemGestures.bottom,
+            mandatoryGestures.bottom,
+            bars.left,
+            bars.right,
+            navigationBars.left,
+            navigationBars.right,
+            getSystemNavigationBarHeight()
+        );
         int safeTopInset = Math.max(statusBarTop, bars.top);
-        int cssTop = SafeAreaInsetsSupport.cssTopInset(_options.getEnabledSafeTopMargin(), padTop, safeTopInset);
+        int cssTop = SafeAreaInsetsSupport.cssTopInset(_options.getEnabledSafeTopMargin(), containerTopPaddingForCss, safeTopInset);
         int cssBottom = SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset);
         float density = _context.getResources().getDisplayMetrics().density;
         injectSafeAreaCssVariables(

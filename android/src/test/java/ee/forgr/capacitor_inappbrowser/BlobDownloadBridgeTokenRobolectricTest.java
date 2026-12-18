@@ -259,6 +259,9 @@ public class BlobDownloadBridgeTokenRobolectricTest {
         public void pageLoadError() {}
 
         @Override
+        public void releaseManagedInstance() {}
+
+        @Override
         public void customSchemeIntercepted(String url, boolean opened) {}
 
         @Override

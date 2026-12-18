@@ -17,6 +17,12 @@ public interface WebViewCallbacks {
 
     public void pageLoadError();
 
+    /**
+     * Unregister a managed WebView that never finished its initial open after {@code openWebView}
+     * was rejected.
+     */
+    public void releaseManagedInstance();
+
     public void customSchemeIntercepted(String url, boolean opened);
 
     public void deepLinkPrevented(String url);

@@ -198,4 +198,12 @@ public class SafeAreaInsetsSupportTest {
         assertEquals(24, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 16, 24, 8, 0, 0, 0, 0, 48));
         assertEquals(84, SafeAreaInsetsSupport.resolveCssBottomInset(true, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48));
     }
+
+    @Test
+    public void cssBottomInsetKeepsGestureInsetsWhenSystemBarsAreHidden() {
+        assertEquals(
+            24,
+            SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 0, 24, 8, 0, 0, 0, 0, 48)
+        );
+    }
 }
