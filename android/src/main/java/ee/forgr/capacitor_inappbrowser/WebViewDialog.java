@@ -8061,11 +8061,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         scheduleHostWebViewInsetRestore();
         detachBackLayer();
 
+        isDismissing = true;
+        rejectOpenWebViewIfNeeded("WebView was dismissed before openWebView completed");
+
         // First, stop any ongoing operations and disable further interactions
         if (_webView != null) {
             try {
-                isDismissing = true;
-
                 // Stop loading first to prevent any ongoing operations
                 _webView.stopLoading();
 
