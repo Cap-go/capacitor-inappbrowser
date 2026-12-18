@@ -7197,6 +7197,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                 ) {
                                     String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
                                     if (fallbackUrl != null) {
+                                        if (!request.isForMainFrame()) {
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
+                                            }
+                                            return true;
+                                        }
                                         List<String> blockedHosts = _options.getBlockedHosts();
                                         if (blockedHosts != null && !blockedHosts.isEmpty() && shouldBlockHost(fallbackUrl, blockedHosts)) {
                                             if (_options.getCallbacks() != null) {
@@ -7206,15 +7212,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                             if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
                                                 _options.getCallbacks().customSchemeIntercepted(url, false);
                                             }
-                                            if (request.isForMainFrame()) {
-                                                stopReloadGesture();
+                                            if (_options.getCallbacks() != null) {
+                                                _options.getCallbacks().pageLoadError();
+                                                rejectOpenWebViewIfNeeded("Navigation blocked for intent fallback URL: " + fallbackUrl);
                                             }
-                                            return true;
-                                        }
-                                        if (!request.isForMainFrame()) {
-                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
-                                                _options.getCallbacks().customSchemeIntercepted(url, false);
-                                            }
+                                            stopReloadGesture();
                                             return true;
                                         }
                                         Log.w(

@@ -112,6 +112,13 @@ public class BrowsableIntentSupportTest {
     }
 
     @Test
+    public void rejectsBrowserFallbackWithControlCharacters() {
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("https://blo\tcked.example/"));
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("https://blocked.example/\rpath"));
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("https://blocked.example/\npath"));
+    }
+
+    @Test
     public void acceptsHttpAndHttpsBrowserFallbackUrls() {
         assertEquals("https://play.google.com/store", BrowsableIntentSupport.normalizeHttpFallbackUrl("https://play.google.com/store"));
         assertEquals("http://example.com/path", BrowsableIntentSupport.normalizeHttpFallbackUrl("http://example.com/path"));

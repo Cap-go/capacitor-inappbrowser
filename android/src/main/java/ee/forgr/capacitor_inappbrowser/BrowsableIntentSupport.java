@@ -91,6 +91,9 @@ final class BrowsableIntentSupport {
         if (rawUrl == null || rawUrl.isEmpty()) {
             return null;
         }
+        if (containsDisallowedControlCharacter(rawUrl)) {
+            return null;
+        }
         String trimmed = rawUrl.trim();
         if (trimmed.isEmpty()) {
             return null;
@@ -109,5 +112,14 @@ final class BrowsableIntentSupport {
             return null;
         }
         return trimmed;
+    }
+
+    private static boolean containsDisallowedControlCharacter(String value) {
+        for (int index = 0; index < value.length(); index++) {
+            if (value.charAt(index) <= 0x1F) {
+                return true;
+            }
+        }
+        return false;
     }
 }
