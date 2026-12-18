@@ -7226,8 +7226,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                     if (fallbackUrl != null) {
                                         Log.w(
                                             "InAppBrowser",
-                                            "Refusing non-exported intent target, loading browser_fallback_url: " +
-                                                fallbackUrl
+                                            "Refusing non-exported intent target, loading browser_fallback_url: " + fallbackUrl
                                         );
                                         view.post(() -> {
                                             if (isDismissing || _webView == null || _webView != view) {

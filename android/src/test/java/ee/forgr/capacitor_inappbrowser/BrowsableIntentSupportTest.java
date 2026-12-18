@@ -105,9 +105,7 @@ public class BrowsableIntentSupportTest {
         resolveInfo.activityInfo.name = hostPackage + ".InternalBrowsableActivity";
         resolveInfo.activityInfo.exported = false;
 
-        assertFalse(
-            BrowsableIntentSupport.evaluateBrowsableLaunch(resolveInfo, Collections.emptyList(), hostPackage, hostPackage)
-        );
+        assertFalse(BrowsableIntentSupport.evaluateBrowsableLaunch(resolveInfo, Collections.emptyList(), hostPackage, hostPackage));
     }
 
     @Test
@@ -119,9 +117,7 @@ public class BrowsableIntentSupportTest {
         resolveInfo.activityInfo.name = "com.partner.app.ExportedActivity";
         resolveInfo.activityInfo.exported = true;
 
-        assertTrue(
-            BrowsableIntentSupport.evaluateBrowsableLaunch(resolveInfo, Collections.emptyList(), hostPackage, "com.partner.app")
-        );
+        assertTrue(BrowsableIntentSupport.evaluateBrowsableLaunch(resolveInfo, Collections.emptyList(), hostPackage, "com.partner.app"));
     }
 
     @Test
@@ -142,8 +138,6 @@ public class BrowsableIntentSupportTest {
         nonExported.activityInfo.name = hostPackage + ".PrivateActivity";
         nonExported.activityInfo.exported = false;
 
-        assertFalse(
-            BrowsableIntentSupport.evaluateBrowsableLaunch(null, Arrays.asList(nonExported), hostPackage, hostPackage)
-        );
+        assertFalse(BrowsableIntentSupport.evaluateBrowsableLaunch(null, Arrays.asList(nonExported), hostPackage, hostPackage));
     }
 }
