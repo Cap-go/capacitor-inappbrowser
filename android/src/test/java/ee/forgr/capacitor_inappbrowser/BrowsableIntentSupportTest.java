@@ -172,4 +172,55 @@ public class BrowsableIntentSupportTest {
 
         assertFalse(BrowsableIntentSupport.evaluateBrowsableLaunch(null, Arrays.asList(nonExported), hostPackage, hostPackage));
     }
+
+    @Test
+    public void refusesWhenResolverShownAndHostHasNonExportedMatch() {
+        String hostPackage = "com.example.host";
+        ResolveInfo resolver = new ResolveInfo();
+        resolver.activityInfo = new ActivityInfo();
+        resolver.activityInfo.packageName = "android";
+        resolver.activityInfo.name = "com.android.internal.app.ResolverActivity";
+        resolver.activityInfo.exported = true;
+
+        ResolveInfo exportedHost = new ResolveInfo();
+        exportedHost.activityInfo = new ActivityInfo();
+        exportedHost.activityInfo.packageName = hostPackage;
+        exportedHost.activityInfo.name = hostPackage + ".ExportedActivity";
+        exportedHost.activityInfo.exported = true;
+
+        ResolveInfo nonExportedHost = new ResolveInfo();
+        nonExportedHost.activityInfo = new ActivityInfo();
+        nonExportedHost.activityInfo.packageName = hostPackage;
+        nonExportedHost.activityInfo.name = hostPackage + ".PrivateActivity";
+        nonExportedHost.activityInfo.exported = false;
+
+        assertFalse(
+            BrowsableIntentSupport.evaluateBrowsableLaunch(resolver, Arrays.asList(exportedHost, nonExportedHost), hostPackage, null)
+        );
+        assertTrue(BrowsableIntentSupport.isResolverActivity(resolver));
+    }
+
+    @Test
+    public void allowsWhenResolverShownAndOnlyExportedHostMatchesExist() {
+        String hostPackage = "com.example.host";
+        ResolveInfo resolver = new ResolveInfo();
+        resolver.activityInfo = new ActivityInfo();
+        resolver.activityInfo.packageName = "android";
+        resolver.activityInfo.name = "com.android.internal.app.ResolverActivity";
+        resolver.activityInfo.exported = true;
+
+        ResolveInfo exportedHost = new ResolveInfo();
+        exportedHost.activityInfo = new ActivityInfo();
+        exportedHost.activityInfo.packageName = hostPackage;
+        exportedHost.activityInfo.name = hostPackage + ".ExportedActivity";
+        exportedHost.activityInfo.exported = true;
+
+        assertTrue(BrowsableIntentSupport.evaluateBrowsableLaunch(resolver, Collections.singletonList(exportedHost), hostPackage, null));
+        assertTrue(BrowsableIntentSupport.evaluateBrowsableLaunch(resolver, Collections.emptyList(), hostPackage, "com.external.app"));
+    }
+
+    @Test
+    public void rejectsFullwidthHostInBrowserFallbackUrl() {
+        assertNull(BrowsableIntentSupport.normalizeHttpFallbackUrl("https://\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45.com/path"));
+    }
 }

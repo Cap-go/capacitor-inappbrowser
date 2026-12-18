@@ -32,4 +32,15 @@ public class BlockedHostSupportTest {
     public void skipsWhenHostNotListed() {
         assertFalse(BlockedHostSupport.shouldBlockHost("https://allowed.example.com/", Collections.singletonList("blocked.example.com")));
     }
+
+    @Test
+    public void skipsNonAsciiHostnameForBlocking() {
+        assertFalse(
+            BlockedHostSupport.shouldBlockHost(
+                "https://\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45.com/",
+                Collections.singletonList("example.com")
+            )
+        );
+        assertFalse(BlockedHostSupport.isAsciiHostname("\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45.com"));
+    }
 }

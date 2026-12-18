@@ -9,11 +9,23 @@ final class BlockedHostSupport {
 
     private BlockedHostSupport() {}
 
+    static boolean isAsciiHostname(String host) {
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        for (int index = 0; index < host.length(); index++) {
+            if (host.charAt(index) > 127) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     static boolean shouldBlockHost(String url, List<String> blockedHosts) {
         Uri uri = Uri.parse(url);
         String host = uri.getHost();
 
-        if (host == null || host.isEmpty()) {
+        if (host == null || host.isEmpty() || !isAsciiHostname(host)) {
             return false;
         }
 

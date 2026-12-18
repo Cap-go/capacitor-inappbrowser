@@ -7226,6 +7226,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                         final String loadFallbackUrl = fallbackUrl;
                                         mainHandler.post(() -> {
                                             if (isDismissing || _webView == null || _webView != view) {
+                                                rejectOpenWebViewIfNeeded("WebView was dismissed before intent fallback navigation");
                                                 return;
                                             }
                                             _webView.loadUrl(loadFallbackUrl);

@@ -1,10 +1,13 @@
 package ee.forgr.capacitor_inappbrowser;
 
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -40,13 +43,29 @@ final class BrowsableIntentSupport {
         }
 
         ResolveInfo resolved = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
-        List<ResolveInfo> hostMatches = null;
-        String targetPackage = intent.getPackage();
-        if (hostPackageName != null && hostPackageName.equals(targetPackage) && (resolved == null || resolved.activityInfo == null)) {
-            hostMatches = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+        List<ResolveInfo> hostMatches = queryHostPackageMatches(packageManager, intent, hostPackageName);
+
+        return evaluateBrowsableLaunch(resolved, hostMatches, hostPackageName, intent.getPackage());
+    }
+
+    static List<ResolveInfo> queryHostPackageMatches(PackageManager packageManager, Intent intent, String hostPackageName) {
+        if (packageManager == null || intent == null || hostPackageName == null || hostPackageName.isEmpty()) {
+            return Collections.emptyList();
         }
 
-        return evaluateBrowsableLaunch(resolved, hostMatches, hostPackageName, targetPackage);
+        List<ResolveInfo> matches = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+        if (matches == null || matches.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<ResolveInfo> hostMatches = new ArrayList<>();
+        for (ResolveInfo match : matches) {
+            if (match.activityInfo != null && hostPackageName.equals(match.activityInfo.packageName)) {
+                hostMatches.add(match);
+            }
+        }
+
+        return hostMatches;
     }
 
     static boolean evaluateBrowsableLaunch(
@@ -55,29 +74,35 @@ final class BrowsableIntentSupport {
         String hostPackageName,
         String intentTargetPackage
     ) {
-        if (resolved != null && resolved.activityInfo != null) {
-            return resolved.activityInfo.exported;
-        }
-
-        if (hostPackageName == null || hostPackageName.isEmpty()) {
-            return true;
-        }
-
-        if (!hostPackageName.equals(intentTargetPackage)) {
-            return true;
-        }
-
-        if (hostPackageMatches == null || hostPackageMatches.isEmpty()) {
-            return true;
-        }
-
-        for (ResolveInfo match : hostPackageMatches) {
-            if (match.activityInfo != null && hostPackageName.equals(match.activityInfo.packageName) && !match.activityInfo.exported) {
-                return false;
+        if (hostPackageName != null && !hostPackageName.isEmpty() && hostPackageMatches != null) {
+            for (ResolveInfo match : hostPackageMatches) {
+                if (match.activityInfo != null && hostPackageName.equals(match.activityInfo.packageName) && !match.activityInfo.exported) {
+                    return false;
+                }
             }
         }
 
-        return true;
+        if (resolved == null || resolved.activityInfo == null) {
+            return true;
+        }
+
+        if (isResolverActivity(resolved)) {
+            return true;
+        }
+
+        return resolved.activityInfo.exported;
+    }
+
+    static boolean isResolverActivity(ResolveInfo resolveInfo) {
+        if (resolveInfo == null || resolveInfo.activityInfo == null) {
+            return false;
+        }
+        ActivityInfo activityInfo = resolveInfo.activityInfo;
+        if (!"android".equals(activityInfo.packageName)) {
+            return false;
+        }
+        String name = activityInfo.name;
+        return name != null && name.contains("ResolverActivity");
     }
 
     static String getBrowserFallbackUrl(Intent intent) {
@@ -108,7 +133,7 @@ final class BrowsableIntentSupport {
             return null;
         }
         String host = uri.getHost();
-        if (host == null || host.isEmpty()) {
+        if (host == null || host.isEmpty() || !BlockedHostSupport.isAsciiHostname(host)) {
             return null;
         }
         return trimmed;
