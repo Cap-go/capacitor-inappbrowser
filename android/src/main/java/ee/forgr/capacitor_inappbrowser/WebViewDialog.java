@@ -7841,11 +7841,15 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 @Override
                 public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                     clearFullscreen();
+                    WebViewCallbacks callbacks = _options != null ? _options.getCallbacks() : null;
                     if (!openWebViewResolved) {
                         rejectOpenWebViewIfNeeded("WebView renderer process died");
-                    }
-                    if (_options != null && _options.getCallbacks() != null) {
-                        _options.getCallbacks().releaseManagedInstance();
+                        if (callbacks != null) {
+                            callbacks.releaseManagedInstance();
+                        }
+                    } else if (callbacks != null) {
+                        String currentUrl = getUrl();
+                        callbacks.closeEvent(currentUrl != null ? currentUrl : "");
                     }
                     dismiss();
                     return true;

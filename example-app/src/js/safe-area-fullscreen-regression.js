@@ -120,7 +120,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
       });
 
       handles.closeHandle = await InAppBrowser.addListener("closeEvent", (event) => {
-        if (!probeWebViewId || event.id !== probeWebViewId) {
+        if (event.id && probeWebViewId && event.id !== probeWebViewId) {
           return;
         }
         void cleanupProbeRun(handles, runToken);

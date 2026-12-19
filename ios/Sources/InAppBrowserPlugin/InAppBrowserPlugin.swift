@@ -2190,16 +2190,18 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func setHiddenState(_ hidden: Bool, targetId: String?, call: CAPPluginCall?) {
-        if hidden, Thread.isMainThread {
-            let resolvedId = targetId ?? self.activeWebViewId
-            if let webViewController = self.resolveWebViewController(for: resolvedId) {
-                suppressAutomaticPresentation(for: webViewController)
-            }
+        let capturedTargetId = ActiveWebViewSupport.resolveVisibilityTarget(
+            originatingWebViewId: targetId,
+            activeWebViewId: self.activeWebViewId
+        )
+        if hidden, Thread.isMainThread, let capturedTargetId,
+           let webViewController = self.resolveWebViewController(for: capturedTargetId) {
+            suppressAutomaticPresentation(for: webViewController)
         }
 
         DispatchQueue.main.async {
-            let resolvedId = targetId ?? self.activeWebViewId
-            guard let webViewController = self.resolveWebViewController(for: resolvedId),
+            guard let resolvedId = capturedTargetId,
+                  let webViewController = self.resolveWebViewController(for: resolvedId),
                   let webView = webViewController.capableWebView else {
                 call?.reject("WebView is not initialized")
                 return
@@ -2301,18 +2303,18 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func sendToBack(_ call: CAPPluginCall) {
         let transparentBackground = call.getBool("transparentBackground", true)
-        if Thread.isMainThread {
-            let targetId = call.getString("id") ?? self.activeWebViewId
-            if let resolvedId = targetId,
-               let webViewController = self.resolveWebViewController(for: resolvedId) {
-                webViewController.transparentHostBackground = transparentBackground
-                webViewController.isLayeredBehind = true
-            }
+        let capturedTargetId = ActiveWebViewSupport.resolveVisibilityTarget(
+            originatingWebViewId: call.getString("id"),
+            activeWebViewId: self.activeWebViewId
+        )
+        if Thread.isMainThread, let capturedTargetId,
+           let webViewController = self.resolveWebViewController(for: capturedTargetId) {
+            webViewController.transparentHostBackground = transparentBackground
+            webViewController.isLayeredBehind = true
         }
 
         DispatchQueue.main.async {
-            let targetId = call.getString("id") ?? self.activeWebViewId
-            guard let resolvedId = targetId,
+            guard let resolvedId = capturedTargetId,
                   let webViewController = self.resolveWebViewController(for: resolvedId),
                   let navigationController = self.resolveNavigationController(for: resolvedId) else {
                 call.reject("WebView is not initialized")

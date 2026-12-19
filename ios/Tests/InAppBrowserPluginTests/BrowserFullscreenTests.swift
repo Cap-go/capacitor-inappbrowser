@@ -691,6 +691,114 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    func testHideWithoutIdCapturesTargetBeforeQueuedOpenActivatesSecondBrowser() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let deferredResult = try await call(plugin.openWebView, options: [
+            "url": "https://race-hide-a.example.test/",
+            "isPresentAfterPageLoad": true,
+        ])
+        let idA = try XCTUnwrap(deferredResult["id"] as? String)
+        let deferredController = try XCTUnwrap(plugin.webViewController)
+        let deferredNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        deferredController.capableWebView?.navigationDelegate = nil
+
+        var idB: String?
+        let openBSettled = expectation(description: "open B settled")
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://race-hide-b.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                idB = data["id"] as? String
+            } else {
+                XCTFail("Expected second open to resolve")
+            }
+            openBSettled.fulfill()
+        }
+
+        let hideSettled = expectation(description: "hide settled")
+        startPluginCall(plugin: plugin, method: plugin.hide, options: [:]) { result in
+            if case .failure = result {
+                XCTFail("Expected hide without id to resolve")
+            }
+            hideSettled.fulfill()
+        }
+
+        await fulfillment(of: [openBSettled, hideSettled], timeout: 10)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+
+        XCTAssertTrue(deferredController.opensHidden)
+        let activeB = try XCTUnwrap(plugin.webViewController)
+        XCTAssertEqual(activeB.instanceId, try XCTUnwrap(idB))
+        XCTAssertFalse(activeB.opensHidden)
+        XCTAssertTrue(plugin.presentView(webViewId: idA, isAnimated: false))
+        XCTAssertNil(deferredNavigation.presentingViewController)
+
+        if let idB {
+            _ = try await call(plugin.close, options: ["id": idB])
+        }
+        _ = try await call(plugin.close, options: ["id": idA])
+    }
+
+    @MainActor
+    func testSendToBackWithoutIdCapturesTargetBeforeQueuedOpenActivatesSecondBrowser() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let deferredResult = try await call(plugin.openWebView, options: [
+            "url": "https://race-sendtoback-a.example.test/",
+            "isPresentAfterPageLoad": true,
+        ])
+        let idA = try XCTUnwrap(deferredResult["id"] as? String)
+        let deferredController = try XCTUnwrap(plugin.webViewController)
+        let deferredNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        deferredController.capableWebView?.navigationDelegate = nil
+
+        var idB: String?
+        let openBSettled = expectation(description: "open B settled")
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://race-sendtoback-b.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                idB = data["id"] as? String
+            } else {
+                XCTFail("Expected second open to resolve")
+            }
+            openBSettled.fulfill()
+        }
+
+        let sendToBackSettled = expectation(description: "sendToBack settled")
+        startPluginCall(plugin: plugin, method: plugin.sendToBack, options: [:]) { result in
+            if case .failure = result {
+                XCTFail("Expected sendToBack without id to resolve")
+            }
+            sendToBackSettled.fulfill()
+        }
+
+        await fulfillment(of: [openBSettled, sendToBackSettled], timeout: 10)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+
+        XCTAssertTrue(deferredController.isLayeredBehind)
+        let activeB = try XCTUnwrap(plugin.webViewController)
+        XCTAssertEqual(activeB.instanceId, try XCTUnwrap(idB))
+        XCTAssertFalse(activeB.isLayeredBehind)
+        XCTAssertTrue(plugin.presentView(webViewId: idA, isAnimated: false))
+        XCTAssertNil(deferredNavigation.presentingViewController)
+
+        if let idB {
+            _ = try await call(plugin.close, options: ["id": idB])
+        }
+        _ = try await call(plugin.close, options: ["id": idA])
+    }
+
+    @MainActor
     func testHiddenDeferredOpenRunsPageLoadPreShowScriptWithoutPresenting() throws {
         let plugin = PresentViewCountingPlugin()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))

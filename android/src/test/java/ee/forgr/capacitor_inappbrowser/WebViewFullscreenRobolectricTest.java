@@ -626,24 +626,47 @@ public class WebViewFullscreenRobolectricTest {
     @Test
     public void rendererTerminationClearsFullscreen() throws Exception {
         Fixture f = new Fixture(true, false);
-        ReleaseTracker releaseTracker = new ReleaseTracker();
-        f.options.setCallbacks(releaseTracker);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        resolvedField.set(f.dialog, true);
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertFalse(f.dialog.isFullscreen());
+        assertEquals(List.of(true, false), f.events);
+        assertTrue(terminalTracker.closed);
+        assertFalse(terminalTracker.released);
+    }
+
+    @Test
+    public void rendererTerminationReleasesManagedInstanceBeforeOpenResolves() throws Exception {
+        Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
         Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
         setup.setAccessible(true);
         setup.invoke(f.dialog);
         assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
-        assertFalse(f.dialog.isFullscreen());
-        assertEquals(List.of(true, false), f.events);
-        assertTrue(releaseTracker.released);
+        assertTrue(terminalTracker.released);
+        assertFalse(terminalTracker.closed);
     }
 
-    private static final class ReleaseTracker extends NoOpWebViewCallbacks {
+    private static final class RendererTerminalTracker extends NoOpWebViewCallbacks {
 
         boolean released;
+        boolean closed;
 
         @Override
         public void releaseManagedInstance() {
             released = true;
+        }
+
+        @Override
+        public void closeEvent(String url) {
+            closed = true;
         }
     }
 
