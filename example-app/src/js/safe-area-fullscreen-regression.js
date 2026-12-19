@@ -108,6 +108,19 @@ export function attachSafeAreaFullscreenRegressionHarness() {
     };
     let probeWebViewId = null;
     const pendingCloseEventIds = [];
+    const pendingReadyMessagesById = new Map();
+    const applyProbeReadyStatus = (eventId, detailText) => {
+      if (probeWebViewId === null) {
+        if (eventId) {
+          pendingReadyMessagesById.set(eventId, detailText ?? "");
+        }
+        return;
+      }
+      if (eventId && eventId !== probeWebViewId) {
+        return;
+      }
+      setStatus("Safe area probe ready", detailText ?? "");
+    };
     const maybeCleanupForProbeClose = (eventId) => {
       if (!eventId) {
         return;
@@ -123,14 +136,10 @@ export function attachSafeAreaFullscreenRegressionHarness() {
     };
     try {
       handles.messageHandle = await InAppBrowser.addListener("messageFromWebview", (event) => {
-        if (probeWebViewId && event.id && event.id !== probeWebViewId) {
-          return;
-        }
         if (event.detail?.type !== "safeAreaFullscreenProbeReady") {
           return;
         }
-
-        setStatus("Safe area probe ready", event.detail.text ?? "");
+        applyProbeReadyStatus(event.id, event.detail.text);
       });
 
       handles.closeHandle = await InAppBrowser.addListener("closeEvent", (event) => {
@@ -166,6 +175,8 @@ export function attachSafeAreaFullscreenRegressionHarness() {
       probeWebViewId = id;
       if (pendingCloseEventIds.includes(id)) {
         void cleanupProbeRun(handles, runToken);
+      } else if (pendingReadyMessagesById.has(id)) {
+        applyProbeReadyStatus(id, pendingReadyMessagesById.get(id));
       }
     } catch (error) {
       await cleanupProbeRun(handles, runToken);

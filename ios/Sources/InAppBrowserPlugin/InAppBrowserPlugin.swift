@@ -745,10 +745,16 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 animated: true,
                 webViewId: popupId
             ) { [weak self] presented in
-                if !presented, self?.shouldResolvePendingOpenDespitePresentationSkip(for: popupId) != true {
-                    self?.unregisterWebView(id: popupId)
+                guard let self else {
+                    return
                 }
-                self?.notifyPopupWindowOpened(
+                if !presented, !self.shouldResolvePendingOpenDespitePresentationSkip(for: popupId) {
+                    self.unregisterWebView(id: popupId)
+                }
+                guard self.webViewControllers[popupId] != nil else {
+                    return
+                }
+                self.notifyPopupWindowOpened(
                     id: popupId,
                     parentId: parentController.instanceId,
                     url: navigationAction.request.url?.absoluteString,
@@ -2190,17 +2196,28 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func setHiddenState(_ hidden: Bool, targetId: String?, call: CAPPluginCall?) {
-        let capturedTargetId = ActiveWebViewSupport.resolveVisibilityTarget(
-            originatingWebViewId: targetId,
-            activeWebViewId: self.activeWebViewId
-        )
-        if hidden, Thread.isMainThread, let capturedTargetId,
-           let webViewController = self.resolveWebViewController(for: capturedTargetId) {
-            suppressAutomaticPresentation(for: webViewController)
+        let explicitTargetId = targetId
+        let capturedTargetIdAtInvocation: String?
+        if Thread.isMainThread {
+            capturedTargetIdAtInvocation = ActiveWebViewSupport.resolveVisibilityTarget(
+                originatingWebViewId: explicitTargetId,
+                activeWebViewId: self.activeWebViewId
+            )
+            if hidden,
+               let capturedTargetIdAtInvocation,
+               let webViewController = self.resolveWebViewController(for: capturedTargetIdAtInvocation) {
+                suppressAutomaticPresentation(for: webViewController)
+            }
+        } else {
+            capturedTargetIdAtInvocation = explicitTargetId
         }
 
         DispatchQueue.main.async {
-            guard let resolvedId = capturedTargetId,
+            let resolvedId =
+                explicitTargetId
+                ?? capturedTargetIdAtInvocation
+                ?? self.activeWebViewId
+            guard let resolvedId,
                   let webViewController = self.resolveWebViewController(for: resolvedId),
                   let webView = webViewController.capableWebView else {
                 call?.reject("WebView is not initialized")
@@ -2264,14 +2281,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     func setHiddenFromJavaScript(_ hidden: Bool, sourceId: String? = nil) {
-        self.setHiddenState(
-            hidden,
-            targetId: ActiveWebViewSupport.resolveVisibilityTarget(
-                originatingWebViewId: sourceId,
-                activeWebViewId: activeWebViewId
-            ),
-            call: nil
-        )
+        self.setHiddenState(hidden, targetId: sourceId, call: nil)
     }
 
     @objc func hide(_ call: CAPPluginCall) {
@@ -2284,18 +2294,28 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func sendToBack(_ call: CAPPluginCall) {
         let transparentBackground = call.getBool("transparentBackground", true)
-        let capturedTargetId = ActiveWebViewSupport.resolveVisibilityTarget(
-            originatingWebViewId: call.getString("id"),
-            activeWebViewId: self.activeWebViewId
-        )
-        if Thread.isMainThread, let capturedTargetId,
-           let webViewController = self.resolveWebViewController(for: capturedTargetId) {
-            webViewController.transparentHostBackground = transparentBackground
-            webViewController.isLayeredBehind = true
+        let explicitTargetId = call.getString("id")
+        let capturedTargetIdAtInvocation: String?
+        if Thread.isMainThread {
+            capturedTargetIdAtInvocation = ActiveWebViewSupport.resolveVisibilityTarget(
+                originatingWebViewId: explicitTargetId,
+                activeWebViewId: self.activeWebViewId
+            )
+            if let capturedTargetIdAtInvocation,
+               let webViewController = self.resolveWebViewController(for: capturedTargetIdAtInvocation) {
+                webViewController.transparentHostBackground = transparentBackground
+                webViewController.isLayeredBehind = true
+            }
+        } else {
+            capturedTargetIdAtInvocation = explicitTargetId
         }
 
         DispatchQueue.main.async {
-            guard let resolvedId = capturedTargetId,
+            let resolvedId =
+                explicitTargetId
+                ?? capturedTargetIdAtInvocation
+                ?? self.activeWebViewId
+            guard let resolvedId,
                   let webViewController = self.resolveWebViewController(for: resolvedId),
                   let navigationController = self.resolveNavigationController(for: resolvedId) else {
                 call.reject("WebView is not initialized")

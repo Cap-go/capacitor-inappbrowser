@@ -891,6 +891,59 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    func testHideWithoutIdAppliesWhenFirstOpenCompletesAfterInvoke() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let openSettled = expectation(description: "open settled")
+        var openedId: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://idless-hide-first-open.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                openedId = data["id"] as? String
+            } else {
+                XCTFail("Expected first open to resolve")
+            }
+            openSettled.fulfill()
+        }
+
+        let hideSettled = expectation(description: "hide settled")
+        startPluginCall(plugin: plugin, method: plugin.hide, options: [:]) { result in
+            if case .failure = result {
+                XCTFail("Expected id-less hide to resolve after first open finishes registering")
+            }
+            hideSettled.fulfill()
+        }
+
+        await fulfillment(of: [openSettled, hideSettled], timeout: 10)
+        let webViewId = try XCTUnwrap(openedId)
+        XCTAssertTrue(try XCTUnwrap(plugin.webViewController).opensHidden)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testCloseDuringHiddenOpenUnregistersBeforePresentCompletes() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let opened = expectation(description: "open settled")
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://close-before-present-notify.example.test/",
+            "hidden": true,
+        ]) { _ in
+            opened.fulfill()
+        }
+        startPluginCall(plugin: plugin, method: plugin.close, options: [:]) { _ in }
+        await fulfillment(of: [opened], timeout: 10)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+        XCTAssertNil(plugin.webViewController)
+    }
+
+    @MainActor
     func testHiddenImmediateOpenRemainsRegisteredForShow() async throws {
         let harness = try makePluginTestHarness()
         defer { harness.teardown() }
