@@ -23,7 +23,7 @@ final class ForcedPresentFailurePlugin: CapgoInAppBrowserPlugin {
 }
 
 final class BrowserFullscreenTests: XCTestCase {
-    private final class BridgeHost: CAPBridgeViewController {
+    private class BridgeHost: CAPBridgeViewController {
         var contentDirectory = FileManager.default.temporaryDirectory
 
         override func instanceDescriptor() -> InstanceDescriptor {
