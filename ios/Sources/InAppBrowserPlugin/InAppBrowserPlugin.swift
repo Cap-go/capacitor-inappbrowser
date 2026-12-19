@@ -2343,9 +2343,15 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve()
             }
 
-            if navigationController.presentingViewController != nil {
+            let isPresented = navigationController.presentingViewController != nil
+            let isPresentationTransitioning =
+                navigationController.isBeingPresented || navigationController.isBeingDismissed
+            if isPresented && !isPresentationTransitioning {
                 self.dismissNavigationControllerIfPresented(navigationController, completion: completeSendToBack)
             } else {
+                if isPresented {
+                    navigationController.dismiss(animated: false, completion: nil)
+                }
                 completeSendToBack()
             }
         }
