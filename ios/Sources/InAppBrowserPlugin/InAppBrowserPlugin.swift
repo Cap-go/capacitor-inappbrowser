@@ -2328,15 +2328,26 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             webViewController.setBrowserFullscreen(false)
             webViewController.transparentHostBackground = transparentBackground
             webViewController.isLayeredBehind = true
+
+            let completeSendToBack = {
+                guard self.webViewControllers[resolvedId] != nil,
+                      self.navigationControllers[resolvedId] === navigationController else {
+                    call.reject("WebView is not initialized")
+                    return
+                }
+                guard self.sendNavigationControllerToBack(id: resolvedId, transparentBackground: transparentBackground) else {
+                    call.reject("Failed to send webview to back")
+                    return
+                }
+                self.setActiveWebView(id: resolvedId, webView: webViewController, navigationController: navigationController)
+                call.resolve()
+            }
+
             if navigationController.presentingViewController != nil {
-                navigationController.dismiss(animated: false, completion: nil)
+                self.dismissNavigationControllerIfPresented(navigationController, completion: completeSendToBack)
+            } else {
+                completeSendToBack()
             }
-            guard self.sendNavigationControllerToBack(id: resolvedId, transparentBackground: transparentBackground) else {
-                call.reject("Failed to send webview to back")
-                return
-            }
-            self.setActiveWebView(id: resolvedId, webView: webViewController, navigationController: navigationController)
-            call.resolve()
         }
     }
     @objc func bringToFront(_ call: CAPPluginCall) {

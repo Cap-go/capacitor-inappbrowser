@@ -250,10 +250,10 @@ export function setupProxyRegression(root, options = {}) {
           return;
         }
         completed = true;
-        runButton.disabled = false;
         browserOpened = false;
         proxyWebViewId = null;
         await resetState();
+        runButton.disabled = false;
         setStatus("Proxy regression failed", "Browser closed before results arrived");
         notifyRunningChange(false);
       }),
@@ -267,7 +267,7 @@ export function setupProxyRegression(root, options = {}) {
       });
       const openedId = openResult?.id ?? null;
       if (completed) {
-        if (openedId) {
+        if (openedId && !keepBrowserOpenOnFinish) {
           try {
             await InAppBrowser.close({ id: openedId });
           } catch (_error) {}
