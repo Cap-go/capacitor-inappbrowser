@@ -589,6 +589,7 @@ final class BrowserFullscreenTests: XCTestCase {
         defer { harness.teardown() }
         let plugin = harness.plugin
         let openSettled = expectation(description: "open settled")
+        let closeSettled = expectation(description: "close settled")
         var openFailureMessage: String?
         startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
             "url": "https://close-during-present.example.test/",
@@ -601,10 +602,11 @@ final class BrowserFullscreenTests: XCTestCase {
             }
             openSettled.fulfill()
         }
+        startPluginCall(plugin: plugin, method: plugin.close, options: [:]) { _ in
+            closeSettled.fulfill()
+        }
         await drainMainQueue()
-        _ = try await call(plugin.close, options: [:])
-        await drainMainQueue()
-        await fulfillment(of: [openSettled], timeout: 5)
+        await fulfillment(of: [openSettled, closeSettled], timeout: 5)
         XCTAssertFalse(openFailureMessage?.isEmpty ?? true)
         XCTAssertNil(plugin.webViewController)
     }
