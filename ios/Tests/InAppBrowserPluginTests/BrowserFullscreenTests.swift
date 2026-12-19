@@ -47,11 +47,14 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    private func makePluginTestHarness() throws -> PluginTestHarness {
+    private func makePluginTestHarness(
+        makeHost: () -> BridgeHost = { BridgeHost() },
+        makePlugin: () -> CapgoInAppBrowserPlugin = { CapgoInAppBrowserPlugin() }
+    ) throws -> PluginTestHarness {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        let host = BridgeHost()
+        let host = makeHost()
         host.contentDirectory = directory
         let window = UIWindow(frame: UIScreen.main.bounds)
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
@@ -59,7 +62,7 @@ final class BrowserFullscreenTests: XCTestCase {
         }
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let plugin = CapgoInAppBrowserPlugin()
+        let plugin = makePlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
         host.loadViewIfNeeded()
         host.view.layoutIfNeeded()
@@ -72,6 +75,15 @@ final class BrowserFullscreenTests: XCTestCase {
                 window.isHidden = true
             }
         )
+    }
+
+    @MainActor
+    private func drainMainQueue() async {
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async {
+            drained.fulfill()
+        }
+        await fulfillment(of: [drained], timeout: 2)
     }
 
     @MainActor
@@ -487,24 +499,11 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testPageLoadPreShowScriptRunsAfterHideThenShow() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        let host = BridgeHost()
-        host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
-        }
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        let plugin = PresentViewCountingPlugin()
-        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
-        host.loadViewIfNeeded()
-        host.view.layoutIfNeeded()
-        defer {
-            try? FileManager.default.removeItem(at: directory)
-            window.isHidden = true
+        let harness = try makePluginTestHarness(makePlugin: { PresentViewCountingPlugin() })
+        defer { harness.teardown() }
+        guard let plugin = harness.plugin as? PresentViewCountingPlugin else {
+            XCTFail("Expected PresentViewCountingPlugin")
+            return
         }
         let openResult = try await call(plugin.openWebView, options: [
             "url": "https://preshow-hide-show.example.test/",
@@ -528,11 +527,7 @@ final class BrowserFullscreenTests: XCTestCase {
             return
         }
         controller.webView(webView, didFinish: nil)
-        let drained = expectation(description: "preShowScript and present drained")
-        DispatchQueue.main.async {
-            drained.fulfill()
-        }
-        await fulfillment(of: [drained], timeout: 2)
+        await drainMainQueue()
         XCTAssertGreaterThan(plugin.presentViewInvocationCount, 0)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
@@ -571,12 +566,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
         XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
         _ = try await call(plugin.sendToBack, options: ["id": webViewId])
-
-        let drained = expectation(description: "deferred presentation drained")
-        DispatchQueue.main.async {
-            drained.fulfill()
-        }
-        await fulfillment(of: [drained], timeout: 2)
+        await drainMainQueue()
         XCTAssertNil(navigation.presentingViewController)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
@@ -603,25 +593,9 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testImmediateOpenRejectsAndClearsWhenPresentationFails() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        let host = BridgeHost()
-        host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
-        }
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        let plugin = ForcedPresentFailurePlugin()
-        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
-        host.loadViewIfNeeded()
-        host.view.layoutIfNeeded()
-        defer {
-            try? FileManager.default.removeItem(at: directory)
-            window.isHidden = true
-        }
+        let harness = try makePluginTestHarness(makePlugin: { ForcedPresentFailurePlugin() })
+        defer { harness.teardown() }
+        let plugin = harness.plugin
         do {
             _ = try await call(plugin.openWebView, options: [
                 "url": "https://immediate-present-fail.example.test/",
@@ -636,25 +610,9 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testQueuedPresentationDoesNotPresentAfterHide() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        let host = TransitioningBridgeHost()
-        host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
-        }
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        let plugin = CapgoInAppBrowserPlugin()
-        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
-        host.loadViewIfNeeded()
-        host.view.layoutIfNeeded()
-        defer {
-            try? FileManager.default.removeItem(at: directory)
-            window.isHidden = true
-        }
+        let harness = try makePluginTestHarness(makeHost: { TransitioningBridgeHost() })
+        defer { harness.teardown() }
+        let plugin = harness.plugin
 
         let openResult = try await call(plugin.openWebView, options: [
             "url": "https://queued-hide.example.test/",
@@ -666,12 +624,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
         XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
         plugin.setHiddenFromJavaScript(true, sourceId: webViewId)
-
-        let drained = expectation(description: "queued presentation drained")
-        DispatchQueue.main.async {
-            drained.fulfill()
-        }
-        await fulfillment(of: [drained], timeout: 2)
+        await drainMainQueue()
 
         XCTAssertNil(navigation.presentingViewController)
         _ = try await call(plugin.close, options: ["id": webViewId])
