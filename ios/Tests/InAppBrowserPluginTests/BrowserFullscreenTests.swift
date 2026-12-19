@@ -5,6 +5,16 @@ import WebKit
 import XCTest
 @testable import InappbrowserPlugin
 
+final class PresentViewCountingPlugin: CapgoInAppBrowserPlugin {
+    private(set) var presentViewInvocationCount = 0
+
+    @discardableResult
+    override func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
+        presentViewInvocationCount += 1
+        return super.presentView(webViewId: webViewId, isAnimated: isAnimated)
+    }
+}
+
 final class BrowserFullscreenTests: XCTestCase {
     private final class BridgeHost: CAPBridgeViewController {
         var contentDirectory = FileManager.default.temporaryDirectory
@@ -460,6 +470,94 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertNil(deferredNavigation.presentingViewController)
 
         _ = try await call(plugin.close, options: ["id": deferredId])
+    }
+
+    @MainActor
+    func testHiddenDeferredOpenRunsPageLoadPreShowScriptWithoutPresenting() throws {
+        let plugin = PresentViewCountingPlugin()
+        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+        controller.capBrowserPlugin = plugin
+        controller.instanceId = "hidden-preshow"
+        controller.isPresentAfterPageLoad = true
+        controller.opensHidden = true
+        controller.preShowScript = "void 0"
+        controller.preShowScriptInjectionTime = "pageLoad"
+        controller.initWebview(isInspectable: false)
+        controller.didpageInit = false
+        guard let webView = controller.capableWebView else {
+            XCTFail("Missing managed web view")
+            return
+        }
+        controller.webView(webView, didFinish: nil)
+        XCTAssertEqual(plugin.presentViewInvocationCount, 0)
+    }
+
+    @MainActor
+    func testImmediateToBackOpenRejectsWhenCapacitorWebViewUnavailable() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let host = BridgeHost()
+        host.contentDirectory = directory
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let plugin = CapgoInAppBrowserPlugin()
+        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            window.isHidden = true
+        }
+        do {
+            _ = try await call(plugin.openWebView, options: [
+                "url": "https://toback-fail.example.test/",
+                "toBack": true,
+            ])
+            XCTFail("Expected immediate toBack open to reject when the Capacitor web view is unavailable")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("Failed to present webview"))
+        }
+        XCTAssertTrue(plugin.webViewControllers.isEmpty)
+    }
+
+    @MainActor
+    func testQueuedPresentationDoesNotPresentAfterHide() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://queued-hide.example.test/",
+            "isPresentAfterPageLoad": true,
+        ])
+        let webViewId = try XCTUnwrap(openResult["id"] as? String)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        plugin.webViewController?.capableWebView?.navigationDelegate = nil
+
+        let sheet = UIViewController()
+        let presented = expectation(description: "sheet presented")
+        harness.host.present(sheet, animated: false) {
+            presented.fulfill()
+        }
+        await fulfillment(of: [presented], timeout: 5)
+        let dismissFinished = expectation(description: "sheet dismissed")
+        harness.host.dismiss(animated: true) {
+            dismissFinished.fulfill()
+        }
+
+        let queued = expectation(description: "queued present")
+        DispatchQueue.main.async {
+            _ = plugin.presentView(webViewId: webViewId, isAnimated: false)
+            queued.fulfill()
+        }
+        await fulfillment(of: [queued], timeout: 2)
+
+        plugin.setHiddenFromJavaScript(true, sourceId: webViewId)
+        let drained = expectation(description: "main drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        await fulfillment(of: [drained, dismissFinished], timeout: 5)
+
+        XCTAssertNil(navigation.presentingViewController)
+        _ = try await call(plugin.close, options: ["id": webViewId])
     }
 
     @MainActor

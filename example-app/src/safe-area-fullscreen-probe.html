@@ -69,6 +69,19 @@
         font-weight: 700;
         color: #052e16;
       }
+
+      .close-probe {
+        align-self: flex-end;
+        margin-bottom: 4px;
+        padding: 8px 14px;
+        border: none;
+        border-radius: 10px;
+        background: #334155;
+        color: #f8fafc;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
     </style>
   </head>
   <body>
@@ -77,6 +90,7 @@
         <h1>Safe area fullscreen</h1>
         <div class="values" id="safe-area-values">Reading insets...</div>
       </div>
+      <button type="button" class="close-probe" id="close-probe">Close probe</button>
       <div class="footer-bar">Bottom anchor (must clear nav bar)</div>
     </div>
     <script>
@@ -128,6 +142,12 @@
 
         window.requestAnimationFrame(() => window.requestAnimationFrame(publish));
         setTimeout(publish, 250);
+
+        document.getElementById("close-probe")?.addEventListener("click", () => {
+          if (window.mobileApp && typeof window.mobileApp.close === "function") {
+            window.mobileApp.close();
+          }
+        });
       })();
     </script>
   </body>

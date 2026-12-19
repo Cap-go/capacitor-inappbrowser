@@ -4227,7 +4227,7 @@ extension WKWebViewController: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !didpageInit && self.shouldAutoPresentAfterLoad {
+        if !didpageInit && self.isPresentAfterPageLoad {
             // Only inject preShowScript if it wasn't already injected at document start
             let shouldInjectScript = self.preShowScript.map { !$0.isEmpty } ?? false &&
                 self.preShowScriptInjectionTime != "documentStart"
@@ -4251,7 +4251,7 @@ extension WKWebViewController: WKNavigationDelegate {
             }
         } else if self.preShowScript != nil &&
                     !self.preShowScript!.isEmpty &&
-                    self.shouldAutoPresentAfterLoad &&
+                    self.isPresentAfterPageLoad &&
                     self.preShowScriptInjectionTime != "documentStart" {
             // Only inject if not already injected at document start
             DispatchQueue.global(qos: .userInitiated).async {
