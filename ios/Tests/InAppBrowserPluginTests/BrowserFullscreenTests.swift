@@ -38,6 +38,8 @@ final class BrowserFullscreenTests: XCTestCase {
         window.makeKeyAndVisible()
         let plugin = CapgoInAppBrowserPlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        host.loadViewIfNeeded()
+        host.view.layoutIfNeeded()
         return PluginTestHarness(
             plugin: plugin,
             host: host,
@@ -51,19 +53,34 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     private func call(_ method: (CAPPluginCall) -> Void, options: [String: Any] = [:]) async throws -> [String: Any] {
-        try await withCheckedThrowingContinuation { continuation in
-            let call = CAPPluginCall(callbackId: UUID().uuidString, methodName: "test", options: options, success: { result, _ in
-                continuation.resume(returning: result?.data ?? [:])
-            }, error: { error in
-                continuation.resume(throwing: NSError(domain: "FullscreenTests", code: 1,
-                                                      userInfo: [NSLocalizedDescriptionKey: error?.message ?? "Plugin call failed"]))
-            })
-            if let call {
-                method(call)
-            } else {
-                continuation.resume(throwing: NSError(domain: "FullscreenTests", code: 2))
+        let expectation = expectation(description: "Capacitor plugin call")
+        var resultData: [String: Any] = [:]
+        var pluginError: Error?
+        guard let pluginCall = CAPPluginCall(
+            callbackId: UUID().uuidString,
+            methodName: "test",
+            options: options,
+            success: { result, _ in
+                resultData = result?.data ?? [:]
+                expectation.fulfill()
+            },
+            error: { error in
+                pluginError = NSError(
+                    domain: "FullscreenTests",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: error?.message ?? "Plugin call failed"]
+                )
+                expectation.fulfill()
             }
+        ) else {
+            throw NSError(domain: "FullscreenTests", code: 2)
         }
+        method(pluginCall)
+        await fulfillment(of: [expectation], timeout: 5)
+        if let pluginError {
+            throw pluginError
+        }
+        return resultData
     }
 
     @MainActor

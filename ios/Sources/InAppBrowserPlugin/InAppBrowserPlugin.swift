@@ -982,6 +982,12 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func activeWindow() -> UIWindow? {
+        if let bridgeHost = self.bridge?.viewController {
+            bridgeHost.loadViewIfNeeded()
+            if let window = bridgeHost.viewIfLoaded?.window {
+                return window
+            }
+        }
         return UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }?
