@@ -89,6 +89,34 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    private func startPluginCall(
+        plugin: CapgoInAppBrowserPlugin,
+        method: (CAPPluginCall) -> Void,
+        options: [String: Any] = [:],
+        completion: @escaping (Result<[String: Any], Error>) -> Void
+    ) {
+        guard let pluginCall = CAPPluginCall(
+            callbackId: UUID().uuidString,
+            methodName: "test",
+            options: options,
+            success: { result, _ in
+                completion(.success(result?.data ?? [:]))
+            },
+            error: { error in
+                completion(.failure(NSError(
+                    domain: "FullscreenTests",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: error?.message ?? "Plugin call failed"]
+                )))
+            }
+        ) else {
+            completion(.failure(NSError(domain: "FullscreenTests", code: 2)))
+            return
+        }
+        method(pluginCall)
+    }
+
+    @MainActor
     private func call(_ method: (CAPPluginCall) -> Void, options: [String: Any] = [:]) async throws -> [String: Any] {
         let expectation = expectation(description: "Capacitor plugin call")
         var resultData: [String: Any] = [:]
@@ -552,6 +580,85 @@ final class BrowserFullscreenTests: XCTestCase {
         _ = try await call(plugin.bringToFront, options: ["id": webViewId, "isAnimated": false])
         XCTAssertFalse(controller.opensHidden)
         XCTAssertFalse(controller.isLayeredBehind)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testCloseDuringPendingImmediateOpenSettlesOpenCall() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openSettled = expectation(description: "open settled")
+        var openFailureMessage: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://close-during-present.example.test/",
+        ]) { result in
+            switch result {
+            case .success:
+                XCTFail("Expected immediate open to reject when closed during presentation")
+            case .failure(let error):
+                openFailureMessage = error.localizedDescription
+            }
+            openSettled.fulfill()
+        }
+        await drainMainQueue()
+        _ = try await call(plugin.close, options: [:])
+        await fulfillment(of: [openSettled], timeout: 5)
+        XCTAssertFalse(openFailureMessage?.isEmpty ?? true)
+        XCTAssertNil(plugin.webViewController)
+    }
+
+    @MainActor
+    func testHideDuringPendingImmediateOpenResolvesAndAllowsShow() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openSettled = expectation(description: "open settled")
+        var openedId: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://hide-during-present.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                openedId = data["id"] as? String
+            } else {
+                XCTFail("Expected immediate open to resolve when hide cancels presentation")
+            }
+            openSettled.fulfill()
+        }
+        await drainMainQueue()
+        let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
+        _ = try await call(plugin.hide, options: ["id": webViewId])
+        await fulfillment(of: [openSettled], timeout: 5)
+        XCTAssertEqual(openedId, webViewId)
+        _ = try await call(plugin.show, options: ["id": webViewId])
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testSendToBackDuringPendingImmediateOpenResolvesAndAllowsBringToFront() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openSettled = expectation(description: "open settled")
+        var openedId: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://sendtoback-during-present.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                openedId = data["id"] as? String
+            } else {
+                XCTFail("Expected immediate open to resolve when sendToBack cancels presentation")
+            }
+            openSettled.fulfill()
+        }
+        await drainMainQueue()
+        let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
+        _ = try await call(plugin.sendToBack, options: ["id": webViewId])
+        await fulfillment(of: [openSettled], timeout: 5)
+        XCTAssertEqual(openedId, webViewId)
+        _ = try await call(plugin.bringToFront, options: ["id": webViewId, "isAnimated": false])
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
 

@@ -606,7 +606,19 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         navigationController.dismiss(animated: false, completion: completion)
     }
 
+    private func cancelPendingOpenWebViewCall(id: String, message: String) {
+        finishPendingOpenWebViewCall(id: id, message: message, unregisterOnFailure: false)
+    }
+
+    private func shouldResolvePendingOpenDespitePresentationSkip(for webViewId: String) -> Bool {
+        guard let controller = webViewControllers[webViewId] else {
+            return false
+        }
+        return controller.opensHidden || controller.isLayeredBehind
+    }
+
     private func unregisterWebView(id: String) {
+        cancelPendingOpenWebViewCall(id: id, message: "WebView closed before presentation completed")
         webViewControllers[id]?.setBrowserFullscreen(false)
         detachFramedOverlayWebView(id: id)
         detachLayeredWebView(id: id)
@@ -990,7 +1002,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 if presented {
                     self.resolvePendingOpenWebViewCall(id: targetId)
                 } else if self.pendingOpenWebViewCallsById[targetId] != nil {
-                    self.rejectPendingOpenWebViewCall(id: targetId, message: "Failed to present webview")
+                    if self.shouldResolvePendingOpenDespitePresentationSkip(for: targetId) {
+                        self.resolvePendingOpenWebViewCall(id: targetId)
+                    } else {
+                        self.rejectPendingOpenWebViewCall(id: targetId, message: "Failed to present webview")
+                    }
                 }
             } else if !presented {
                 self.rejectOpenWebViewCallIfNeeded("Failed to present webview", originatingWebViewId: nil)
