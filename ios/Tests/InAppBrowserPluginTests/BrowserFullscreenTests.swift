@@ -18,6 +18,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     private struct PluginTestHarness {
         let plugin: CapgoInAppBrowserPlugin
+        let host: BridgeHost
         let window: UIWindow
         let teardown: () -> Void
     }
@@ -30,12 +31,16 @@ final class BrowserFullscreenTests: XCTestCase {
         let host = BridgeHost()
         host.contentDirectory = directory
         let window = UIWindow(frame: UIScreen.main.bounds)
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window.windowScene = scene
+        }
         window.rootViewController = host
         window.makeKeyAndVisible()
         let plugin = CapgoInAppBrowserPlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
         return PluginTestHarness(
             plugin: plugin,
+            host: host,
             window: window,
             teardown: {
                 try? FileManager.default.removeItem(at: directory)
@@ -419,6 +424,7 @@ final class BrowserFullscreenTests: XCTestCase {
         ])
         let deferredId = try XCTUnwrap(deferredResult["id"] as? String)
         let deferredController = try XCTUnwrap(plugin.webViewController)
+        deferredController.capableWebView?.navigationDelegate = nil
         let deferredNavigation = try XCTUnwrap(plugin.navigationWebViewController)
         XCTAssertTrue(deferredController.isPresentAfterPageLoad)
 
@@ -435,6 +441,8 @@ final class BrowserFullscreenTests: XCTestCase {
             deferredController.webView(webView, didFinish: nil)
         }
         XCTAssertNil(deferredNavigation.presentingViewController)
+
+        _ = try await call(plugin.close, options: ["id": deferredId])
     }
 
     @MainActor
@@ -446,10 +454,12 @@ final class BrowserFullscreenTests: XCTestCase {
             "url": "https://managed.example.test",
             "isPresentAfterPageLoad": true,
         ])
-        _ = try XCTUnwrap(openResult["id"] as? String)
+        let managedId = try XCTUnwrap(openResult["id"] as? String)
         let managedController = try XCTUnwrap(plugin.webViewController)
+        managedController.capableWebView?.navigationDelegate = nil
         XCTAssertFalse(plugin.presentView(webViewId: UUID().uuidString, isAnimated: false))
         XCTAssertTrue(plugin.webViewController === managedController)
+        _ = try await call(plugin.close, options: ["id": managedId])
     }
 
     @MainActor

@@ -841,6 +841,13 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private func rejectOpenWebViewCallIfNeeded(_ message: String, originatingWebViewId: String?) {
+        guard originatingWebViewId == nil else {
+            return
+        }
+        self.currentPluginCall?.reject(message)
+    }
+
     @discardableResult
     func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
         if let webViewId, webViewControllers[webViewId] == nil {
@@ -854,7 +861,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let navigationController = resolvedId.flatMap { navigationControllers[$0] } ?? self.navigationWebViewController
         guard let navigationController else {
-            self.currentPluginCall?.reject("Navigation controller is not initialized")
+            rejectOpenWebViewCallIfNeeded("Navigation controller is not initialized", originatingWebViewId: webViewId)
             return false
         }
 
@@ -862,7 +869,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
            let webViewController = webViewControllers[resolvedId],
            webViewController.isLayeredBehind {
             if !sendNavigationControllerToBack(id: resolvedId, transparentBackground: webViewController.transparentHostBackground) {
-                self.currentPluginCall?.reject("Failed to send webview to back")
+                rejectOpenWebViewCallIfNeeded("Failed to send webview to back", originatingWebViewId: webViewId)
                 return false
             }
             return true
@@ -876,7 +883,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 // openWebView resolves with the webView id; do not resolve here.
                 return true
             }
-            self.currentPluginCall?.reject("Failed to present webview")
+            rejectOpenWebViewCallIfNeeded("Failed to present webview", originatingWebViewId: webViewId)
             return false
         }
 
@@ -898,7 +905,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             } else {
                 // openWebView already resolves with the webView id on success.
                 // Resolving here caused a double-resolve (empty, then with id). See #631.
-                self.currentPluginCall?.reject("Failed to present webview")
+                self.rejectOpenWebViewCallIfNeeded("Failed to present webview", originatingWebViewId: webViewId)
             }
         }
         return true
