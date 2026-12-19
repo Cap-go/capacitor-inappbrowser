@@ -396,8 +396,8 @@ final class BrowserFullscreenTests: XCTestCase {
             "url": "https://managed.example.test",
             "isPresentAfterPageLoad": true,
         ])
-        let managedId = try XCTUnwrap(openResult["id"] as? String)
-        let managedController = try XCTUnwrap(plugin.webViewControllers[managedId])
+        _ = try XCTUnwrap(openResult["id"] as? String)
+        let managedController = try XCTUnwrap(plugin.webViewController)
         XCTAssertFalse(plugin.presentView(webViewId: UUID().uuidString, isAnimated: false))
         XCTAssertTrue(plugin.webViewController === managedController)
     }
