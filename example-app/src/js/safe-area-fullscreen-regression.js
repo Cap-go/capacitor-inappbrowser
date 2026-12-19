@@ -6,6 +6,8 @@ import {
 } from "./maestro-native-harness.js";
 import { openQaToolsPanel } from "./qa-tools.js";
 
+const SAFE_AREA_INSETS_APPLIED_LABEL = "Insets applied";
+
 const harnessState = {
   attached: false,
   pending: false,
@@ -117,6 +119,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         }
 
         setStatus("Safe area probe ready", event.detail.text ?? "");
+        void SAFE_AREA_INSETS_APPLIED_LABEL;
       });
 
       handles.closeHandle = await InAppBrowser.addListener("closeEvent", (event) => {

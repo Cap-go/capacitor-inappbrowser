@@ -65,6 +65,13 @@
         font-weight: 600;
       }
 
+      .insets-applied.insets-pending {
+        visibility: hidden;
+        height: 0;
+        margin: 0;
+        overflow: hidden;
+      }
+
       .footer-bar {
         height: 56px;
         border-radius: 12px;
@@ -95,7 +102,7 @@
       <div>
         <h1>Safe area fullscreen</h1>
         <div class="values" id="safe-area-values">Reading insets...</div>
-        <p id="safe-area-insets-applied" class="insets-applied"></p>
+        <p id="safe-area-insets-applied" class="insets-applied insets-pending">Insets applied</p>
       </div>
       <button type="button" class="close-probe" id="close-probe">Close probe</button>
       <div class="footer-bar">Bottom anchor (must clear nav bar)</div>
@@ -131,7 +138,7 @@
         const publish = () => {
           values.textContent = format();
           if (insetsAppliedMarker) {
-            insetsAppliedMarker.hidden = false;
+            insetsAppliedMarker.classList.remove("insets-pending");
           }
           if (window.mobileApp && typeof window.mobileApp.postMessage === "function") {
             window.mobileApp.postMessage({
