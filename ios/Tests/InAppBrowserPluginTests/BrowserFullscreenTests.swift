@@ -517,7 +517,8 @@ final class BrowserFullscreenTests: XCTestCase {
         } catch {
             XCTAssertTrue(String(describing: error).contains("Failed to present webview"))
         }
-        XCTAssertTrue(plugin.webViewControllers.isEmpty)
+        XCTAssertNil(plugin.webViewController)
+        XCTAssertNil(plugin.navigationWebViewController)
     }
 
     @MainActor
