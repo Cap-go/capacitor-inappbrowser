@@ -378,4 +378,36 @@ final class BrowserFullscreenTests: XCTestCase {
         controller.isLayeredBehind = true
         XCTAssertFalse(controller.supportsBrowserFullscreen)
     }
+
+    @MainActor
+    func testPresentViewReturnsFalseForUnregisteredExplicitId() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let host = BridgeHost()
+        host.contentDirectory = directory
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let plugin = CapgoInAppBrowserPlugin()
+        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        XCTAssertFalse(plugin.presentView(webViewId: UUID().uuidString, isAnimated: false))
+    }
+
+    @MainActor
+    func testPopupInheritsPresentAfterPageLoadFromParent() {
+        let parent = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+        parent.isPresentAfterPageLoad = true
+        let popup = WKWebViewController()
+        let configuration = WKWebViewConfiguration()
+        _ = popup.inheritPopupPresentation(
+            from: parent,
+            request: URLRequest(url: URL(string: "https://popup.example")!),
+            configuration: configuration,
+            instanceId: "popup-id",
+            proxySchemeHandler: nil
+        )
+        XCTAssertTrue(popup.isPresentAfterPageLoad)
+    }
 }

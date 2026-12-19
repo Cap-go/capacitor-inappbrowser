@@ -4409,6 +4409,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (isFullscreen()) {
             nativeFullscreenWindow.enter();
             updateFullscreenExitInsets(ViewCompat.getRootWindowInsets(getWindow().getDecorView()));
+            requestSafeAreaInsets();
+            reapplyInsetsFromWindowRoot();
             return;
         }
         if (isDismissing || _webView == null) {

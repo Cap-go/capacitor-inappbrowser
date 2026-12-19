@@ -843,6 +843,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @discardableResult
     func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
+        if let webViewId, webViewControllers[webViewId] == nil {
+            return false
+        }
         let resolvedId = webViewId ?? activeWebViewId
         let navigationController = resolvedId.flatMap { navigationControllers[$0] } ?? self.navigationWebViewController
         guard let navigationController else {

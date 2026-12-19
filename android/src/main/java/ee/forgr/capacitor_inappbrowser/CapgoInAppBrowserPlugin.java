@@ -531,12 +531,28 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         activeWebViewId = null;
         webViewDialog = null;
         while (!webViewActivationOrder.isEmpty()) {
-            String previousId = webViewActivationOrder.pollLast();
+            String previousId = webViewActivationOrder.peekLast();
             WebViewDialog previousDialog = webViewDialogs.get(previousId);
             if (previousDialog != null) {
                 activeWebViewId = previousId;
                 webViewDialog = previousDialog;
                 break;
+            }
+            webViewActivationOrder.pollLast();
+        }
+        if (activeWebViewId == null && !webViewDialogs.isEmpty()) {
+            String fallbackId = webViewStack.peekLast();
+            while (fallbackId != null && !webViewDialogs.containsKey(fallbackId)) {
+                webViewStack.remove(fallbackId);
+                fallbackId = webViewStack.peekLast();
+            }
+            if (fallbackId != null) {
+                WebViewDialog fallbackDialog = webViewDialogs.get(fallbackId);
+                if (fallbackDialog != null) {
+                    activeWebViewId = fallbackId;
+                    webViewDialog = fallbackDialog;
+                    recordWebViewActivation(fallbackId);
+                }
             }
         }
         syncActiveWebViewBackNavigation();

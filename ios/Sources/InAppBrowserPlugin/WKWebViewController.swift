@@ -2928,6 +2928,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         self.documentStartUserScripts = parent.documentStartUserScripts
         self.preShowScript = parent.preShowScript
         self.preShowScriptInjectionTime = parent.preShowScriptInjectionTime
+        self.isPresentAfterPageLoad = parent.isPresentAfterPageLoad
         self.leftNavigationBarItemTypes = parent.leftNavigationBarItemTypes
         self.rightNavigaionBarItemTypes = parent.rightNavigaionBarItemTypes
         self.statusBarStyle = parent.statusBarStyle

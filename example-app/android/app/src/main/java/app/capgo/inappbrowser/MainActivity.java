@@ -416,6 +416,14 @@ public class MainActivity extends BridgeActivity {
             maestroDeepLinkButton.setEnabled(!running);
         }
         bringMaestroOverlayToFront(null);
+        if (!running && maestroReady) {
+            if (maestroPendingRun) {
+                maybeRunQueuedMaestroProxyRegression();
+            }
+            if (maestroPendingDeepLinkRun) {
+                maybeRunQueuedMaestroDeepLinkPrevented();
+            }
+        }
     }
 
     private void updateMaestroStatus(String status, String details) {
