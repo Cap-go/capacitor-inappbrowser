@@ -798,7 +798,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
 
+        let shouldDeferToNextRunLoop = webViewId != nil
         if Thread.isMainThread,
+           !shouldDeferToNextRunLoop,
            !presenter.isBeingPresented,
            !presenter.isBeingDismissed {
             presentBlock()
@@ -2086,6 +2088,14 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func setHiddenState(_ hidden: Bool, targetId: String?, call: CAPPluginCall?) {
+        if hidden, Thread.isMainThread {
+            let resolvedId = targetId ?? self.activeWebViewId
+            if let webViewController = self.resolveWebViewController(for: resolvedId) {
+                webViewController.isPresentAfterPageLoad = false
+                webViewController.opensHidden = true
+            }
+        }
+
         DispatchQueue.main.async {
             let resolvedId = targetId ?? self.activeWebViewId
             guard let webViewController = self.resolveWebViewController(for: resolvedId),
