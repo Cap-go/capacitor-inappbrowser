@@ -889,4 +889,21 @@ final class BrowserFullscreenTests: XCTestCase {
         )
         XCTAssertTrue(popup.isPresentAfterPageLoad)
     }
+
+    @MainActor
+    func testHiddenImmediateOpenRemainsRegisteredForShow() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://hidden-register-show.example.test/",
+            "hidden": true,
+        ])
+        let webViewId = try XCTUnwrap(openResult["id"] as? String)
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        _ = try await call(plugin.show, options: ["id": webViewId])
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        XCTAssertFalse(try XCTUnwrap(plugin.webViewController).opensHidden)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
 }

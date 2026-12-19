@@ -222,4 +222,9 @@ public class SafeAreaInsetsSupportTest {
     public void cssBottomInsetKeepsGestureInsetsWhenSystemBarsAreHidden() {
         assertEquals(24, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 0, 24, 8, 0, 0, 0, 0, 48));
     }
+
+    @Test
+    public void cssBottomInsetSkipsGestureInsetForSplitScreenTopPane() {
+        assertEquals(0, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 59, 0, 0, 24, 8, 0, 0, 0, 0, 144));
+    }
 }

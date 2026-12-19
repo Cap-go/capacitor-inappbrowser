@@ -745,7 +745,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 animated: true,
                 webViewId: popupId
             ) { [weak self] presented in
-                if !presented {
+                if !presented, self?.shouldResolvePendingOpenDespitePresentationSkip(for: popupId) != true {
                     self?.unregisterWebView(id: popupId)
                 }
                 self?.notifyPopupWindowOpened(

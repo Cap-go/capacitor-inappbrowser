@@ -135,9 +135,14 @@
 
         const values = document.getElementById("safe-area-values");
         const insetsAppliedMarker = document.getElementById("safe-area-insets-applied");
+        const nativeInsetCustomPropertiesPublished = () => {
+          const root = document.documentElement;
+          const sides = ["top", "bottom", "left", "right"];
+          return sides.every((name) => root.style.getPropertyValue(`--safe-area-inset-${name}`).trim().length > 0);
+        };
         const publish = () => {
           values.textContent = format();
-          if (insetsAppliedMarker) {
+          if (insetsAppliedMarker && nativeInsetCustomPropertiesPublished()) {
             insetsAppliedMarker.classList.remove("insets-pending");
           }
           if (window.mobileApp && typeof window.mobileApp.postMessage === "function") {

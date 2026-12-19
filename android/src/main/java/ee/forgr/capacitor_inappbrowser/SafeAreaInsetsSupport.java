@@ -223,6 +223,10 @@ final class SafeAreaInsetsSupport {
             false
         );
         if (reportedInset > 0) {
+            int navigationBarBottom = Math.max(systemBarsBottom, navigationBarsBottom);
+            if (systemBarsTop > 0 && navigationBarBottom <= 0) {
+                return 0;
+            }
             return reportedInset;
         }
 
