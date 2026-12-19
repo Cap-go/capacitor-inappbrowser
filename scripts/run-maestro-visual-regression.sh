@@ -131,10 +131,17 @@ set -e
 if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
   safe_area_after_maestro="maestro-artifacts/safe-area-814/after-head"
   safe_area_after_file="$(pwd)/maestro-artifacts/safe-area-814/after-head.png"
+  safe_area_maestro_output="/tmp/maestro-android-safe-area-814-$$"
   mkdir -p "$(dirname "$safe_area_after_file")"
   echo "Recording safe area after screenshot at ${safe_area_after_file}"
-  maestro_cmd test -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${safe_area_after_maestro}" ".maestro/safe-area-814-android.yaml"
-  sh "$script_dir/collect-maestro-labeled-screenshot.sh" after-head "$safe_area_after_file"
+  maestro_cmd test --debug-output "$safe_area_maestro_output" -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${safe_area_after_maestro}" ".maestro/safe-area-814-android.yaml"
+  safe_area_capture_root="$(find "$safe_area_maestro_output" -type d -path '*/.maestro/tests/*' 2>/dev/null | sort | tail -n 1)"
+  safe_area_capture_root="${safe_area_capture_root%/}"
+  if [ -z "$safe_area_capture_root" ]; then
+    echo "No Maestro capture output under ${safe_area_maestro_output}"
+    exit 1
+  fi
+  sh "$script_dir/collect-maestro-labeled-screenshot.sh" after-head "$safe_area_after_file" "$safe_area_capture_root"
 fi
 
 if [ "$platform" != "ios" ] || [ "$first_status" -eq 0 ]; then
