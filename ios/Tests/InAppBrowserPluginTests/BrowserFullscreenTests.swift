@@ -87,6 +87,17 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    private func drainPreShowScriptWork() async {
+        let drained = expectation(description: "preShowScript work drained")
+        DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.main.async {
+                drained.fulfill()
+            }
+        }
+        await fulfillment(of: [drained], timeout: 5)
+    }
+
+    @MainActor
     private func call(_ method: (CAPPluginCall) -> Void, options: [String: Any] = [:]) async throws -> [String: Any] {
         let expectation = expectation(description: "Capacitor plugin call")
         var resultData: [String: Any] = [:]
@@ -526,10 +537,12 @@ final class BrowserFullscreenTests: XCTestCase {
             XCTFail("Missing managed web view")
             return
         }
-        controller.webView(webView, didFinish: nil)
-        for _ in 0 ..< 5 {
+        webView.loadHTMLString("<html><body></body></html>", baseURL: URL(string: "https://preshow-hide-show.example.test/"))
+        for _ in 0 ..< 3 {
             await drainMainQueue()
         }
+        controller.webView(webView, didFinish: nil)
+        await drainPreShowScriptWork()
         XCTAssertGreaterThan(plugin.presentViewInvocationCount, 0)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
@@ -568,8 +581,11 @@ final class BrowserFullscreenTests: XCTestCase {
 
         XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
         _ = try await call(plugin.sendToBack, options: ["id": webViewId])
-        await drainMainQueue()
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
         XCTAssertNil(navigation.presentingViewController)
+        XCTAssertTrue(try XCTUnwrap(plugin.webViewController).isLayeredBehind)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
 

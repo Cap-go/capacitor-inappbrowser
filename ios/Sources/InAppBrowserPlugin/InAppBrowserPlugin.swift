@@ -2284,6 +2284,16 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func sendToBack(_ call: CAPPluginCall) {
+        let transparentBackground = call.getBool("transparentBackground", true)
+        if Thread.isMainThread {
+            let targetId = call.getString("id") ?? self.activeWebViewId
+            if let resolvedId = targetId,
+               let webViewController = self.resolveWebViewController(for: resolvedId) {
+                webViewController.transparentHostBackground = transparentBackground
+                webViewController.isLayeredBehind = true
+            }
+        }
+
         DispatchQueue.main.async {
             let targetId = call.getString("id") ?? self.activeWebViewId
             guard let resolvedId = targetId,
@@ -2293,7 +2303,6 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
 
-            let transparentBackground = call.getBool("transparentBackground", true)
             webViewController.setBrowserFullscreen(false)
             webViewController.transparentHostBackground = transparentBackground
             webViewController.isLayeredBehind = true
