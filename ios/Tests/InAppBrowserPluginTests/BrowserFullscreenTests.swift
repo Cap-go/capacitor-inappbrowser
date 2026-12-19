@@ -7,10 +7,12 @@ import XCTest
 
 final class PresentViewCountingPlugin: CapgoInAppBrowserPlugin {
     private(set) var presentViewInvocationCount = 0
+    var onPresentView: (() -> Void)?
 
     @discardableResult
     override func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
         presentViewInvocationCount += 1
+        onPresentView?()
         return super.presentView(webViewId: webViewId, isAnimated: isAnimated)
     }
 }
@@ -84,17 +86,6 @@ final class BrowserFullscreenTests: XCTestCase {
             drained.fulfill()
         }
         await fulfillment(of: [drained], timeout: 2)
-    }
-
-    @MainActor
-    private func drainPreShowScriptWork() async {
-        let drained = expectation(description: "preShowScript work drained")
-        DispatchQueue.global(qos: .userInitiated).async {
-            DispatchQueue.main.async {
-                drained.fulfill()
-            }
-        }
-        await fulfillment(of: [drained], timeout: 5)
     }
 
     @MainActor
@@ -532,17 +523,15 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertFalse(controller.opensHidden)
         XCTAssertTrue(controller.isPresentAfterPageLoad)
 
-        controller.didpageInit = false
         guard let webView = controller.capableWebView else {
             XCTFail("Missing managed web view")
             return
         }
+        let presentedAfterPreShow = expectation(description: "present after page load preShow")
+        plugin.onPresentView = { presentedAfterPreShow.fulfill() }
+        webView.navigationDelegate = controller
         webView.loadHTMLString("<html><body></body></html>", baseURL: URL(string: "https://preshow-hide-show.example.test/"))
-        for _ in 0 ..< 3 {
-            await drainMainQueue()
-        }
-        controller.webView(webView, didFinish: nil)
-        await drainPreShowScriptWork()
+        await fulfillment(of: [presentedAfterPreShow], timeout: 15)
         XCTAssertGreaterThan(plugin.presentViewInvocationCount, 0)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
