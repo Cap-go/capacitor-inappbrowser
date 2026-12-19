@@ -59,6 +59,12 @@
         font-variant-numeric: tabular-nums;
       }
 
+      .insets-applied {
+        margin: 8px 0 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
       .footer-bar {
         height: 56px;
         border-radius: 12px;
@@ -89,7 +95,7 @@
       <div>
         <h1>Safe area fullscreen</h1>
         <div class="values" id="safe-area-values">Reading insets...</div>
-        <div id="safe-area-insets-applied" hidden>Insets applied</div>
+        <p id="safe-area-insets-applied" class="insets-applied"></p>
       </div>
       <button type="button" class="close-probe" id="close-probe">Close probe</button>
       <div class="footer-bar">Bottom anchor (must clear nav bar)</div>
@@ -121,8 +127,12 @@
         };
 
         const values = document.getElementById("safe-area-values");
+        const insetsAppliedMarker = document.getElementById("safe-area-insets-applied");
         const publish = () => {
           values.textContent = format();
+          if (insetsAppliedMarker) {
+            insetsAppliedMarker.hidden = false;
+          }
           if (window.mobileApp && typeof window.mobileApp.postMessage === "function") {
             window.mobileApp.postMessage({
               detail: { type: "safeAreaFullscreenProbeReady", text: values.textContent },
