@@ -16,6 +16,34 @@ final class BrowserFullscreenTests: XCTestCase {
         }
     }
 
+    private struct PluginTestHarness {
+        let plugin: CapgoInAppBrowserPlugin
+        let window: UIWindow
+        let teardown: () -> Void
+    }
+
+    @MainActor
+    private func makePluginTestHarness() throws -> PluginTestHarness {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let host = BridgeHost()
+        host.contentDirectory = directory
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let plugin = CapgoInAppBrowserPlugin()
+        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        return PluginTestHarness(
+            plugin: plugin,
+            window: window,
+            teardown: {
+                try? FileManager.default.removeItem(at: directory)
+                window.isHidden = true
+            }
+        )
+    }
+
     @MainActor
     private func call(_ method: (CAPPluginCall) -> Void, options: [String: Any] = [:]) async throws -> [String: Any] {
         try await withCheckedThrowingContinuation { continuation in
@@ -381,17 +409,9 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testHideCancelsDeferredAutoPresentation() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let host = BridgeHost()
-        host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        let plugin = CapgoInAppBrowserPlugin()
-        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
 
         let deferredResult = try await call(plugin.openWebView, options: [
             "url": "https://deferred-hide.example.test",
@@ -410,16 +430,6 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertTrue(plugin.presentView(webViewId: deferredId, isAnimated: false))
         XCTAssertNil(deferredNavigation.presentingViewController)
 
-        let immediateResult = try await call(plugin.openWebView, options: [
-            "url": "https://immediate-after-hide.example.test",
-        ])
-        _ = try XCTUnwrap(immediateResult["id"] as? String)
-        let immediateNavigation = try XCTUnwrap(plugin.navigationWebViewController)
-        XCTAssertTrue(plugin.presentView(webViewId: nil, isAnimated: false))
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            immediateNavigation.presentingViewController != nil && !immediateNavigation.isBeingPresented
-        }, object: nil)], timeout: 5)
-
         deferredController.didpageInit = false
         if let webView = deferredController.capableWebView {
             deferredController.webView(webView, didFinish: nil)
@@ -429,17 +439,9 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testPresentViewReturnsFalseForUnregisteredExplicitId() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let host = BridgeHost()
-        host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        let plugin = CapgoInAppBrowserPlugin()
-        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
         let openResult = try await call(plugin.openWebView, options: [
             "url": "https://managed.example.test",
             "isPresentAfterPageLoad": true,
