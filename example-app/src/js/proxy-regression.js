@@ -126,6 +126,7 @@ export function setupProxyRegression(root, options = {}) {
   let proxyHandle = null;
   let listenerHandles = [];
   let browserOpened = false;
+  let proxyWebViewId = null;
   let completed = false;
   let keepBrowserOpenOnFinish = false;
 
@@ -154,16 +155,22 @@ export function setupProxyRegression(root, options = {}) {
   const finish = async (message, details = "", shouldCloseBrowser = true) => {
     completed = true;
     setStatus(message, details);
-    runButton.disabled = false;
-    notifyRunningChange(false);
     const shouldClose = browserOpened && shouldCloseBrowser && !keepBrowserOpenOnFinish;
+    const idToClose = proxyWebViewId;
     browserOpened = false;
+    proxyWebViewId = null;
     await resetState();
-    if (shouldClose) {
+    if (shouldClose && idToClose) {
+      try {
+        await InAppBrowser.close({ id: idToClose });
+      } catch (_error) {}
+    } else if (shouldClose) {
       try {
         await InAppBrowser.close();
       } catch (_error) {}
     }
+    runButton.disabled = false;
+    notifyRunningChange(false);
   };
 
   const runRegression = async (runOptions = {}) => {
@@ -175,6 +182,7 @@ export function setupProxyRegression(root, options = {}) {
     runButton.disabled = true;
     notifyRunningChange(true);
     browserOpened = false;
+    proxyWebViewId = null;
     completed = false;
     setStatus("Proxy regression running...", "");
 
@@ -245,11 +253,12 @@ export function setupProxyRegression(root, options = {}) {
     );
 
     try {
-      await InAppBrowser.openWebView({
+      const openResult = await InAppBrowser.openWebView({
         url: ENTRY_URL,
         proxyRequests: true,
         toolbarType: ToolBarType.BLANK,
       });
+      proxyWebViewId = openResult?.id ?? null;
       browserOpened = true;
     } catch (error) {
       const reason = error && error.message ? error.message : String(error);

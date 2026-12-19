@@ -21,7 +21,7 @@ public interface WebViewCallbacks {
      * Unregister a managed WebView that never finished its initial open after {@code openWebView}
      * was rejected.
      */
-    public void releaseManagedInstance();
+    default void releaseManagedInstance() {}
 
     public void customSchemeIntercepted(String url, boolean opened);
 

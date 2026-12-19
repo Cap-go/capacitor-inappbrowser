@@ -110,6 +110,13 @@ public class SafeAreaInsetsSupportTest {
     }
 
     @Test
+    public void fullscreenBottomFallbackUsesRawSystemBarsTopNotDisplayCutoutTop() {
+        int fallbackBottom = 48;
+        assertEquals(0, SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(96, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true));
+        assertEquals(48, SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(0, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true));
+    }
+
+    @Test
     public void containerTopPaddingIsZeroWhenAppBarHandlesTopInset() {
         assertEquals(0, SafeAreaInsetsSupport.resolveContainerTopPadding(true, true, 87, true, true));
     }

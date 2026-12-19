@@ -4617,11 +4617,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             }
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
-            Insets barsForCss = Insets.max(bars, cutout);
             Insets navigationBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
             Insets systemGestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures());
             Insets mandatoryGestures = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
-            publishSafeAreaCssFromInsetTypes(barsForCss, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0);
+            publishSafeAreaCssFromInsetTypes(bars, cutout, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0);
             return;
         }
         Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -4800,11 +4799,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             container.setPadding(bars.left, padTop, bars.right, padBottom);
         }
 
-        publishSafeAreaCssFromInsetTypes(bars, navigationBars, systemGestures, mandatoryGestures, isEdgeToEdge, padTop);
+        publishSafeAreaCssFromInsetTypes(bars, Insets.NONE, navigationBars, systemGestures, mandatoryGestures, isEdgeToEdge, padTop);
     }
 
     private void publishSafeAreaCssFromInsetTypes(
         Insets bars,
+        Insets displayCutout,
         Insets navigationBars,
         Insets systemGestures,
         Insets mandatoryGestures,
@@ -4857,15 +4857,16 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             navigationBars.right,
             getSystemNavigationBarHeight()
         );
-        int safeTopInset = Math.max(statusBarTop, bars.top);
+        Insets edgeInsets = Insets.max(bars, displayCutout);
+        int safeTopInset = Math.max(statusBarTop, edgeInsets.top);
         int cssTop = SafeAreaInsetsSupport.cssTopInset(_options.getEnabledSafeTopMargin(), containerTopPaddingForCss, safeTopInset);
         int cssBottom = SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset);
         float density = _context.getResources().getDisplayMetrics().density;
         injectSafeAreaCssVariables(
             SafeAreaInsetsSupport.physicalToCssPixels(cssTop, density),
             SafeAreaInsetsSupport.physicalToCssPixels(cssBottom, density),
-            SafeAreaInsetsSupport.physicalToCssPixels(bars.left, density),
-            SafeAreaInsetsSupport.physicalToCssPixels(bars.right, density)
+            SafeAreaInsetsSupport.physicalToCssPixels(edgeInsets.left, density),
+            SafeAreaInsetsSupport.physicalToCssPixels(edgeInsets.right, density)
         );
     }
 
