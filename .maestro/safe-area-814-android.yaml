@@ -19,6 +19,6 @@ androidWebViewHierarchy: devtools
     visible: "Bottom anchor (must clear nav bar)"
     timeout: 60000
 - extendedWaitUntil:
-    visible: "env bottom:"
+    visible: "Insets applied"
     timeout: 60000
 - takeScreenshot: ${SCREENSHOT_PATH}
