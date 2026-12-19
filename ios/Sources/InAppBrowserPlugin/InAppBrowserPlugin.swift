@@ -533,7 +533,6 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     private var privacyScreen: UIImageView?
     private var isSetupDone = false
     var currentPluginCall: CAPPluginCall?
-    var isPresentAfterPageLoad = false
     var isHidden = false
     var invisibilityMode: InvisibilityMode = .aware
     var webViewController: WKWebViewController?
@@ -1534,7 +1533,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         let enableGooglePaySupport = call.getBool("enableGooglePaySupport", false)
         let activeNativeNavigationForWebview = call.getBool("activeNativeNavigationForWebview", true)
 
-        self.isPresentAfterPageLoad = call.getBool("isPresentAfterPageLoad", false)
+        let presentAfterPageLoad = call.getBool("isPresentAfterPageLoad", false)
         let disablePrivacyScreen = call.getBool("disablePrivacyScreen", false)
         let showReloadButton = call.getBool("showReloadButton", false)
 
@@ -1664,6 +1663,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             self.webViewController = webViewController
 
             webViewController.instanceId = webViewId
+            webViewController.isPresentAfterPageLoad = presentAfterPageLoad
             webViewController.isLayeredBehind = toBack
             webViewController.transparentHostBackground = transparentBackground
 
@@ -1961,7 +1961,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.reject("Failed to get active window for hidden webview")
                     return
                 }
-            } else if !self.isPresentAfterPageLoad {
+            } else if !presentAfterPageLoad {
                 guard self.presentView(webViewId: webViewId, isAnimated: isAnimated) else {
                     return
                 }
@@ -2692,6 +2692,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         let isAnimated = call.getBool("isAnimated", true)
 
         DispatchQueue.main.async {
+            if let explicitId = call.getString("id"), self.webViewControllers[explicitId] == nil {
+                call.resolve()
+                return
+            }
+
             if call.getString("id") == nil, let safariViewController = self.safariViewController {
                 let url = self.safariOpenedUrl ?? ""
                 self.safariViewController = nil

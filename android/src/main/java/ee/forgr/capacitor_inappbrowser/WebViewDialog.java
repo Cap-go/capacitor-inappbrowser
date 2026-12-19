@@ -4614,10 +4614,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 container.setPadding(0, 0, 0, imeBottom);
             }
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            Insets barsForCss = Insets.max(bars, cutout);
             Insets navigationBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
             Insets systemGestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures());
             Insets mandatoryGestures = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
-            publishSafeAreaCssFromInsetTypes(bars, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0);
+            publishSafeAreaCssFromInsetTypes(barsForCss, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0);
             return;
         }
         Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -4760,20 +4762,6 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             navigationBars.right,
             fallbackBottomInset,
             applyBottomInset
-        );
-        int cssBottomInset = SafeAreaInsetsSupport.resolveCssBottomInset(
-            _options.getEnabledSafeMargin(),
-            safeBottomInset,
-            bars.top,
-            bars.bottom,
-            navigationBars.bottom,
-            systemGestures.bottom,
-            mandatoryGestures.bottom,
-            bars.left,
-            bars.right,
-            navigationBars.left,
-            navigationBars.right,
-            getSystemNavigationBarHeight()
         );
         // Android 15+ uses edge-to-edge (decorFitsSystemWindows=false) and needs the IME inset applied.
         // Older dialogs still resize for the keyboard; re-applying decor IME creates a black gap (#622).

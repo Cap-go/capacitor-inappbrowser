@@ -581,6 +581,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     var waitsForPopupNavigation = false
     var hiddenPopupWindow = false
     var opensHidden = false
+    var isPresentAfterPageLoad = false
     var isLayeredBehind = false
     var transparentHostBackground = true
 
@@ -4222,7 +4223,7 @@ extension WKWebViewController: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !didpageInit && self.capBrowserPlugin?.isPresentAfterPageLoad == true {
+        if !didpageInit && self.isPresentAfterPageLoad {
             // Only inject preShowScript if it wasn't already injected at document start
             let shouldInjectScript = self.preShowScript.map { !$0.isEmpty } ?? false &&
                 self.preShowScriptInjectionTime != "documentStart"
@@ -4246,7 +4247,7 @@ extension WKWebViewController: WKNavigationDelegate {
             }
         } else if self.preShowScript != nil &&
                     !self.preShowScript!.isEmpty &&
-                    self.capBrowserPlugin?.isPresentAfterPageLoad == true &&
+                    self.isPresentAfterPageLoad &&
                     self.preShowScriptInjectionTime != "documentStart" {
             // Only inject if not already injected at document start
             DispatchQueue.global(qos: .userInitiated).async {
