@@ -146,9 +146,18 @@ final class SafeAreaInsetsSupport {
     /**
      * CSS custom-property inset for the top safe area. When enabledSafeTopMargin is on this matches
      * the container top padding. When off, publishes the physical inset so pages can pad themselves
-     * in edge-to-edge fullscreen (#814).
+     * in edge-to-edge fullscreen (#814). Native fullscreen clears native top padding, so it always
+     * publishes the physical inset regardless of the margin option.
      */
     static int cssTopInset(boolean enabledSafeTopMargin, int containerTopPadding, int safeTopInset) {
+        return cssTopInset(enabledSafeTopMargin, containerTopPadding, safeTopInset, false);
+    }
+
+    static int cssTopInset(boolean enabledSafeTopMargin, int containerTopPadding, int safeTopInset, boolean nativeFullscreenCss) {
+        if (nativeFullscreenCss) {
+            return Math.max(0, safeTopInset);
+        }
+
         if (enabledSafeTopMargin) {
             return Math.max(0, containerTopPadding);
         }

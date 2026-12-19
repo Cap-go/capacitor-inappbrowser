@@ -182,6 +182,12 @@ public class SafeAreaInsetsSupportTest {
     }
 
     @Test
+    public void cssTopInsetNativeFullscreenPublishesPhysicalInsetDespiteSafeTopMargin() {
+        assertEquals(96, SafeAreaInsetsSupport.cssTopInset(true, 0, 96, true));
+        assertEquals(0, SafeAreaInsetsSupport.cssTopInset(true, 0, 96, false));
+    }
+
+    @Test
     public void physicalToCssPixelsDividesByDensity() {
         assertEquals(48, SafeAreaInsetsSupport.physicalToCssPixels(144, 3f));
         assertEquals(47, SafeAreaInsetsSupport.physicalToCssPixels(130, 2.75f));

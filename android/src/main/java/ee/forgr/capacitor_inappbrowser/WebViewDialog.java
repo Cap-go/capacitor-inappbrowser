@@ -4620,7 +4620,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             Insets navigationBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
             Insets systemGestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures());
             Insets mandatoryGestures = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
-            publishSafeAreaCssFromInsetTypes(bars, cutout, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0);
+            publishSafeAreaCssFromInsetTypes(bars, cutout, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0, true);
             return;
         }
         Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -4799,7 +4799,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             container.setPadding(bars.left, padTop, bars.right, padBottom);
         }
 
-        publishSafeAreaCssFromInsetTypes(bars, Insets.NONE, navigationBars, systemGestures, mandatoryGestures, isEdgeToEdge, padTop);
+        publishSafeAreaCssFromInsetTypes(bars, Insets.NONE, navigationBars, systemGestures, mandatoryGestures, isEdgeToEdge, padTop, false);
     }
 
     private void publishSafeAreaCssFromInsetTypes(
@@ -4809,7 +4809,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         Insets systemGestures,
         Insets mandatoryGestures,
         boolean isEdgeToEdge,
-        int containerTopPaddingForCss
+        int containerTopPaddingForCss,
+        boolean nativeFullscreenCss
     ) {
         if (_webView == null || _options == null) {
             return;
@@ -4859,7 +4860,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         );
         Insets edgeInsets = Insets.max(bars, displayCutout);
         int safeTopInset = Math.max(statusBarTop, edgeInsets.top);
-        int cssTop = SafeAreaInsetsSupport.cssTopInset(_options.getEnabledSafeTopMargin(), containerTopPaddingForCss, safeTopInset);
+        int cssTop = SafeAreaInsetsSupport.cssTopInset(
+            _options.getEnabledSafeTopMargin(),
+            containerTopPaddingForCss,
+            safeTopInset,
+            nativeFullscreenCss
+        );
         int cssBottom = SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset);
         float density = _context.getResources().getDisplayMetrics().density;
         injectSafeAreaCssVariables(
