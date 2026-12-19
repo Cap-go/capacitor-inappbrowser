@@ -2213,10 +2213,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             if hidden {
                 webViewController.setBrowserFullscreen(false)
                 self.suppressAutomaticPresentation(for: webViewController)
-                if let resolvedId {
-                    self.detachFramedOverlayWebView(id: resolvedId)
-                    self.detachLayeredWebView(id: resolvedId)
-                }
+                self.detachFramedOverlayWebView(id: resolvedId)
+                self.detachLayeredWebView(id: resolvedId)
                 if !self.attachWebViewToWindow(webView) {
                     call?.reject("Failed to get active window for hidden webview")
                     return
@@ -2229,7 +2227,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     self.attachWebViewToController(webViewController, webView: webView)
                 }
 
-                if webViewController.isLayeredBehind, let resolvedId {
+                if webViewController.isLayeredBehind {
                     if self.sendNavigationControllerToBack(id: resolvedId, transparentBackground: webViewController.transparentHostBackground) {
                         if let navController = navigationController {
                             self.setActiveWebView(id: resolvedId, webView: webViewController, navigationController: navController)
@@ -2242,30 +2240,13 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
 
                 if let navController = navigationController {
-                    if let resolvedId {
-                        self.setActiveWebView(id: resolvedId, webView: webViewController, navigationController: navController)
-                        if navController.presentingViewController == nil && !self.framedOverlayWebViewIds.contains(resolvedId) {
-                            self.revealNavigationController(
-                                id: resolvedId,
-                                navigationController: navController,
-                                webViewController: webViewController,
-                                animated: true
-                            ) { presented in
-                                if presented {
-                                    call?.resolve()
-                                } else {
-                                    call?.reject("Failed to present webview")
-                                }
-                            }
-                            return
-                        }
-                    } else if navController.presentingViewController == nil {
-                        let presenter = self.bridge?.viewController?.presentedViewController ?? self.bridge?.viewController
-                        self.presentNavigationControllerSafely(
-                            navController,
-                            from: presenter,
-                            animated: true,
-                            webViewId: resolvedId
+                    self.setActiveWebView(id: resolvedId, webView: webViewController, navigationController: navController)
+                    if navController.presentingViewController == nil && !self.framedOverlayWebViewIds.contains(resolvedId) {
+                        self.revealNavigationController(
+                            id: resolvedId,
+                            navigationController: navController,
+                            webViewController: webViewController,
+                            animated: true
                         ) { presented in
                             if presented {
                                 call?.resolve()
