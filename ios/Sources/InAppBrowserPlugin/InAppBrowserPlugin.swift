@@ -847,6 +847,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             return false
         }
         let resolvedId = webViewId ?? activeWebViewId
+        if let resolvedId,
+           let webViewController = webViewControllers[resolvedId],
+           webViewController.opensHidden {
+            return true
+        }
         let navigationController = resolvedId.flatMap { navigationControllers[$0] } ?? self.navigationWebViewController
         guard let navigationController else {
             self.currentPluginCall?.reject("Navigation controller is not initialized")
@@ -2049,6 +2054,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
             if hidden {
                 webViewController.setBrowserFullscreen(false)
+                webViewController.isPresentAfterPageLoad = false
+                webViewController.opensHidden = true
                 if let resolvedId {
                     self.detachFramedOverlayWebView(id: resolvedId)
                     self.detachLayeredWebView(id: resolvedId)
@@ -2059,6 +2066,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 self.dismissNavigationControllerIfPresented(navigationController)
             } else {
+                webViewController.opensHidden = false
                 webViewController.toolbarHideInProgress = false
                 if webView.superview !== webViewController.view {
                     self.attachWebViewToController(webViewController, webView: webView)

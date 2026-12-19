@@ -380,6 +380,54 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    func testHideCancelsDeferredAutoPresentation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let host = BridgeHost()
+        host.contentDirectory = directory
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let plugin = CapgoInAppBrowserPlugin()
+        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+
+        let deferredResult = try await call(plugin.openWebView, options: [
+            "url": "https://deferred-hide.example.test",
+            "isPresentAfterPageLoad": true,
+        ])
+        let deferredId = try XCTUnwrap(deferredResult["id"] as? String)
+        let deferredController = try XCTUnwrap(plugin.webViewController)
+        let deferredNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertTrue(deferredController.isPresentAfterPageLoad)
+
+        _ = try await call(plugin.hide, options: ["id": deferredId])
+        XCTAssertFalse(deferredController.isPresentAfterPageLoad)
+        XCTAssertTrue(deferredController.opensHidden)
+        XCTAssertFalse(deferredController.shouldAutoPresentAfterLoad)
+
+        XCTAssertTrue(plugin.presentView(webViewId: deferredId, isAnimated: false))
+        XCTAssertNil(deferredNavigation.presentingViewController)
+
+        let immediateResult = try await call(plugin.openWebView, options: [
+            "url": "https://immediate-after-hide.example.test",
+        ])
+        _ = try XCTUnwrap(immediateResult["id"] as? String)
+        let immediateNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertTrue(plugin.presentView(webViewId: nil, isAnimated: false))
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            immediateNavigation.presentingViewController != nil && !immediateNavigation.isBeingPresented
+        }, object: nil)], timeout: 5)
+
+        deferredController.didpageInit = false
+        if let webView = deferredController.capableWebView {
+            deferredController.webView(webView, didFinish: nil)
+        }
+        XCTAssertNil(deferredNavigation.presentingViewController)
+    }
+
+    @MainActor
     func testPresentViewReturnsFalseForUnregisteredExplicitId() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

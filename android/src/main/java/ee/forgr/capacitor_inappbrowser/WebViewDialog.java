@@ -7844,6 +7844,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (!openWebViewResolved) {
                         rejectOpenWebViewIfNeeded("WebView renderer process died");
                     }
+                    if (_options != null && _options.getCallbacks() != null) {
+                        _options.getCallbacks().releaseManagedInstance();
+                    }
                     dismiss();
                     return true;
                 }

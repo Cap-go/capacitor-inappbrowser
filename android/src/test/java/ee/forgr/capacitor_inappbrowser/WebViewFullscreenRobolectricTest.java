@@ -23,6 +23,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -632,6 +633,40 @@ public class WebViewFullscreenRobolectricTest {
         assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
         assertFalse(f.dialog.isFullscreen());
         assertEquals(List.of(true, false), f.events);
+    }
+
+    @Test
+    public void rendererTerminationReleasesManagedInstance() throws Exception {
+        Fixture f = new Fixture(true, false);
+        AtomicBoolean released = new AtomicBoolean(false);
+        f.options.setCallbacks(
+            (WebViewCallbacks) java.lang.reflect.Proxy.newProxyInstance(
+                WebViewCallbacks.class.getClassLoader(),
+                new Class<?>[] { WebViewCallbacks.class },
+                (proxy, method, args) -> {
+                    if ("releaseManagedInstance".equals(method.getName())) {
+                        released.set(true);
+                        return null;
+                    }
+                    Class<?> returnType = method.getReturnType();
+                    if (returnType == boolean.class) {
+                        return false;
+                    }
+                    if (returnType == int.class) {
+                        return 0;
+                    }
+                    if (returnType == double.class) {
+                        return 0.0d;
+                    }
+                    return null;
+                }
+            )
+        );
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertTrue(released.get());
     }
 
     @Test
