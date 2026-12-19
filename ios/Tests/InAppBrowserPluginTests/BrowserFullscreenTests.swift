@@ -5,8 +5,40 @@ import WebKit
 import XCTest
 @testable import InappbrowserPlugin
 
+final class PresentViewCountingPlugin: CapgoInAppBrowserPlugin {
+    private(set) var presentViewInvocationCount = 0
+    var onPresentView: (() -> Void)?
+
+    @discardableResult
+    override func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
+        presentViewInvocationCount += 1
+        onPresentView?()
+        return super.presentView(webViewId: webViewId, isAnimated: isAnimated)
+    }
+}
+
+final class ForcedPresentFailurePlugin: CapgoInAppBrowserPlugin {
+    @discardableResult
+    override func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
+        false
+    }
+}
+
+final class FailSecondPresentPlugin: CapgoInAppBrowserPlugin {
+    private var presentAttemptCount = 0
+
+    @discardableResult
+    override func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
+        presentAttemptCount += 1
+        if presentAttemptCount >= 2 {
+            return false
+        }
+        return super.presentView(webViewId: webViewId, isAnimated: isAnimated)
+    }
+}
+
 final class BrowserFullscreenTests: XCTestCase {
-    private final class BridgeHost: CAPBridgeViewController {
+    private class BridgeHost: CAPBridgeViewController {
         var contentDirectory = FileManager.default.temporaryDirectory
 
         override func instanceDescriptor() -> InstanceDescriptor {
@@ -16,21 +48,117 @@ final class BrowserFullscreenTests: XCTestCase {
         }
     }
 
+    private final class TransitioningBridgeHost: BridgeHost {
+        override var isBeingPresented: Bool {
+            true
+        }
+    }
+
+    private struct PluginTestHarness {
+        let plugin: CapgoInAppBrowserPlugin
+        let host: BridgeHost
+        let window: UIWindow
+        let teardown: () -> Void
+    }
+
+    @MainActor
+    private func makePluginTestHarness(
+        makeHost: () -> BridgeHost = { BridgeHost() },
+        makePlugin: () -> CapgoInAppBrowserPlugin = { CapgoInAppBrowserPlugin() }
+    ) throws -> PluginTestHarness {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let host = makeHost()
+        host.contentDirectory = directory
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window.windowScene = scene
+        }
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let plugin = makePlugin()
+        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        host.loadViewIfNeeded()
+        host.view.layoutIfNeeded()
+        return PluginTestHarness(
+            plugin: plugin,
+            host: host,
+            window: window,
+            teardown: {
+                try? FileManager.default.removeItem(at: directory)
+                window.isHidden = true
+            }
+        )
+    }
+
+    @MainActor
+    private func drainMainQueue() async {
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async {
+            drained.fulfill()
+        }
+        await fulfillment(of: [drained], timeout: 2)
+    }
+
+    @MainActor
+    private func startPluginCall(
+        plugin: CapgoInAppBrowserPlugin,
+        method: (CAPPluginCall) -> Void,
+        options: [String: Any] = [:],
+        completion: @escaping (Result<[String: Any], Error>) -> Void
+    ) {
+        guard let pluginCall = CAPPluginCall(
+            callbackId: UUID().uuidString,
+            methodName: "test",
+            options: options,
+            success: { result, _ in
+                completion(.success(result?.data ?? [:]))
+            },
+            error: { error in
+                completion(.failure(NSError(
+                    domain: "FullscreenTests",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: error?.message ?? "Plugin call failed"]
+                )))
+            }
+        ) else {
+            completion(.failure(NSError(domain: "FullscreenTests", code: 2)))
+            return
+        }
+        method(pluginCall)
+    }
+
     @MainActor
     private func call(_ method: (CAPPluginCall) -> Void, options: [String: Any] = [:]) async throws -> [String: Any] {
-        try await withCheckedThrowingContinuation { continuation in
-            let call = CAPPluginCall(callbackId: UUID().uuidString, methodName: "test", options: options, success: { result, _ in
-                continuation.resume(returning: result?.data ?? [:])
-            }, error: { error in
-                continuation.resume(throwing: NSError(domain: "FullscreenTests", code: 1,
-                                                      userInfo: [NSLocalizedDescriptionKey: error?.message ?? "Plugin call failed"]))
-            })
-            if let call {
-                method(call)
-            } else {
-                continuation.resume(throwing: NSError(domain: "FullscreenTests", code: 2))
+        let expectation = expectation(description: "Capacitor plugin call")
+        var resultData: [String: Any] = [:]
+        var pluginError: Error?
+        guard let pluginCall = CAPPluginCall(
+            callbackId: UUID().uuidString,
+            methodName: "test",
+            options: options,
+            success: { result, _ in
+                resultData = result?.data ?? [:]
+                expectation.fulfill()
+            },
+            error: { error in
+                pluginError = NSError(
+                    domain: "FullscreenTests",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: error?.message ?? "Plugin call failed"]
+                )
+                expectation.fulfill()
             }
+        ) else {
+            throw NSError(domain: "FullscreenTests", code: 2)
         }
+        method(pluginCall)
+        await fulfillment(of: [expectation], timeout: 5)
+        if let pluginError {
+            throw pluginError
+        }
+        return resultData
     }
 
     @MainActor
@@ -377,5 +505,562 @@ final class BrowserFullscreenTests: XCTestCase {
         controller.customHeight = nil
         controller.isLayeredBehind = true
         XCTAssertFalse(controller.supportsBrowserFullscreen)
+    }
+
+    @MainActor
+    func testHideCancelsDeferredAutoPresentation() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let deferredResult = try await call(plugin.openWebView, options: [
+            "url": "https://deferred-hide.example.test",
+            "isPresentAfterPageLoad": true,
+        ])
+        let deferredId = try XCTUnwrap(deferredResult["id"] as? String)
+        let deferredController = try XCTUnwrap(plugin.webViewController)
+        deferredController.capableWebView?.navigationDelegate = nil
+        let deferredNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertTrue(deferredController.isPresentAfterPageLoad)
+
+        _ = try await call(plugin.hide, options: ["id": deferredId])
+        XCTAssertTrue(deferredController.isPresentAfterPageLoad)
+        XCTAssertTrue(deferredController.opensHidden)
+        XCTAssertFalse(deferredController.shouldAutoPresentAfterLoad)
+
+        XCTAssertTrue(plugin.presentView(webViewId: deferredId, isAnimated: false))
+        XCTAssertNil(deferredNavigation.presentingViewController)
+
+        deferredController.didpageInit = false
+        if let webView = deferredController.capableWebView {
+            deferredController.webView(webView, didFinish: nil)
+        }
+        XCTAssertNil(deferredNavigation.presentingViewController)
+
+        _ = try await call(plugin.close, options: ["id": deferredId])
+    }
+
+    @MainActor
+    func testPageLoadPreShowScriptRunsAfterHideThenShow() async throws {
+        let harness = try makePluginTestHarness(makePlugin: { PresentViewCountingPlugin() })
+        defer { harness.teardown() }
+        guard let plugin = harness.plugin as? PresentViewCountingPlugin else {
+            XCTFail("Expected PresentViewCountingPlugin")
+            return
+        }
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://preshow-hide-show.example.test/",
+            "isPresentAfterPageLoad": true,
+            "preShowScript": "void 0",
+            "preShowScriptInjectionTime": "pageLoad",
+        ])
+        let webViewId = try XCTUnwrap(openResult["id"] as? String)
+        let controller = try XCTUnwrap(plugin.webViewController)
+        controller.capableWebView?.navigationDelegate = nil
+
+        _ = try await call(plugin.hide, options: ["id": webViewId])
+        XCTAssertTrue(controller.isPresentAfterPageLoad)
+        _ = try await call(plugin.show, options: ["id": webViewId])
+        XCTAssertFalse(controller.opensHidden)
+        XCTAssertTrue(controller.isPresentAfterPageLoad)
+
+        guard let webView = controller.capableWebView else {
+            XCTFail("Missing managed web view")
+            return
+        }
+        let presentedAfterPreShow = expectation(description: "present after page load preShow")
+        plugin.onPresentView = { presentedAfterPreShow.fulfill() }
+        webView.navigationDelegate = controller
+        webView.loadHTMLString("<html><body></body></html>", baseURL: URL(string: "https://preshow-hide-show.example.test/"))
+        await fulfillment(of: [presentedAfterPreShow], timeout: 15)
+        XCTAssertGreaterThan(plugin.presentViewInvocationCount, 0)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testBringToFrontRevealsHiddenLayeredBrowser() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://hidden-layered.example.test/",
+            "hidden": true,
+        ])
+        let webViewId = try XCTUnwrap(openResult["id"] as? String)
+        let controller = try XCTUnwrap(plugin.webViewController)
+        controller.capableWebView?.navigationDelegate = nil
+        _ = try await call(plugin.sendToBack, options: ["id": webViewId])
+        _ = try await call(plugin.bringToFront, options: ["id": webViewId, "isAnimated": false])
+        XCTAssertFalse(controller.opensHidden)
+        XCTAssertFalse(controller.isLayeredBehind)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testCloseDuringPendingImmediateOpenSettlesOpenCall() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openSettled = expectation(description: "open settled")
+        let closeSettled = expectation(description: "close settled")
+        var openFailureMessage: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://close-during-present.example.test/",
+        ]) { result in
+            switch result {
+            case .success:
+                XCTFail("Expected immediate open to reject when closed during presentation")
+            case .failure(let error):
+                openFailureMessage = error.localizedDescription
+            }
+            openSettled.fulfill()
+        }
+        startPluginCall(plugin: plugin, method: plugin.close, options: [:]) { _ in
+            closeSettled.fulfill()
+        }
+        await drainMainQueue()
+        await fulfillment(of: [openSettled, closeSettled], timeout: 5)
+        XCTAssertFalse(openFailureMessage?.isEmpty ?? true)
+        XCTAssertNil(plugin.webViewController)
+    }
+
+    @MainActor
+    func testHideDuringPendingImmediateOpenResolvesAndAllowsShow() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openSettled = expectation(description: "open settled")
+        var openedId: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://hide-during-present.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                openedId = data["id"] as? String
+            } else {
+                XCTFail("Expected immediate open to resolve when hide cancels presentation")
+            }
+            openSettled.fulfill()
+        }
+        await drainMainQueue()
+        let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
+        _ = try await call(plugin.hide, options: ["id": webViewId])
+        await drainMainQueue()
+        await fulfillment(of: [openSettled], timeout: 5)
+        XCTAssertEqual(openedId, webViewId)
+        _ = try await call(plugin.show, options: ["id": webViewId])
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testSendToBackDuringPendingImmediateOpenResolvesAndAllowsBringToFront() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openSettled = expectation(description: "open settled")
+        var openedId: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://sendtoback-during-present.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                openedId = data["id"] as? String
+            } else {
+                XCTFail("Expected immediate open to resolve when sendToBack cancels presentation")
+            }
+            openSettled.fulfill()
+        }
+        await drainMainQueue()
+        let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
+        _ = try await call(plugin.sendToBack, options: ["id": webViewId])
+        await drainMainQueue()
+        let controller = try XCTUnwrap(plugin.webViewController)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        let hostWebView = try XCTUnwrap(harness.host.bridge?.webView)
+        XCTAssertTrue(controller.isLayeredBehind)
+        XCTAssertTrue(navigation.view.superview === hostWebView)
+        await fulfillment(of: [openSettled], timeout: 5)
+        XCTAssertEqual(openedId, webViewId)
+        XCTAssertTrue(controller.isLayeredBehind)
+        _ = try await call(plugin.bringToFront, options: ["id": webViewId, "isAnimated": false])
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        XCTAssertFalse(try XCTUnwrap(plugin.webViewController).isLayeredBehind)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testUnregisteringNonActiveWebViewPreservesCurrentActiveSelection() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let idA = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"]))["id"] as? String
+        )
+        let idB = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"]))["id"] as? String
+        )
+        let idC = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"]))["id"] as? String
+        )
+        _ = try await call(plugin.bringToFront, options: ["id": idB, "isAnimated": false])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+
+        _ = try await call(plugin.close, options: ["id": idA])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+
+        _ = try await call(plugin.close, options: ["id": idC])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+
+        _ = try await call(plugin.close, options: ["id": idB])
+        XCTAssertNil(plugin.webViewController)
+    }
+
+    @MainActor
+    func testRefusedImmediateOpenPreservesActiveSurvivingBrowser() async throws {
+        let harness = try makePluginTestHarness(makePlugin: { FailSecondPresentPlugin() })
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let idA = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://refused-present-survivor-a.example.test/"]))["id"] as? String
+        )
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
+
+        do {
+            _ = try await call(plugin.openWebView, options: ["url": "https://refused-present-survivor-b.example.test/"])
+            XCTFail("Expected second immediate open to reject when presentation is refused")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("Failed to present webview"))
+        }
+
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
+        _ = try await call(plugin.close, options: ["id": idA])
+    }
+
+    @MainActor
+    func testDeferredPresentSkippedAfterSendToBack() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://defer-sendtoback.example.test/",
+            "isPresentAfterPageLoad": true,
+        ])
+        let webViewId = try XCTUnwrap(openResult["id"] as? String)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        plugin.webViewController?.capableWebView?.navigationDelegate = nil
+
+        XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
+        _ = try await call(plugin.sendToBack, options: ["id": webViewId])
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+        XCTAssertNil(navigation.presentingViewController)
+        XCTAssertTrue(try XCTUnwrap(plugin.webViewController).isLayeredBehind)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testHideWithoutIdCapturesTargetBeforeQueuedOpenActivatesSecondBrowser() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let deferredResult = try await call(plugin.openWebView, options: [
+            "url": "https://race-hide-a.example.test/",
+            "isPresentAfterPageLoad": true,
+        ])
+        let idA = try XCTUnwrap(deferredResult["id"] as? String)
+        let deferredController = try XCTUnwrap(plugin.webViewController)
+        let deferredNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        deferredController.capableWebView?.navigationDelegate = nil
+
+        var idB: String?
+        let openBSettled = expectation(description: "open B settled")
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://race-hide-b.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                idB = data["id"] as? String
+            } else {
+                XCTFail("Expected second open to resolve")
+            }
+            openBSettled.fulfill()
+        }
+
+        let hideSettled = expectation(description: "hide settled")
+        startPluginCall(plugin: plugin, method: plugin.hide, options: [:]) { result in
+            if case .failure = result {
+                XCTFail("Expected hide without id to resolve")
+            }
+            hideSettled.fulfill()
+        }
+
+        await fulfillment(of: [openBSettled, hideSettled], timeout: 10)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+
+        XCTAssertTrue(deferredController.opensHidden)
+        let activeB = try XCTUnwrap(plugin.webViewController)
+        XCTAssertEqual(activeB.instanceId, try XCTUnwrap(idB))
+        XCTAssertFalse(activeB.opensHidden)
+        XCTAssertTrue(plugin.presentView(webViewId: idA, isAnimated: false))
+        XCTAssertNil(deferredNavigation.presentingViewController)
+
+        if let idB {
+            _ = try await call(plugin.close, options: ["id": idB])
+        }
+        _ = try await call(plugin.close, options: ["id": idA])
+    }
+
+    @MainActor
+    func testSendToBackWithoutIdCapturesTargetBeforeQueuedOpenActivatesSecondBrowser() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let deferredResult = try await call(plugin.openWebView, options: [
+            "url": "https://race-sendtoback-a.example.test/",
+            "isPresentAfterPageLoad": true,
+        ])
+        let idA = try XCTUnwrap(deferredResult["id"] as? String)
+        let deferredController = try XCTUnwrap(plugin.webViewController)
+        let deferredNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        deferredController.capableWebView?.navigationDelegate = nil
+
+        var idB: String?
+        let openBSettled = expectation(description: "open B settled")
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://race-sendtoback-b.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                idB = data["id"] as? String
+            } else {
+                XCTFail("Expected second open to resolve")
+            }
+            openBSettled.fulfill()
+        }
+
+        let sendToBackSettled = expectation(description: "sendToBack settled")
+        startPluginCall(plugin: plugin, method: plugin.sendToBack, options: [:]) { result in
+            if case .failure = result {
+                XCTFail("Expected sendToBack without id to resolve")
+            }
+            sendToBackSettled.fulfill()
+        }
+
+        await fulfillment(of: [openBSettled, sendToBackSettled], timeout: 10)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+
+        XCTAssertTrue(deferredController.isLayeredBehind)
+        let activeB = try XCTUnwrap(plugin.webViewController)
+        XCTAssertEqual(activeB.instanceId, try XCTUnwrap(idB))
+        XCTAssertFalse(activeB.isLayeredBehind)
+        XCTAssertTrue(plugin.presentView(webViewId: idA, isAnimated: false))
+        XCTAssertNil(deferredNavigation.presentingViewController)
+
+        if let idB {
+            _ = try await call(plugin.close, options: ["id": idB])
+        }
+        _ = try await call(plugin.close, options: ["id": idA])
+    }
+
+    @MainActor
+    func testHiddenDeferredOpenRunsPageLoadPreShowScriptWithoutPresenting() throws {
+        let plugin = PresentViewCountingPlugin()
+        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+        controller.capBrowserPlugin = plugin
+        controller.instanceId = "hidden-preshow"
+        controller.isPresentAfterPageLoad = true
+        controller.opensHidden = true
+        controller.preShowScript = "void 0"
+        controller.preShowScriptInjectionTime = "pageLoad"
+        controller.initWebview(isInspectable: false)
+        controller.didpageInit = false
+        guard let webView = controller.capableWebView else {
+            XCTFail("Missing managed web view")
+            return
+        }
+        controller.webView(webView, didFinish: nil)
+        XCTAssertEqual(plugin.presentViewInvocationCount, 0)
+    }
+
+    @MainActor
+    func testImmediateOpenRejectsAndClearsWhenPresentationFails() async throws {
+        let harness = try makePluginTestHarness(makePlugin: { ForcedPresentFailurePlugin() })
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        do {
+            _ = try await call(plugin.openWebView, options: [
+                "url": "https://immediate-present-fail.example.test/",
+            ])
+            XCTFail("Expected immediate open to reject when presentation fails")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("Failed to present webview"))
+        }
+        XCTAssertNil(plugin.webViewController)
+        XCTAssertNil(plugin.navigationWebViewController)
+    }
+
+    @MainActor
+    func testQueuedPresentationDoesNotPresentAfterHide() async throws {
+        let harness = try makePluginTestHarness(makeHost: { TransitioningBridgeHost() })
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://queued-hide.example.test/",
+            "isPresentAfterPageLoad": true,
+        ])
+        let webViewId = try XCTUnwrap(openResult["id"] as? String)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        plugin.webViewController?.capableWebView?.navigationDelegate = nil
+
+        XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
+        plugin.setHiddenFromJavaScript(true, sourceId: webViewId)
+        await drainMainQueue()
+
+        XCTAssertNil(navigation.presentingViewController)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testPresentViewReturnsFalseForUnregisteredExplicitId() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://managed.example.test",
+            "isPresentAfterPageLoad": true,
+        ])
+        let managedId = try XCTUnwrap(openResult["id"] as? String)
+        let managedController = try XCTUnwrap(plugin.webViewController)
+        managedController.capableWebView?.navigationDelegate = nil
+        XCTAssertFalse(plugin.presentView(webViewId: UUID().uuidString, isAnimated: false))
+        XCTAssertTrue(plugin.webViewController === managedController)
+        _ = try await call(plugin.close, options: ["id": managedId])
+    }
+
+    @MainActor
+    func testPopupInheritsPresentAfterPageLoadFromParent() {
+        let parent = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+        parent.isPresentAfterPageLoad = true
+        let popup = WKWebViewController()
+        let configuration = WKWebViewConfiguration()
+        _ = popup.inheritPopupPresentation(
+            from: parent,
+            request: URLRequest(url: URL(string: "https://popup.example")!),
+            configuration: configuration,
+            instanceId: "popup-id",
+            proxySchemeHandler: nil
+        )
+        XCTAssertTrue(popup.isPresentAfterPageLoad)
+    }
+
+    @MainActor
+    func testHideWithoutIdAppliesWhenFirstOpenCompletesAfterInvoke() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let openSettled = expectation(description: "open settled")
+        var openedId: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://idless-hide-first-open.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                openedId = data["id"] as? String
+            } else {
+                XCTFail("Expected first open to resolve")
+            }
+            openSettled.fulfill()
+        }
+
+        let hideSettled = expectation(description: "hide settled")
+        startPluginCall(plugin: plugin, method: plugin.hide, options: [:]) { result in
+            if case .failure = result {
+                XCTFail("Expected id-less hide to resolve after first open finishes registering")
+            }
+            hideSettled.fulfill()
+        }
+
+        await fulfillment(of: [openSettled, hideSettled], timeout: 10)
+        let webViewId = try XCTUnwrap(openedId)
+        XCTAssertTrue(try XCTUnwrap(plugin.webViewController).opensHidden)
+        _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testStalePresentationCallbackAfterCloseDoesNotStealActiveWebView() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let openAResult = try await call(plugin.openWebView, options: [
+            "url": "https://stale-callback-a.example.test/",
+        ])
+        let idA = try XCTUnwrap(openAResult["id"] as? String)
+
+        let openBSettled = expectation(description: "open B settled")
+        var idB: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://stale-callback-b.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                idB = data["id"] as? String
+            }
+            openBSettled.fulfill()
+        }
+        await drainMainQueue()
+        let closingId = try XCTUnwrap(idB ?? plugin.webViewController?.instanceId)
+        _ = try await call(plugin.close, options: ["id": closingId])
+        await fulfillment(of: [openBSettled], timeout: 10)
+        for _ in 0 ..< 5 {
+            await drainMainQueue()
+        }
+
+        _ = try await call(plugin.show, options: ["id": idA])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
+        _ = try await call(plugin.close, options: ["id": idA])
+    }
+
+    @MainActor
+    func testCloseDuringHiddenOpenUnregistersBeforePresentCompletes() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let opened = expectation(description: "open settled")
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://close-before-present-notify.example.test/",
+            "hidden": true,
+        ]) { _ in
+            opened.fulfill()
+        }
+        startPluginCall(plugin: plugin, method: plugin.close, options: [:]) { _ in }
+        await fulfillment(of: [opened], timeout: 10)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+        XCTAssertNil(plugin.webViewController)
+    }
+
+    @MainActor
+    func testHiddenImmediateOpenRemainsRegisteredForShow() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://hidden-register-show.example.test/",
+            "hidden": true,
+        ])
+        let webViewId = try XCTUnwrap(openResult["id"] as? String)
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        _ = try await call(plugin.show, options: ["id": webViewId])
+        XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        XCTAssertFalse(try XCTUnwrap(plugin.webViewController).opensHidden)
+        _ = try await call(plugin.close, options: ["id": webViewId])
     }
 }

@@ -110,6 +110,13 @@ public class SafeAreaInsetsSupportTest {
     }
 
     @Test
+    public void fullscreenBottomFallbackUsesRawSystemBarsTopNotDisplayCutoutTop() {
+        int fallbackBottom = 48;
+        assertEquals(0, SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(96, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true));
+        assertEquals(48, SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(0, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true));
+    }
+
+    @Test
     public void containerTopPaddingIsZeroWhenAppBarHandlesTopInset() {
         assertEquals(0, SafeAreaInsetsSupport.resolveContainerTopPadding(true, true, 87, true, true));
     }
@@ -170,8 +177,20 @@ public class SafeAreaInsetsSupportTest {
 
     @Test
     public void cssTopInsetFollowsSafeTopOption() {
-        assertEquals(87, SafeAreaInsetsSupport.cssTopInset(true, 87));
-        assertEquals(0, SafeAreaInsetsSupport.cssTopInset(false, 87));
+        assertEquals(87, SafeAreaInsetsSupport.cssTopInset(true, 87, 63));
+        assertEquals(63, SafeAreaInsetsSupport.cssTopInset(false, 0, 63));
+    }
+
+    @Test
+    public void cssTopInsetNativeFullscreenPublishesPhysicalInsetDespiteSafeTopMargin() {
+        assertEquals(96, SafeAreaInsetsSupport.cssTopInset(true, 0, 96, true));
+        assertEquals(0, SafeAreaInsetsSupport.cssTopInset(true, 0, 96, false));
+    }
+
+    @Test
+    public void nativeFullscreenCssBottomMergesDisplayCutoutBottom() {
+        assertEquals(72, SafeAreaInsetsSupport.cssBottomInsetForPublish(48, 72, true));
+        assertEquals(48, SafeAreaInsetsSupport.cssBottomInsetForPublish(48, 72, false));
     }
 
     @Test
@@ -187,8 +206,25 @@ public class SafeAreaInsetsSupportTest {
     }
 
     @Test
-    public void cssBottomInsetFollowsSafeBottomOption() {
+    public void cssBottomInsetPublishesPhysicalInsetInFullscreen() {
         assertEquals(84, SafeAreaInsetsSupport.cssBottomInset(true, 84));
-        assertEquals(0, SafeAreaInsetsSupport.cssBottomInset(false, 84));
+        assertEquals(84, SafeAreaInsetsSupport.cssBottomInset(false, 84));
+    }
+
+    @Test
+    public void cssBottomInsetFallsBackWhenFullscreenReportsZero() {
+        assertEquals(48, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48));
+        assertEquals(24, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 16, 24, 8, 0, 0, 0, 0, 48));
+        assertEquals(84, SafeAreaInsetsSupport.resolveCssBottomInset(true, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48));
+    }
+
+    @Test
+    public void cssBottomInsetKeepsGestureInsetsWhenSystemBarsAreHidden() {
+        assertEquals(24, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 0, 24, 8, 0, 0, 0, 0, 48));
+    }
+
+    @Test
+    public void cssBottomInsetSkipsGestureInsetForSplitScreenTopPane() {
+        assertEquals(0, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 59, 0, 0, 24, 8, 0, 0, 0, 0, 144));
     }
 }

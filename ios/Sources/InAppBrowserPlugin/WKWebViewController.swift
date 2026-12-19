@@ -317,6 +317,25 @@ enum WebViewViewportLayoutSupport {
 }
 
 enum WebViewSafeAreaLayoutSupport {
+    struct InjectedSafeAreaInsets: Equatable {
+        let top: Int
+        let bottom: Int
+        let left: Int
+        let right: Int
+
+        static func rounded(top: CGFloat, bottom: CGFloat, left: CGFloat, right: CGFloat) -> InjectedSafeAreaInsets {
+            InjectedSafeAreaInsets(
+                top: Int(top.rounded()),
+                bottom: Int(bottom.rounded()),
+                left: Int(left.rounded()),
+                right: Int(right.rounded())
+            )
+        }
+    }
+
+    static func shouldInjectSafeAreaCssVariables(last: InjectedSafeAreaInsets?, next: InjectedSafeAreaInsets) -> Bool {
+        last != next
+    }
     static func contentInsetAdjustmentBehavior(enabledSafeBottomMargin: Bool) -> UIScrollView.ContentInsetAdjustmentBehavior {
         enabledSafeBottomMargin ? .automatic : .never
     }
@@ -330,19 +349,21 @@ enum WebViewSafeAreaLayoutSupport {
     }
 
     static func additionalBottomSafeAreaOffset(enabledSafeBottomMargin: Bool, safeAreaBottomInset: CGFloat) -> CGFloat {
-        guard !enabledSafeBottomMargin, safeAreaBottomInset > 0 else {
-            return 0
-        }
-
-        return -safeAreaBottomInset
+        _ = enabledSafeBottomMargin
+        _ = safeAreaBottomInset
+        return 0
     }
 
+    /// CSS variables mirror physical safe-area insets even when layout margins are off so pages can pad with
+    /// `env(safe-area-inset-*)` or `var(--safe-area-inset-*)` in fullscreen mode (#814).
     static func cssBottomInset(enabledSafeBottomMargin: Bool, safeAreaBottomInset: CGFloat) -> CGFloat {
-        enabledSafeBottomMargin ? safeAreaBottomInset : 0
+        _ = enabledSafeBottomMargin
+        return max(0, safeAreaBottomInset)
     }
 
     static func cssTopInset(enabledSafeTopMargin: Bool, safeAreaTopInset: CGFloat) -> CGFloat {
-        enabledSafeTopMargin ? safeAreaTopInset : 0
+        _ = enabledSafeTopMargin
+        return max(0, safeAreaTopInset)
     }
 
     /// The side safe-area insets (a landscape notch, or the iOS 27.1 vertical status bar on the
@@ -560,6 +581,10 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     var waitsForPopupNavigation = false
     var hiddenPopupWindow = false
     var opensHidden = false
+    var isPresentAfterPageLoad = false
+    var shouldAutoPresentAfterLoad: Bool {
+        isPresentAfterPageLoad && !opensHidden
+    }
     var isLayeredBehind = false
     var transparentHostBackground = true
 
@@ -579,14 +604,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     private var isWebViewInitialized = false
     private var isObservingKeyboardViewportChanges = false
     private var lastViewportRefreshSize: CGSize?
-    private struct InjectedSafeAreaInsets: Equatable {
-        let top: Int
-        let bottom: Int
-        let left: Int
-        let right: Int
-    }
-
-    private var lastInjectedSafeAreaInsets: InjectedSafeAreaInsets?
+    private var lastInjectedSafeAreaInsets: WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets?
     private var downloadRecords: [ObjectIdentifier: ManagedDownloadRecord] = [:]
     private var downloadRecordsById: [String: ManagedDownloadRecord] = [:]
     private var blobDownloadSessions: [String: BlobDownloadSession] = [:]
@@ -2212,13 +2230,16 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             safeAreaInset: view.safeAreaInsets.right
         )
 
-        let roundedInsets = InjectedSafeAreaInsets(
-            top: Int(topInset.rounded()),
-            bottom: Int(bottomInset.rounded()),
-            left: Int(leftInset.rounded()),
-            right: Int(rightInset.rounded())
+        let roundedInsets = WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets.rounded(
+            top: topInset,
+            bottom: bottomInset,
+            left: leftInset,
+            right: rightInset
         )
-        if lastInjectedSafeAreaInsets == roundedInsets {
+        if !WebViewSafeAreaLayoutSupport.shouldInjectSafeAreaCssVariables(
+            last: lastInjectedSafeAreaInsets,
+            next: roundedInsets
+        ) {
             return
         }
         lastInjectedSafeAreaInsets = roundedInsets
@@ -2910,6 +2931,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         self.documentStartUserScripts = parent.documentStartUserScripts
         self.preShowScript = parent.preShowScript
         self.preShowScriptInjectionTime = parent.preShowScriptInjectionTime
+        self.isPresentAfterPageLoad = parent.isPresentAfterPageLoad
         self.leftNavigationBarItemTypes = parent.leftNavigationBarItemTypes
         self.rightNavigaionBarItemTypes = parent.rightNavigaionBarItemTypes
         self.statusBarStyle = parent.statusBarStyle
@@ -4200,10 +4222,12 @@ extension WKWebViewController: WKNavigationDelegate {
         // The main document was replaced (navigation or reload), so the page-side blob producer died
         // with it and finish or abort never arrive. Same-document navigations do not commit.
         cancelBlobDownloadsFromReplacedDocument()
+        lastInjectedSafeAreaInsets = nil
+        syncWebViewSafeAreaLayout()
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !didpageInit && self.capBrowserPlugin?.isPresentAfterPageLoad == true {
+        if !didpageInit && self.isPresentAfterPageLoad {
             // Only inject preShowScript if it wasn't already injected at document start
             let shouldInjectScript = self.preShowScript.map { !$0.isEmpty } ?? false &&
                 self.preShowScriptInjectionTime != "documentStart"
@@ -4227,7 +4251,7 @@ extension WKWebViewController: WKNavigationDelegate {
             }
         } else if self.preShowScript != nil &&
                     !self.preShowScript!.isEmpty &&
-                    self.capBrowserPlugin?.isPresentAfterPageLoad == true &&
+                    self.isPresentAfterPageLoad &&
                     self.preShowScriptInjectionTime != "documentStart" {
             // Only inject if not already injected at document start
             DispatchQueue.global(qos: .userInitiated).async {

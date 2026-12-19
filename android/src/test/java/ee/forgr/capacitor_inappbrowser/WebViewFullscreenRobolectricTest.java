@@ -626,12 +626,84 @@ public class WebViewFullscreenRobolectricTest {
     @Test
     public void rendererTerminationClearsFullscreen() throws Exception {
         Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        resolvedField.set(f.dialog, true);
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertFalse(f.dialog.isFullscreen());
+        assertEquals(List.of(true, false), f.events);
+        assertTrue(terminalTracker.closed);
+        assertFalse(terminalTracker.released);
+    }
+
+    @Test
+    public void rendererTerminationReleasesManagedInstanceBeforeOpenResolves() throws Exception {
+        Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        TestCall call = new TestCall(new com.getcapacitor.JSObject());
+        f.options.setPluginCall(call);
         Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
         setup.setAccessible(true);
         setup.invoke(f.dialog);
         assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
-        assertFalse(f.dialog.isFullscreen());
-        assertEquals(List.of(true, false), f.events);
+        assertTrue(terminalTracker.released);
+        assertFalse(terminalTracker.closed);
+    }
+
+    @Test
+    public void rendererTerminationEmitsCloseEventWhenVisibleWithoutPendingOpenCall() throws Exception {
+        Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        assertFalse((boolean) resolvedField.get(f.dialog));
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertTrue(terminalTracker.closed);
+        assertFalse(terminalTracker.released);
+    }
+
+    private static final class RendererTerminalTracker extends NoOpWebViewCallbacks {
+
+        boolean released;
+        boolean closed;
+
+        @Override
+        public void releaseManagedInstance() {
+            released = true;
+        }
+
+        @Override
+        public void closeEvent(String url) {
+            closed = true;
+        }
+    }
+
+    @Test
+    public void rendererTerminationRejectsDeferredOpenBeforeResolve() throws Exception {
+        Fixture f = new Fixture(false, false);
+        f.options.setPresentAfterPageLoad(true);
+        TestCall call = new TestCall(new com.getcapacitor.JSObject());
+        f.options.setPluginCall(call);
+        f.dialog.setInstanceId("deferred-probe");
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        assertFalse((boolean) resolvedField.get(f.dialog));
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertNotNull(call.rejected);
+        assertFalse(call.resolved);
     }
 
     @Test

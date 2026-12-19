@@ -96,6 +96,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private WebViewDialog webViewDialog = null;
     private final Map<String, WebViewDialog> webViewDialogs = new HashMap<>();
     private final Deque<String> webViewStack = new ArrayDeque<>();
+    private final Deque<String> webViewActivationOrder = new ArrayDeque<>();
     private String activeWebViewId = null;
     private String currentUrl = "";
 
@@ -193,6 +194,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             @Override
             public void pageLoadError() {
                 notifyListeners("pageLoadError", new JSObject().put("id", webViewId));
+            }
+
+            @Override
+            public void releaseManagedInstance() {
+                Runnable unregister = () -> unregisterWebView(webViewId);
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(unregister);
+                } else {
+                    unregister.run();
+                }
             }
 
             @Override
@@ -488,9 +499,18 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
+    private void recordWebViewActivation(String id) {
+        if (id == null) {
+            return;
+        }
+        webViewActivationOrder.remove(id);
+        webViewActivationOrder.addLast(id);
+    }
+
     private void setActiveWebView(String id, WebViewDialog dialog) {
         activeWebViewId = id;
         webViewDialog = dialog;
+        recordWebViewActivation(id);
         syncActiveWebViewBackNavigation();
     }
 
@@ -501,10 +521,40 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private void unregisterWebView(String id) {
+        boolean removedWasActive = id != null && id.equals(activeWebViewId);
         webViewDialogs.remove(id);
         webViewStack.remove(id);
-        activeWebViewId = webViewStack.peekLast();
-        webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
+        webViewActivationOrder.remove(id);
+        if (!removedWasActive) {
+            return;
+        }
+        activeWebViewId = null;
+        webViewDialog = null;
+        while (!webViewActivationOrder.isEmpty()) {
+            String previousId = webViewActivationOrder.peekLast();
+            WebViewDialog previousDialog = webViewDialogs.get(previousId);
+            if (previousDialog != null) {
+                activeWebViewId = previousId;
+                webViewDialog = previousDialog;
+                break;
+            }
+            webViewActivationOrder.pollLast();
+        }
+        if (activeWebViewId == null && !webViewDialogs.isEmpty()) {
+            String fallbackId = webViewStack.peekLast();
+            while (fallbackId != null && !webViewDialogs.containsKey(fallbackId)) {
+                webViewStack.remove(fallbackId);
+                fallbackId = webViewStack.peekLast();
+            }
+            if (fallbackId != null) {
+                WebViewDialog fallbackDialog = webViewDialogs.get(fallbackId);
+                if (fallbackDialog != null) {
+                    activeWebViewId = fallbackId;
+                    webViewDialog = fallbackDialog;
+                    recordWebViewActivation(fallbackId);
+                }
+            }
+        }
         syncActiveWebViewBackNavigation();
         if (webViewDialog != null) {
             String url = webViewDialog.getUrl();
@@ -1953,9 +2003,14 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     @PluginMethod
     public void close(PluginCall call) {
+        String explicitId = call.getString("id");
         String targetId = resolveTargetId(call);
         WebViewDialog dialog = resolveDialog(targetId);
         if (dialog == null) {
+            if (explicitId != null) {
+                call.resolve();
+                return;
+            }
             // Fallback: try to bring main activity to foreground
             try {
                 Intent intent = new Intent(getContext(), getBridge().getActivity().getClass());
@@ -2105,6 +2160,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         webViewDialogs.clear();
         webViewStack.clear();
+        webViewActivationOrder.clear();
         activeWebViewId = null;
         webViewDialog = null;
         clearCurrentWebPermissionRequest();

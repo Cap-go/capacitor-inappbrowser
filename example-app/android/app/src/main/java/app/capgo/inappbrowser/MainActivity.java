@@ -355,7 +355,7 @@ public class MainActivity extends BridgeActivity {
                     return;
                 }
                 restorePending.run();
-                updateMaestroRunning(false);
+                setMaestroRunningWithoutDispatch(false);
                 webView.postDelayed(retryRunnable, MAESTRO_AUTORUN_RETRY_DELAY_MS);
             });
         });
@@ -407,7 +407,7 @@ public class MainActivity extends BridgeActivity {
         );
     }
 
-    private void updateMaestroRunning(boolean running) {
+    private void setMaestroRunningWithoutDispatch(boolean running) {
         maestroRunning = running;
         if (maestroRunButton != null) {
             maestroRunButton.setEnabled(!running);
@@ -416,6 +416,18 @@ public class MainActivity extends BridgeActivity {
             maestroDeepLinkButton.setEnabled(!running);
         }
         bringMaestroOverlayToFront(null);
+    }
+
+    private void updateMaestroRunning(boolean running) {
+        setMaestroRunningWithoutDispatch(running);
+        if (!running && maestroReady) {
+            if (maestroPendingRun) {
+                maybeRunQueuedMaestroProxyRegression();
+            }
+            if (maestroPendingDeepLinkRun) {
+                maybeRunQueuedMaestroDeepLinkPrevented();
+            }
+        }
     }
 
     private void updateMaestroStatus(String status, String details) {
