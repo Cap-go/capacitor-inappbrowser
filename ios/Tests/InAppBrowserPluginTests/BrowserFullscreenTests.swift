@@ -603,6 +603,7 @@ final class BrowserFullscreenTests: XCTestCase {
         }
         await drainMainQueue()
         _ = try await call(plugin.close, options: [:])
+        await drainMainQueue()
         await fulfillment(of: [openSettled], timeout: 5)
         XCTAssertFalse(openFailureMessage?.isEmpty ?? true)
         XCTAssertNil(plugin.webViewController)
@@ -628,6 +629,7 @@ final class BrowserFullscreenTests: XCTestCase {
         await drainMainQueue()
         let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
         _ = try await call(plugin.hide, options: ["id": webViewId])
+        await drainMainQueue()
         await fulfillment(of: [openSettled], timeout: 5)
         XCTAssertEqual(openedId, webViewId)
         _ = try await call(plugin.show, options: ["id": webViewId])
@@ -655,6 +657,7 @@ final class BrowserFullscreenTests: XCTestCase {
         await drainMainQueue()
         let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
         _ = try await call(plugin.sendToBack, options: ["id": webViewId])
+        await drainMainQueue()
         await fulfillment(of: [openSettled], timeout: 5)
         XCTAssertEqual(openedId, webViewId)
         _ = try await call(plugin.bringToFront, options: ["id": webViewId, "isAnimated": false])
