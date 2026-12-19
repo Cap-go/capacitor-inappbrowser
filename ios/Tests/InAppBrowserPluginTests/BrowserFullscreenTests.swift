@@ -527,7 +527,9 @@ final class BrowserFullscreenTests: XCTestCase {
             return
         }
         controller.webView(webView, didFinish: nil)
-        await drainMainQueue()
+        for _ in 0 ..< 5 {
+            await drainMainQueue()
+        }
         XCTAssertGreaterThan(plugin.presentViewInvocationCount, 0)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
@@ -545,7 +547,7 @@ final class BrowserFullscreenTests: XCTestCase {
         let controller = try XCTUnwrap(plugin.webViewController)
         controller.capableWebView?.navigationDelegate = nil
         _ = try await call(plugin.sendToBack, options: ["id": webViewId])
-        _ = try await call(plugin.bringToFront, options: ["id": webViewId])
+        _ = try await call(plugin.bringToFront, options: ["id": webViewId, "isAnimated": false])
         XCTAssertFalse(controller.opensHidden)
         XCTAssertFalse(controller.isLayeredBehind)
         _ = try await call(plugin.close, options: ["id": webViewId])
