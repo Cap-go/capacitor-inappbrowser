@@ -6,8 +6,6 @@ import {
 } from "./maestro-native-harness.js";
 import { openQaToolsPanel } from "./qa-tools.js";
 
-const SAFE_AREA_INSETS_APPLIED_LABEL = "Insets applied";
-
 const harnessState = {
   attached: false,
   pending: false,
