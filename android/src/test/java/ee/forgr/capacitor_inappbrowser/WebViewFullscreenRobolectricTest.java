@@ -635,6 +635,24 @@ public class WebViewFullscreenRobolectricTest {
     }
 
     @Test
+    public void rendererTerminationRejectsDeferredOpenBeforeResolve() throws Exception {
+        Fixture f = new Fixture(false, false);
+        f.options.setPresentAfterPageLoad(true);
+        TestCall call = new TestCall(new com.getcapacitor.JSObject());
+        f.options.setPluginCall(call);
+        f.dialog.setInstanceId("deferred-probe");
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        assertFalse((boolean) resolvedField.get(f.dialog));
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertNotNull(call.rejected);
+        assertFalse(call.resolved);
+    }
+
+    @Test
     public void rotationKeepsFullscreenAndExitInsetsFollowCutout() throws Exception {
         Fixture f = new Fixture(true, false);
         Method rotate = WebViewDialog.class.getDeclaredMethod("refreshLayoutForConfigurationChange");

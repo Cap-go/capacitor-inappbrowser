@@ -60,7 +60,11 @@ export function attachSafeAreaFullscreenRegressionHarness() {
     runButton.click();
   };
 
-  const cleanupProbeRun = async (handles) => {
+  const cleanupProbeRun = async (handles, runToken) => {
+    if (handles.cleanedUp || handles.runToken !== runToken) {
+      return;
+    }
+    handles.cleanedUp = true;
     if (handles.messageHandle) {
       try {
         await handles.messageHandle.remove();
@@ -94,7 +98,14 @@ export function attachSafeAreaFullscreenRegressionHarness() {
     syncMaestroNativeRunning(true);
     setStatus("Safe area probe booting", "Opening blank fullscreen webview...");
 
-    const handles = { messageHandle: null, closeHandle: null, pageLoadErrorHandle: null };
+    const runToken = Symbol("safe-area-probe-run");
+    const handles = {
+      messageHandle: null,
+      closeHandle: null,
+      pageLoadErrorHandle: null,
+      runToken,
+      cleanedUp: false,
+    };
     let probeWebViewId = null;
     try {
       handles.messageHandle = await InAppBrowser.addListener("messageFromWebview", (event) => {
@@ -112,7 +123,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         if (!probeWebViewId || event.id !== probeWebViewId) {
           return;
         }
-        void cleanupProbeRun(handles);
+        void cleanupProbeRun(handles, runToken);
       });
 
       handles.pageLoadErrorHandle = await InAppBrowser.addListener("pageLoadError", (event) => {
@@ -128,7 +139,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
             // ignore
           }
           probeWebViewId = null;
-          await cleanupProbeRun(handles);
+          await cleanupProbeRun(handles, runToken);
         })();
       });
 
@@ -143,7 +154,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
       });
       probeWebViewId = id;
     } catch (error) {
-      await cleanupProbeRun(handles);
+      await cleanupProbeRun(handles, runToken);
       const errorMessage = error instanceof Error ? error.message : String(error);
       setStatus("Safe area probe failed", errorMessage);
     }

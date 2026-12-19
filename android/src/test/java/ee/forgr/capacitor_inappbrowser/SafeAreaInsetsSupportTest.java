@@ -188,6 +188,12 @@ public class SafeAreaInsetsSupportTest {
     }
 
     @Test
+    public void nativeFullscreenCssBottomMergesDisplayCutoutBottom() {
+        assertEquals(72, SafeAreaInsetsSupport.cssBottomInsetForPublish(48, 72, true));
+        assertEquals(48, SafeAreaInsetsSupport.cssBottomInsetForPublish(48, 72, false));
+    }
+
+    @Test
     public void physicalToCssPixelsDividesByDensity() {
         assertEquals(48, SafeAreaInsetsSupport.physicalToCssPixels(144, 3f));
         assertEquals(47, SafeAreaInsetsSupport.physicalToCssPixels(130, 2.75f));

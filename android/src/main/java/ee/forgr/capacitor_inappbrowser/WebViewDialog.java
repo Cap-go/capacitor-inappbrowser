@@ -4866,7 +4866,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             safeTopInset,
             nativeFullscreenCss
         );
-        int cssBottom = SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset);
+        int cssBottom = SafeAreaInsetsSupport.cssBottomInsetForPublish(
+            SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset),
+            displayCutout.bottom,
+            nativeFullscreenCss
+        );
         float density = _context.getResources().getDisplayMetrics().density;
         injectSafeAreaCssVariables(
             SafeAreaInsetsSupport.physicalToCssPixels(cssTop, density),
@@ -7837,6 +7841,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 @Override
                 public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                     clearFullscreen();
+                    if (!openWebViewResolved) {
+                        rejectOpenWebViewIfNeeded("WebView renderer process died");
+                    }
                     dismiss();
                     return true;
                 }

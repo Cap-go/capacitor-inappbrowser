@@ -392,7 +392,14 @@ final class BrowserFullscreenTests: XCTestCase {
         window.makeKeyAndVisible()
         let plugin = CapgoInAppBrowserPlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+        let openResult = try await call(plugin.openWebView, options: [
+            "url": "https://managed.example.test",
+            "isPresentAfterPageLoad": true,
+        ])
+        let managedId = try XCTUnwrap(openResult["id"] as? String)
+        let managedController = try XCTUnwrap(plugin.webViewControllers[managedId])
         XCTAssertFalse(plugin.presentView(webViewId: UUID().uuidString, isAnimated: false))
+        XCTAssertTrue(plugin.webViewController === managedController)
     }
 
     @MainActor

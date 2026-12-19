@@ -175,6 +175,18 @@ final class SafeAreaInsetsSupport {
     }
 
     /**
+     * Native fullscreen may report a bottom display cutout larger than the navigation-bar CSS inset;
+     * merge it into the published CSS value without changing container padding or fallback inputs.
+     */
+    static int cssBottomInsetForPublish(int cssBottomInset, int displayCutoutBottom, boolean nativeFullscreenCss) {
+        if (!nativeFullscreenCss) {
+            return cssBottomInset;
+        }
+
+        return Math.max(cssBottomInset, Math.max(0, displayCutoutBottom));
+    }
+
+    /**
      * Bottom inset forwarded to the page as CSS variables. Container padding keeps using the layout
      * inset; when enabledSafeBottomMargin is off, fall back to navigation bar height if the window
      * reports zero (#814).
