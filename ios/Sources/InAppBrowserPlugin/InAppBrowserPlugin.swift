@@ -748,6 +748,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let self else {
                     return
                 }
+                guard self.webViewControllers[popupId] != nil else {
+                    return
+                }
                 if !presented, !self.shouldResolvePendingOpenDespitePresentationSkip(for: popupId) {
                     self.unregisterWebView(id: popupId)
                 }

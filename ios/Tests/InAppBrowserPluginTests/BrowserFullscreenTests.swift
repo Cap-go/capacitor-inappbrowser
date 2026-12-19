@@ -924,6 +924,40 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    func testStalePresentationCallbackAfterCloseDoesNotStealActiveWebView() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let openAResult = try await call(plugin.openWebView, options: [
+            "url": "https://stale-callback-a.example.test/",
+        ])
+        let idA = try XCTUnwrap(openAResult["id"] as? String)
+
+        let openBSettled = expectation(description: "open B settled")
+        var idB: String?
+        startPluginCall(plugin: plugin, method: plugin.openWebView, options: [
+            "url": "https://stale-callback-b.example.test/",
+        ]) { result in
+            if case .success(let data) = result {
+                idB = data["id"] as? String
+            }
+            openBSettled.fulfill()
+        }
+        await drainMainQueue()
+        let closingId = try XCTUnwrap(idB ?? plugin.webViewController?.instanceId)
+        _ = try await call(plugin.close, options: ["id": closingId])
+        await fulfillment(of: [openBSettled], timeout: 10)
+        for _ in 0 ..< 5 {
+            await drainMainQueue()
+        }
+
+        _ = try await call(plugin.show, options: ["id": idA])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
+        _ = try await call(plugin.close, options: ["id": idA])
+    }
+
+    @MainActor
     func testCloseDuringHiddenOpenUnregistersBeforePresentCompletes() async throws {
         let harness = try makePluginTestHarness()
         defer { harness.teardown() }

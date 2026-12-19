@@ -242,13 +242,20 @@ export function setupProxyRegression(root, options = {}) {
     );
 
     listenerHandles.push(
-      await InAppBrowser.addListener("closeEvent", async () => {
-        if (!completed) {
-          runButton.disabled = false;
-          browserOpened = false;
-          await resetState();
-          setStatus("Proxy regression failed", "Browser closed before results arrived");
+      await InAppBrowser.addListener("closeEvent", async (event) => {
+        if (completed) {
+          return;
         }
+        if (proxyWebViewId && event.id && event.id !== proxyWebViewId) {
+          return;
+        }
+        completed = true;
+        runButton.disabled = false;
+        browserOpened = false;
+        proxyWebViewId = null;
+        await resetState();
+        setStatus("Proxy regression failed", "Browser closed before results arrived");
+        notifyRunningChange(false);
       }),
     );
 
@@ -258,8 +265,17 @@ export function setupProxyRegression(root, options = {}) {
         proxyRequests: true,
         toolbarType: ToolBarType.BLANK,
       });
-      proxyWebViewId = openResult?.id ?? null;
-      browserOpened = true;
+      const openedId = openResult?.id ?? null;
+      if (completed) {
+        if (openedId) {
+          try {
+            await InAppBrowser.close({ id: openedId });
+          } catch (_error) {}
+        }
+      } else {
+        proxyWebViewId = openedId;
+        browserOpened = true;
+      }
     } catch (error) {
       const reason = error && error.message ? error.message : String(error);
       await finish("Proxy regression failed", reason);
