@@ -646,12 +646,30 @@ public class WebViewFullscreenRobolectricTest {
         Fixture f = new Fixture(true, false);
         RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
         f.options.setCallbacks(terminalTracker);
+        TestCall call = new TestCall(new com.getcapacitor.JSObject());
+        f.options.setPluginCall(call);
         Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
         setup.setAccessible(true);
         setup.invoke(f.dialog);
         assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
         assertTrue(terminalTracker.released);
         assertFalse(terminalTracker.closed);
+    }
+
+    @Test
+    public void rendererTerminationEmitsCloseEventWhenVisibleWithoutPendingOpenCall() throws Exception {
+        Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        assertFalse((boolean) resolvedField.get(f.dialog));
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertTrue(terminalTracker.closed);
+        assertFalse(terminalTracker.released);
     }
 
     private static final class RendererTerminalTracker extends NoOpWebViewCallbacks {

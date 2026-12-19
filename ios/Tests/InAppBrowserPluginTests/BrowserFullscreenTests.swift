@@ -24,6 +24,19 @@ final class ForcedPresentFailurePlugin: CapgoInAppBrowserPlugin {
     }
 }
 
+final class FailSecondPresentPlugin: CapgoInAppBrowserPlugin {
+    private var presentAttemptCount = 0
+
+    @discardableResult
+    override func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
+        presentAttemptCount += 1
+        if presentAttemptCount >= 2 {
+            return false
+        }
+        return super.presentView(webViewId: webViewId, isAnimated: isAnimated)
+    }
+}
+
 final class BrowserFullscreenTests: XCTestCase {
     private class BridgeHost: CAPBridgeViewController {
         var contentDirectory = FileManager.default.temporaryDirectory
@@ -660,11 +673,68 @@ final class BrowserFullscreenTests: XCTestCase {
         let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
         _ = try await call(plugin.sendToBack, options: ["id": webViewId])
         await drainMainQueue()
+        let controller = try XCTUnwrap(plugin.webViewController)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        let hostWebView = try XCTUnwrap(harness.host.bridge?.webView)
+        XCTAssertTrue(controller.isLayeredBehind)
+        XCTAssertTrue(navigation.view.superview === hostWebView)
         await fulfillment(of: [openSettled], timeout: 5)
         XCTAssertEqual(openedId, webViewId)
+        XCTAssertTrue(controller.isLayeredBehind)
         _ = try await call(plugin.bringToFront, options: ["id": webViewId, "isAnimated": false])
         XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
+        XCTAssertFalse(try XCTUnwrap(plugin.webViewController).isLayeredBehind)
         _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testUnregisteringNonActiveWebViewPreservesCurrentActiveSelection() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let idA = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"]))["id"] as? String
+        )
+        let idB = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"]))["id"] as? String
+        )
+        let idC = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"]))["id"] as? String
+        )
+        _ = try await call(plugin.bringToFront, options: ["id": idB, "isAnimated": false])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+
+        _ = try await call(plugin.close, options: ["id": idA])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+
+        _ = try await call(plugin.close, options: ["id": idC])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+
+        _ = try await call(plugin.close, options: ["id": idB])
+        XCTAssertNil(plugin.webViewController)
+    }
+
+    @MainActor
+    func testRefusedImmediateOpenPreservesActiveSurvivingBrowser() async throws {
+        let harness = try makePluginTestHarness(makePlugin: { FailSecondPresentPlugin() })
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+
+        let idA = try XCTUnwrap(
+            (try await call(plugin.openWebView, options: ["url": "https://refused-present-survivor-a.example.test/"]))["id"] as? String
+        )
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
+
+        do {
+            _ = try await call(plugin.openWebView, options: ["url": "https://refused-present-survivor-b.example.test/"])
+            XCTFail("Expected second immediate open to reject when presentation is refused")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("Failed to present webview"))
+        }
+
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
+        _ = try await call(plugin.close, options: ["id": idA])
     }
 
     @MainActor

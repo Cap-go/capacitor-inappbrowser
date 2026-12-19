@@ -630,8 +630,15 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         proxyBridges[id] = nil
         webViewControllers[id] = nil
         navigationControllers[id] = nil
+        let previousActiveId = activeWebViewId
         webViewStack.removeAll { $0 == id }
-        activeWebViewId = webViewStack.last
+        if let previousActiveId,
+           previousActiveId != id,
+           webViewControllers[previousActiveId] != nil {
+            activeWebViewId = previousActiveId
+        } else {
+            activeWebViewId = webViewStack.last
+        }
         if let activeId = activeWebViewId {
             self.webViewController = webViewControllers[activeId]
             self.navigationWebViewController = navigationControllers[activeId]
