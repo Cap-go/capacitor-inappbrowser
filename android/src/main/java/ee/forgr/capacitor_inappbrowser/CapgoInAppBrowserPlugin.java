@@ -1318,6 +1318,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         options.setShareSubject(call.getString("shareSubject", null));
         options.setToolbarType(call.getString("toolbarType", ""));
         options.setPreventDeeplink(Boolean.TRUE.equals(call.getBoolean("preventDeeplink", false)));
+        options.setRestrictIntentToBrowsable(Boolean.TRUE.equals(call.getBoolean("restrictIntentToBrowsable", false)));
         options.setOpenBlankTargetInWebView(Boolean.TRUE.equals(call.getBoolean("openBlankTargetInWebView", false)));
 
         // Validate preShowScript requires isPresentAfterPageLoad
