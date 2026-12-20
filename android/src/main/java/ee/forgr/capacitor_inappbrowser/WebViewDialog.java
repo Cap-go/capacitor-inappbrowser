@@ -7214,7 +7214,70 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         try {
                             Intent intent;
                             if (url.startsWith("intent:")) {
-                                intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                                if (_options.getRestrictIntentToBrowsable()) {
+                                    intent = BrowsableIntentSupport.parseBrowsableIntent(url);
+                                    if (
+                                        !BrowsableIntentSupport.shouldLaunchBrowsableIntent(
+                                            context.getPackageManager(),
+                                            intent,
+                                            context.getPackageName()
+                                        )
+                                    ) {
+                                        String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
+                                        if (fallbackUrl != null && request.isForMainFrame()) {
+                                            List<String> blockedHosts = _options.getBlockedHosts();
+                                            if (
+                                                blockedHosts != null &&
+                                                !blockedHosts.isEmpty() &&
+                                                shouldBlockHost(fallbackUrl, blockedHosts)
+                                            ) {
+                                                if (_options.getCallbacks() != null) {
+                                                    _options.getCallbacks().urlChangeEvent(fallbackUrl);
+                                                }
+                                                Log.d("InAppBrowser", "Navigation blocked for URL: " + fallbackUrl);
+                                                if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                    _options.getCallbacks().customSchemeIntercepted(url, false);
+                                                }
+                                                if (_options.getCallbacks() != null) {
+                                                    _options.getCallbacks().pageLoadError();
+                                                }
+                                                stopReloadGesture();
+                                                return true;
+                                            }
+                                            final String loadFallbackUrl = fallbackUrl;
+                                            mainHandler.post(() -> {
+                                                if (isDismissing || _webView == null || _webView != view) {
+                                                    return;
+                                                }
+                                                _webView.loadUrl(loadFallbackUrl);
+                                            });
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
+                                            }
+                                            stopReloadGesture();
+                                            return true;
+                                        }
+                                        if (fallbackUrl != null) {
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
+                                            }
+                                            return true;
+                                        }
+                                        Log.w("InAppBrowser", "Refusing non-exported intent target with no fallback: " + url);
+                                        if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                            _options.getCallbacks().customSchemeIntercepted(url, false);
+                                        }
+                                        if (_options.getCallbacks() != null && request.isForMainFrame()) {
+                                            _options.getCallbacks().pageLoadError();
+                                        }
+                                        if (request.isForMainFrame()) {
+                                            stopReloadGesture();
+                                        }
+                                        return true;
+                                    }
+                                } else {
+                                    intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                                }
                             } else {
                                 intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                             }

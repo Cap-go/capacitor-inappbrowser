@@ -184,6 +184,7 @@ public class Options {
     private boolean materialPicker = false;
     private int textZoom = 100; // Default text zoom is 100%
     private boolean preventDeeplink = false;
+    private boolean restrictIntentToBrowsable = false;
     private boolean openBlankTargetInWebView = false;
     private List<String> authorizedAppLinks = new ArrayList<>();
     private boolean enabledSafeBottomMargin = false;
@@ -763,6 +764,14 @@ public class Options {
         this.preventDeeplink = preventDeeplink;
     }
 
+    public boolean getRestrictIntentToBrowsable() {
+        return restrictIntentToBrowsable;
+    }
+
+    public void setRestrictIntentToBrowsable(boolean restrictIntentToBrowsable) {
+        this.restrictIntentToBrowsable = restrictIntentToBrowsable;
+    }
+
     public boolean getOpenBlankTargetInWebView() {
         return openBlankTargetInWebView;
     }
@@ -916,6 +925,7 @@ public class Options {
         copy.setMaterialPicker(materialPicker);
         copy.setTextZoom(textZoom);
         copy.setPreventDeeplink(preventDeeplink);
+        copy.setRestrictIntentToBrowsable(restrictIntentToBrowsable);
         copy.setOpenBlankTargetInWebView(openBlankTargetInWebView);
         copy.setAuthorizedAppLinks(new ArrayList<>(authorizedAppLinks));
         copy.setEnabledSafeMargin(enabledSafeBottomMargin);
