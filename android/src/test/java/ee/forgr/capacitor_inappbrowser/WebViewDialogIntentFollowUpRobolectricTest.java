@@ -6,6 +6,11 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.activity.ComponentActivity;
@@ -14,11 +19,14 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
@@ -96,6 +104,42 @@ public class WebViewDialogIntentFollowUpRobolectricTest {
     }
 
     @Test
+    public void blockedIntentFallbackFinalizesPendingOpenWebView() throws Exception {
+        Fixture fixture = new Fixture(true);
+        TestCall call = new TestCall(new JSObject());
+        fixture.options.setPluginCall(call);
+        fixture.options.setRestrictIntentToBrowsable(true);
+        fixture.options.setBlockedHosts(Arrays.asList("blocked.example"));
+        AtomicBoolean released = new AtomicBoolean(false);
+        fixture.options.setCallbacks(
+            new StubCallbacks() {
+                @Override
+                public void releaseManagedWebViewRegistration() {
+                    released.set(true);
+                }
+
+                @Override
+                public void pageLoadError() {}
+
+                @Override
+                public void customSchemeIntercepted(String url, boolean opened) {}
+            }
+        );
+        fixture.showDialog();
+        fixture.installClient();
+        String intentUrl = buildBlockedFallbackIntentUrl();
+        registerNonExportedHostIntentHandler(intentUrl);
+        boolean handled = fixture.webView
+            .getWebViewClient()
+            .shouldOverrideUrlLoading(fixture.webView, mainFrameRequest(intentUrl));
+        assertTrue(handled);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNotNull(call.rejected);
+        assertTrue(released.get());
+        assertFalse(fixture.dialog.isShowing());
+    }
+
+    @Test
     public void pluginUnregistersDialogAfterFinalizeFailedOpenWebView() throws Exception {
         Fixture fixture = new Fixture(true);
         TestPlugin plugin = new TestPlugin();
@@ -121,6 +165,64 @@ public class WebViewDialogIntentFollowUpRobolectricTest {
         ShadowLooper.shadowMainLooper().idle();
         assertNotNull(call.rejected);
         assertNull(plugin.getDialog("wv-intent"));
+    }
+
+    private static String buildBlockedFallbackIntentUrl() {
+        String hostPackage = RuntimeEnvironment.getApplication().getPackageName();
+        return "intent:#Intent;S.browser_fallback_url=https://blocked.example/;component="
+            + hostPackage
+            + "/.Secret;action=android.intent.action.VIEW;end";
+    }
+
+    private static void registerNonExportedHostIntentHandler(String intentUrl) throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        Intent browseIntent = BrowsableIntentSupport.parseBrowsableIntent(intentUrl);
+        ResolveInfo nonExportedHost = new ResolveInfo();
+        ActivityInfo activityInfo = new ActivityInfo();
+        activityInfo.packageName = context.getPackageName();
+        activityInfo.name = context.getPackageName() + ".Secret";
+        activityInfo.exported = false;
+        nonExportedHost.activityInfo = activityInfo;
+        Object shadow = Class.forName("org.robolectric.Shadows")
+            .getMethod("shadowOf", android.content.pm.PackageManager.class)
+            .invoke(null, context.getPackageManager());
+        shadow.getClass()
+            .getMethod("addResolveInfoForIntent", Intent.class, ResolveInfo.class)
+            .invoke(shadow, browseIntent, nonExportedHost);
+    }
+
+    private static WebResourceRequest mainFrameRequest(String url) {
+        return new WebResourceRequest() {
+            @Override
+            public Uri getUrl() {
+                return Uri.parse(url);
+            }
+
+            @Override
+            public boolean isForMainFrame() {
+                return true;
+            }
+
+            @Override
+            public boolean isRedirect() {
+                return false;
+            }
+
+            @Override
+            public boolean hasGesture() {
+                return false;
+            }
+
+            @Override
+            public String getMethod() {
+                return "GET";
+            }
+
+            @Override
+            public java.util.Map<String, String> getRequestHeaders() {
+                return Collections.emptyMap();
+            }
+        };
     }
 
     private static void setOpenWebViewResolved(WebViewDialog dialog, boolean resolved) throws Exception {

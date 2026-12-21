@@ -7078,6 +7078,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                                     _options.getCallbacks().pageLoadError();
                                                 }
                                                 stopReloadGesture();
+                                                if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                                    finalizeFailedOpenWebView("Refused intent URL with blocked fallback: " + url);
+                                                }
                                                 return true;
                                             }
                                             final String loadFallbackUrl = fallbackUrl;
