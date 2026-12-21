@@ -104,6 +104,34 @@ public class WebViewDialogIntentFollowUpRobolectricTest {
     }
 
     @Test
+    public void renderProcessGoneDuringDeferredOpenRetiresRegistration() throws Exception {
+        Fixture fixture = new Fixture(true);
+        TestPlugin plugin = new TestPlugin();
+        fixture.dialog.setInstanceId("wv-render");
+        Method register = CapgoInAppBrowserPlugin.class.getDeclaredMethod(
+            "registerWebView",
+            String.class,
+            WebViewDialog.class,
+            boolean.class
+        );
+        register.setAccessible(true);
+        register.invoke(plugin, "wv-render", fixture.dialog, true);
+        Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);
+        buildCallbacks.setAccessible(true);
+        WebViewCallbacks callbacks = (WebViewCallbacks) buildCallbacks.invoke(plugin, "wv-render");
+        TestCall call = new TestCall(new JSObject());
+        fixture.options.setPluginCall(call);
+        fixture.options.setCallbacks(callbacks);
+        fixture.showDialog();
+        fixture.installClient();
+        assertNotNull(plugin.getDialog("wv-render"));
+        fixture.webView.getWebViewClient().onRenderProcessGone(fixture.webView, null);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNotNull(call.rejected);
+        assertNull(plugin.getDialog("wv-render"));
+    }
+
+    @Test
     public void blockedIntentFallbackFinalizesPendingOpenWebView() throws Exception {
         Fixture fixture = new Fixture(true);
         TestCall call = new TestCall(new JSObject());
