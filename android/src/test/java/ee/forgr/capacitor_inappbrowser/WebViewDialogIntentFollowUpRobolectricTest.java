@@ -157,9 +157,7 @@ public class WebViewDialogIntentFollowUpRobolectricTest {
         fixture.installClient();
         String intentUrl = buildBlockedFallbackIntentUrl();
         registerNonExportedHostIntentHandler(intentUrl);
-        boolean handled = fixture.webView
-            .getWebViewClient()
-            .shouldOverrideUrlLoading(fixture.webView, mainFrameRequest(intentUrl));
+        boolean handled = fixture.webView.getWebViewClient().shouldOverrideUrlLoading(fixture.webView, mainFrameRequest(intentUrl));
         assertTrue(handled);
         ShadowLooper.shadowMainLooper().idle();
         assertNotNull(call.rejected);
@@ -197,9 +195,11 @@ public class WebViewDialogIntentFollowUpRobolectricTest {
 
     private static String buildBlockedFallbackIntentUrl() {
         String hostPackage = RuntimeEnvironment.getApplication().getPackageName();
-        return "intent:#Intent;S.browser_fallback_url=https://blocked.example/;component="
-            + hostPackage
-            + "/.Secret;action=android.intent.action.VIEW;end";
+        return (
+            "intent:#Intent;S.browser_fallback_url=https://blocked.example/;component=" +
+            hostPackage +
+            "/.Secret;action=android.intent.action.VIEW;end"
+        );
     }
 
     private static void registerNonExportedHostIntentHandler(String intentUrl) throws Exception {
@@ -214,7 +214,8 @@ public class WebViewDialogIntentFollowUpRobolectricTest {
         Object shadow = Class.forName("org.robolectric.Shadows")
             .getMethod("shadowOf", android.content.pm.PackageManager.class)
             .invoke(null, context.getPackageManager());
-        shadow.getClass()
+        shadow
+            .getClass()
             .getMethod("addResolveInfoForIntent", Intent.class, ResolveInfo.class)
             .invoke(shadow, browseIntent, nonExportedHost);
     }
