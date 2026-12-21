@@ -1185,6 +1185,35 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         openWebViewResolved = true;
     }
 
+    private void releaseManagedWebViewRegistrationIfNeeded() {
+        if (_options == null || _options.getCallbacks() == null) {
+            return;
+        }
+        _options.getCallbacks().releaseManagedWebViewRegistration();
+    }
+
+    private void dismissAfterFailedOpenWebViewIfNeeded() {
+        if (isDismissing) {
+            return;
+        }
+        mainHandler.post(
+            new Runnable() {
+                @Override
+                public void run() {
+                    if (!isDismissing) {
+                        dismiss();
+                    }
+                }
+            }
+        );
+    }
+
+    private void finalizeFailedOpenWebView(String message) {
+        rejectOpenWebViewIfNeeded(message);
+        releaseManagedWebViewRegistrationIfNeeded();
+        dismissAfterFailedOpenWebViewIfNeeded();
+    }
+
     // Add this class to provide safer JavaScript interface
     private class JavaScriptInterface {
 
@@ -2248,85 +2277,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             return false;
         }
 
-        return shouldBlockHost(url, _options.getBlockedHosts());
-    }
-
-    private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-        Uri uri = Uri.parse(url);
-        String host = uri.getHost();
-
-        if (host == null || host.isEmpty()) {
-            return false;
-        }
-
-        if (blockedHosts == null || blockedHosts.isEmpty()) {
-            return false;
-        }
-
-        String normalizedHost = host.toLowerCase(Locale.US);
-        for (String blockPattern : blockedHosts) {
-            if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase(Locale.US))) {
-                Log.d("InAppBrowser", "Blocked managed download host detected: " + host);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private boolean matchesBlockPattern(String host, String pattern) {
-        if (pattern == null || pattern.isEmpty()) {
-            return false;
-        }
-
-        if (host.equals(pattern)) {
-            return true;
-        }
-
-        if (!pattern.contains("*")) {
-            return false;
-        }
-
-        if (pattern.startsWith("*.")) {
-            return matchesWildcardDomain(host, pattern);
-        } else if (pattern.contains("*")) {
-            return matchesRegexPattern(host, pattern);
-        }
-
-        return false;
-    }
-
-    private boolean matchesWildcardDomain(String host, String pattern) {
-        String domain = pattern.substring(2);
-        if (domain.isEmpty()) {
-            return false;
-        }
-
-        return host.equals(domain) || host.endsWith("." + domain);
-    }
-
-    private boolean matchesRegexPattern(String host, String pattern) {
-        try {
-            String escapedPattern = pattern
-                .replace("\\", "\\\\")
-                .replace(".", "\\.")
-                .replace("+", "\\+")
-                .replace("?", "\\?")
-                .replace("^", "\\^")
-                .replace("$", "\\$")
-                .replace("(", "\\(")
-                .replace(")", "\\)")
-                .replace("[", "\\[")
-                .replace("]", "\\]")
-                .replace("{", "\\{")
-                .replace("}", "\\}")
-                .replace("|", "\\|");
-            String regexPattern = "^" + escapedPattern.replace("*", ".*") + "$";
-            return Pattern.matches(regexPattern, host);
-        } catch (Exception exception) {
-            Log.e("InAppBrowser", "Invalid blocked host pattern '" + pattern + "': " + exception.getMessage());
-            return false;
-        }
+        return BlockedHostSupport.shouldBlockHost(url, _options.getBlockedHosts());
     }
 
     private boolean shouldForwardCustomDownloadHeader(String headerKey) {
@@ -7042,118 +6993,6 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     return false;
                 }
 
-                /**
-                 * Checks if a host should be blocked based on the configured blocked hosts patterns
-                 * @param url The URL to check
-                 * @param blockedHosts The list of blocked hosts patterns
-                 * @return true if the host should be blocked, false otherwise
-                 */
-                private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-                    Uri uri = Uri.parse(url);
-                    String host = uri.getHost();
-
-                    if (host == null || host.isEmpty()) {
-                        return false;
-                    }
-
-                    if (blockedHosts == null || blockedHosts.isEmpty()) {
-                        return false;
-                    }
-
-                    String normalizedHost = host.toLowerCase();
-
-                    for (String blockPattern : blockedHosts) {
-                        if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase())) {
-                            Log.d("InAppBrowser", "Blocked host detected: " + host);
-                            return true;
-                        }
-                    }
-
-                    return false;
-                }
-
-                /**
-                 * Matches a host against a blocking pattern (supports wildcards)
-                 * @param host The normalized host to check
-                 * @param pattern The normalized blocking pattern
-                 * @return true if the host matches the pattern
-                 */
-                private boolean matchesBlockPattern(String host, String pattern) {
-                    if (pattern == null || pattern.isEmpty()) {
-                        return false;
-                    }
-
-                    // Exact match - fastest check first
-                    if (host.equals(pattern)) {
-                        return true;
-                    }
-
-                    // No wildcards - already checked exact match above
-                    if (!pattern.contains("*")) {
-                        return false;
-                    }
-
-                    // Handle wildcard patterns
-                    if (pattern.startsWith("*.")) {
-                        return matchesWildcardDomain(host, pattern);
-                    } else if (pattern.contains("*")) {
-                        return matchesRegexPattern(host, pattern);
-                    }
-
-                    return false;
-                }
-
-                /**
-                 * Handles simple subdomain wildcard patterns like "*.example.com"
-                 * @param host The host to check
-                 * @param pattern The wildcard pattern starting with "*."
-                 * @return true if the host matches the wildcard domain
-                 */
-                private boolean matchesWildcardDomain(String host, String pattern) {
-                    String domain = pattern.substring(2); // Remove "*."
-
-                    if (domain.isEmpty()) {
-                        return false;
-                    }
-
-                    // Match exact domain or any subdomain
-                    return host.equals(domain) || host.endsWith("." + domain);
-                }
-
-                /**
-                 * Handles complex regex patterns with multiple wildcards
-                 * @param host The host to check
-                 * @param pattern The pattern with wildcards to convert to regex
-                 * @return true if the host matches the regex pattern
-                 */
-                private boolean matchesRegexPattern(String host, String pattern) {
-                    try {
-                        // Escape special regex characters except *
-                        String escapedPattern = pattern
-                            .replace("\\", "\\\\") // Must escape backslashes first
-                            .replace(".", "\\.")
-                            .replace("+", "\\+")
-                            .replace("?", "\\?")
-                            .replace("^", "\\^")
-                            .replace("$", "\\$")
-                            .replace("(", "\\(")
-                            .replace(")", "\\)")
-                            .replace("[", "\\[")
-                            .replace("]", "\\]")
-                            .replace("{", "\\{")
-                            .replace("}", "\\}")
-                            .replace("|", "\\|");
-
-                        // Convert wildcards to regex
-                        String regexPattern = "^" + escapedPattern.replace("*", ".*") + "$";
-
-                        return Pattern.matches(regexPattern, host);
-                    } catch (Exception e) {
-                        Log.e("InAppBrowser", "Invalid regex pattern '" + pattern + "': " + e.getMessage());
-                        return false;
-                    }
-                }
-
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     if (view == null || _webView == null) {
@@ -7229,11 +7068,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                             if (
                                                 blockedHosts != null &&
                                                 !blockedHosts.isEmpty() &&
-                                                shouldBlockHost(fallbackUrl, blockedHosts)
+                                                BlockedHostSupport.shouldBlockHost(fallbackUrl, blockedHosts)
                                             ) {
-                                                if (_options.getCallbacks() != null) {
-                                                    _options.getCallbacks().urlChangeEvent(fallbackUrl);
-                                                }
                                                 Log.d("InAppBrowser", "Navigation blocked for URL: " + fallbackUrl);
                                                 if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
                                                     _options.getCallbacks().customSchemeIntercepted(url, false);
@@ -7272,6 +7108,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                         }
                                         if (request.isForMainFrame()) {
                                             stopReloadGesture();
+                                            if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                                finalizeFailedOpenWebView("Refused non-exported intent URL with no fallback: " + url);
+                                            }
                                         }
                                         return true;
                                     }
@@ -7298,7 +7137,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                             // Notify that a page load error occurred
                             if (_options.getCallbacks() != null && request.isForMainFrame()) {
                                 _options.getCallbacks().pageLoadError();
-                                rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                    finalizeFailedOpenWebView("No handler available for external URL: " + url);
+                                } else {
+                                    rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                }
                             }
                             if (request.isForMainFrame()) {
                                 stopReloadGesture();
@@ -7309,7 +7152,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                             // Notify that a page load error occurred
                             if (_options.getCallbacks() != null && request.isForMainFrame()) {
                                 _options.getCallbacks().pageLoadError();
-                                rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                    finalizeFailedOpenWebView("No handler available for external URL: " + url);
+                                } else {
+                                    rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                }
                             }
                             if (request.isForMainFrame()) {
                                 stopReloadGesture();
@@ -7322,7 +7169,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     List<String> blockedHosts = _options.getBlockedHosts();
                     if (blockedHosts != null && !blockedHosts.isEmpty() && request.isForMainFrame()) {
                         Log.d("InAppBrowser", "Checking for blocked hosts (on main frame)");
-                        if (shouldBlockHost(url, blockedHosts)) {
+                        if (BlockedHostSupport.shouldBlockHost(url, blockedHosts)) {
                             // Make sure to notify that a URL has changed even when it was blocked
                             if (_options.getCallbacks() != null) {
                                 _options.getCallbacks().urlChangeEvent(url);
@@ -7839,8 +7686,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         return;
                     }
                     applyTrustedBundledFileCrossOriginSettings(url);
-                    syncBundledAssetLoaderForHistoryUrl(view, url, isReload);
-                    if (!isReload) {
+                    if (BlockedHostSupport.shouldTrackUrlChangeEvent(url)) {
+                        syncBundledAssetLoaderForHistoryUrl(view, url, isReload);
+                    }
+                    if (!isReload && BlockedHostSupport.shouldTrackUrlChangeEvent(url) && _options.getCallbacks() != null) {
                         _options.getCallbacks().urlChangeEvent(url);
                     }
                     updateNavigationButtonsState();
@@ -8078,6 +7927,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     @Override
     public void dismiss() {
+        if (_options != null && _options.isPresentAfterPageLoad() && !openWebViewResolved && _options.getPluginCall() != null) {
+            rejectOpenWebViewIfNeeded("WebView was dismissed before presentation");
+        }
         if (backCloseConfirmDialog != null) {
             backCloseConfirmDialog.dismiss();
             backCloseConfirmDialog = null;

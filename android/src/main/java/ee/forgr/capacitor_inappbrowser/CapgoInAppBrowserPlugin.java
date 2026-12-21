@@ -153,6 +153,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private WebViewCallbacks buildCallbacks(String webViewId) {
         return new WebViewCallbacks() {
             @Override
+            public void releaseManagedWebViewRegistration() {
+                unregisterWebView(webViewId);
+            }
+
+            @Override
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
