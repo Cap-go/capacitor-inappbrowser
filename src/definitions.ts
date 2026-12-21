@@ -1563,6 +1563,21 @@ export interface OpenWebViewOptions {
   preventDeeplink?: boolean;
 
   /**
+   * When true, Android sanitizes page-controlled `intent:` URLs before launching an external activity:
+   * strips an explicit component and selector, adds `CATEGORY_BROWSABLE`, and refuses to launch when
+   * the host app package would resolve to a non-exported activity (including multi-match resolver UI
+   * cases). Refusal may load `browser_fallback_url` when present and valid.
+   * When false (default), `intent:` URLs use legacy parsing and launching without those checks.
+   * **Android only**. Ignored on iOS and web.
+   *
+   * @since 8.28.0
+   * @default false
+   * @example
+   * restrictIntentToBrowsable: true
+   */
+  restrictIntentToBrowsable?: boolean;
+
+  /**
    * **iOS only**, ignored on Android, which already attempts to open any custom scheme.
    * When true, non-http(s) custom scheme URLs are handed off with `UIApplication.open` without
    * calling `canOpenURL` first, so undeclared schemes in `LSApplicationQueriesSchemes` can still
