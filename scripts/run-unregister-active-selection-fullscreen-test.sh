@@ -15,6 +15,7 @@
 #   DEST   Full destination, or id=<udid> only
 #
 # Example app QA (multi-open harness, separate from this script):
+#   bun run build
 #   cd example-app && bun install --ignore-scripts && bun run build && bunx cap sync ios
 #
 # Logs: lines prefixed with [UnregisterActiveSelection]
@@ -58,18 +59,34 @@ restore_workspace() {
 
 trap restore_workspace EXIT
 
+list_device_type_names() {
+  xcrun simctl list devicetypes | sed -E 's/^[[:space:]]+(.+) \([^)]+\)$/\1/'
+}
+
 latest_ios_runtime_identifier() {
-  xcrun simctl list runtimes available | awk '/iOS/ { identifier=$NF; gsub(/[()]/, "", identifier) } END { print identifier }'
+  xcrun simctl list runtimes available | awk '/iOS/ {
+    identifier=$NF
+    gsub(/[()]/, "", identifier)
+    last=identifier
+  } END { print last }'
+}
+
+existing_simulator_udid_for_name() {
+  local name="$1"
+  xcrun simctl list devices available | grep -F "${name} (" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/'
 }
 
 device_type_identifier_for_name() {
   local name="$1"
-  xcrun simctl list devicetypes | while IFS= read -r line; do
-    if [[ "$line" == *"$name"* ]]; then
-      echo "$line" | awk '{print $NF}' | tr -d '()'
-      break
-    fi
-  done
+  local line
+  line="$(xcrun simctl list devicetypes | grep -F "${name} (" | head -1 || true)"
+  if [[ -z "$line" ]]; then
+    line="$(xcrun simctl list devicetypes | grep -F "$name" | head -1 || true)"
+  fi
+  if [[ -z "$line" ]]; then
+    return 1
+  fi
+  sed -E 's/.*\(([^)]+)\)[[:space:]]*$/\1/' <<< "$line"
 }
 
 resolve_destination() {
@@ -88,22 +105,30 @@ resolve_destination() {
   fi
 
   if [[ -n "$SIM_ARG" ]]; then
-    local devicetype runtime udid sim_name
-    devicetype="$(device_type_identifier_for_name "$SIM_ARG")"
-    if [[ -n "$devicetype" ]]; then
-      runtime="$(latest_ios_runtime_identifier)"
-      if [[ -z "$runtime" ]]; then
-        echo "No iOS simulator runtime found for device type $SIM_ARG" >&2
-        exit 2
-      fi
-      sim_name="capgo-iab-$(echo "$SIM_ARG" | tr ' ' '-' | tr '[:upper:]' '[:lower:]')-$$"
-      udid="$(xcrun simctl create "$sim_name" "$devicetype" "$runtime")"
-      CREATED_SIM_UDID="$udid"
-      xcrun simctl boot "$udid" 2>/dev/null || true
-      printf 'platform=iOS Simulator,id=%s\n' "$udid"
+    local devicetype runtime udid sim_name existing_udid
+    existing_udid="$(existing_simulator_udid_for_name "$SIM_ARG" || true)"
+    if [[ -n "$existing_udid" ]]; then
+      xcrun simctl boot "$existing_udid" 2>/dev/null || true
+      printf 'platform=iOS Simulator,id=%s\n' "$existing_udid"
       return
     fi
-    printf 'platform=iOS Simulator,name=%s\n' "$SIM_ARG"
+    if ! devicetype="$(device_type_identifier_for_name "$SIM_ARG")"; then
+      echo "No booted or available simulator named '$SIM_ARG' and no matching device type." >&2
+      echo "Available device types from xcrun simctl list devicetypes:" >&2
+      list_device_type_names | sed 's/^/  /' >&2
+      exit 2
+    fi
+    runtime="$(latest_ios_runtime_identifier)"
+    if [[ -z "$runtime" ]]; then
+      echo "No available iOS simulator runtime from xcrun simctl list runtimes." >&2
+      exit 2
+    fi
+    sim_name="capgo-iab-$(echo "$SIM_ARG" | tr ' ' '-' | tr '[:upper:]' '[:lower:]')-$$"
+    udid="$(xcrun simctl create "$sim_name" "$devicetype" "$runtime")"
+    CREATED_SIM_UDID="$udid"
+    xcrun simctl boot "$udid" 2>/dev/null || true
+    echo "Created simulator $sim_name ($udid) for device type $SIM_ARG" >&2
+    printf 'platform=iOS Simulator,id=%s\n' "$udid"
     return
   fi
 

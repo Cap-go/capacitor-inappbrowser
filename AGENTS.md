@@ -42,10 +42,15 @@ bun run verify:web
 If an `example-app/` directory exists, you can test the plugin locally:
 
 ```bash
+bun run build
 cd example-app
-bun install
+bun install --ignore-scripts
+bun run build
+bunx cap sync ios   # or android
 bun run start
 ```
+
+Maestro and QA panel flows need the root `bun run build` step so the example app picks up the current plugin output.
 
 The example app references the plugin via `file:..`. Use `bunx cap sync <platform>` to sync native platforms.
 
