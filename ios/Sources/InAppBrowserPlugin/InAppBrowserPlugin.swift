@@ -766,13 +766,16 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
 
-            let top = BlankTargetNavigationSupport.topPresenter(from: presenter)
-            guard top.presentedViewController == nil else {
-                print("[InAppBrowser] Skipping present; presenter already has a presented VC")
-                completion?(false)
-                return
+            var anchor = BlankTargetNavigationSupport.topPresenter(from: presenter)
+            while let child = anchor.presentedViewController {
+                guard self.navigationControllers.values.contains(where: { $0 === child }) else {
+                    print("[InAppBrowser] Cannot present webview; another view is already presented")
+                    completion?(false)
+                    return
+                }
+                anchor = child
             }
-            top.present(navigationController, animated: animated) {
+            anchor.present(navigationController, animated: animated) {
                 completion?(true)
             }
         }
@@ -878,7 +881,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             detachLayeredWebView(id: resolvedId)
         }
         dismissActiveKeyboard()
-        let presenter = self.bridge?.viewController?.presentedViewController ?? self.bridge?.viewController
+        let presenter = self.bridge?.viewController
         presentNavigationControllerSafely(navigationController, from: presenter, animated: isAnimated) { presented in
             if presented {
                 if let resolvedId,
@@ -2092,7 +2095,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                             return
                         }
                     } else if navController.presentingViewController == nil {
-                        let presenter = self.bridge?.viewController?.presentedViewController ?? self.bridge?.viewController
+                        let presenter = self.bridge?.viewController
                         self.presentNavigationControllerSafely(navController, from: presenter, animated: true) { presented in
                             if presented {
                                 call?.resolve()
@@ -3111,7 +3114,7 @@ extension CapgoInAppBrowserPlugin {
         }
 
         detachFramedOverlayWebView(id: id)
-        let presenter = self.bridge?.viewController?.presentedViewController ?? self.bridge?.viewController
+        let presenter = self.bridge?.viewController
         presentNavigationControllerSafely(navigationController, from: presenter, animated: animated, completion: completion)
     }
 
