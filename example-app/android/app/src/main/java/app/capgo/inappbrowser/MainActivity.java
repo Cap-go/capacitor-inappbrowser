@@ -419,6 +419,13 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateMaestroStatus(String status, String details) {
+        if (maestroReadyBanner != null && status != null && !status.isEmpty()) {
+            if ("Deep link prevented regression running".equals(status)
+                || status.startsWith("Event OK: capgo-maestro-deeplink://")) {
+                maestroReadyBanner.setText(status);
+                maestroReadyBanner.setContentDescription(status);
+            }
+        }
         if (maestroProxyStatus != null) {
             String safeStatus = status == null || status.isEmpty() ? "Not started" : status;
             maestroProxyStatus.setText(safeStatus);

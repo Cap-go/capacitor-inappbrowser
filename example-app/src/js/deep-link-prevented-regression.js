@@ -267,6 +267,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
   };
 
   window.__capgoRunMaestroDeepLinkPrevented = () => {
+    primeMaestroBanner("Deep link prevented regression running");
     if (regressionRunPromise) {
       return regressionRunPromise;
     }
@@ -280,7 +281,15 @@ export function attachDeepLinkPreventedRegressionHarness() {
     return regressionRunPromise;
   };
 
+  const primeMaestroBanner = (line) => {
+    const readyBanner = document.getElementById("maestro-ready-banner");
+    if (readyBanner) {
+      readyBanner.textContent = line;
+    }
+  };
+
   runButton.addEventListener("click", () => {
+    primeMaestroBanner("Deep link prevented regression running");
     window.__capgoRunMaestroDeepLinkPrevented();
   });
   runButton.disabled = false;
