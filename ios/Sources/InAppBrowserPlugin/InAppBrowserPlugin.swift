@@ -838,9 +838,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 if didFinishPresent {
                     return
                 }
-                if navigationController.presentingViewController == nil {
-                    finishPresent(false)
-                }
+                finishPresent(navigationController.presentingViewController != nil)
             }
         }
 
@@ -2948,16 +2946,12 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                let navigationController = self.navigationControllers[targetId] {
                 let currentUrl = webViewController.url?.absoluteString ?? ""
                 let wasPresented = navigationController.presentingViewController != nil
-                let finalizeClose = {
-                    webViewController.cleanupWebView()
-                    self.handleWebViewDidClose(id: targetId, url: currentUrl)
-                    call.resolve()
-                }
+                webViewController.cleanupWebView()
+                self.handleWebViewDidClose(id: targetId, url: currentUrl)
                 if wasPresented {
-                    navigationController.dismiss(animated: isAnimated, completion: finalizeClose)
-                } else {
-                    finalizeClose()
+                    navigationController.dismiss(animated: isAnimated, completion: nil)
                 }
+                call.resolve()
                 return
             }
 

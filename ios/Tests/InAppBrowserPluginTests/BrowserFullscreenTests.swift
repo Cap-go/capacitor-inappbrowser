@@ -731,14 +731,23 @@ final class BrowserFullscreenTests: XCTestCase {
         let idCResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"])
         let idC = try XCTUnwrap(idCResult["id"] as? String)
         XCTAssertEqual(plugin.webViewController?.instanceId, idC)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
 
-        _ = try await call(plugin.close, options: ["id": idC])
+        _ = try await call(plugin.close, options: ["id": idC, "isAnimated": false])
         XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
 
-        _ = try await call(plugin.close, options: ["id": idA])
+        _ = try await call(plugin.close, options: ["id": idA, "isAnimated": false])
         XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
 
-        _ = try await call(plugin.close, options: ["id": idB])
+        _ = try await call(plugin.close, options: ["id": idB, "isAnimated": false])
         XCTAssertNil(plugin.webViewController)
     }
 
