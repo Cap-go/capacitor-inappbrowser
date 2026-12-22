@@ -838,7 +838,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 if didFinishPresent {
                     return
                 }
-                finishPresent(navigationController.presentingViewController != nil)
+                if navigationController.presentingViewController == nil {
+                    finishPresent(false)
+                }
             }
         }
 
