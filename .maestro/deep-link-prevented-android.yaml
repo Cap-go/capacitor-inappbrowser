@@ -11,6 +11,9 @@ appId: app.capgo.inappbrowser
     text: "Run Deep Link Prevented \\(Maestro\\)"
     retryTapIfNoChange: true
 - extendedWaitUntil:
+    visible: 'Deep link prevented regression running'
+    timeout: 60000
+- extendedWaitUntil:
     visible: 'Event OK: capgo-maestro-deeplink://blocked'
     timeout: 180000
 - assertVisible: 'Event OK: capgo-maestro-deeplink://blocked'
