@@ -16,6 +16,7 @@ import { setupProxyRegression } from './proxy-regression.js';
 import { attachKeyboardRegressionHarness } from './keyboard-regression.js';
 import { attachVisualRegressionHarness } from './visual-regression.js';
 import { attachSafeAreaFullscreenRegressionHarness } from './safe-area-fullscreen-regression.js';
+import { attachMultiOpenActiveSelectionHarness } from './multi-open-active-selection-regression.js';
 import { attachFeatureSmokeHarness } from './feature-smoke.js';
 import { attachDeepLinkPreventedRegressionHarness } from './deep-link-prevented-regression.js';
 import { attachDownloadLifecycleRegressionHarness } from './download-lifecycle-regression.js';
@@ -428,6 +429,7 @@ window.customElements.define(
       attachKeyboardRegressionHarness();
       attachVisualRegressionHarness();
       attachSafeAreaFullscreenRegressionHarness();
+      attachMultiOpenActiveSelectionHarness();
       attachFeatureSmokeHarness();
       attachDeepLinkPreventedRegressionHarness();
       attachDownloadLifecycleRegressionHarness();

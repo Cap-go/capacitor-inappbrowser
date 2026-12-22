@@ -1,0 +1,13 @@
+appId: app.capgo.inappbrowser
+---
+- launchApp
+- extendedWaitUntil:
+    visible: 'Maestro Ready'
+    timeout: 240000
+- tapOn:
+    text: 'Run Multi-Open Active Selection (Maestro)'
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible: 'Multi-open ok'
+    timeout: 120000
+- assertVisible: 'Multi-open ok'

@@ -144,6 +144,39 @@ final class BrowserFullscreenTests: XCTestCase {
         }
     }
 
+    @MainActor
+    private func emergencyCloseWebViewsForUnregisterTest(
+        plugin: CapgoInAppBrowserPlugin,
+        ids: [String]
+    ) async {
+        logUnregisterActiveSelectionStep("BEGIN emergency teardown")
+        for id in ids.reversed() {
+            guard plugin.webViewControllers[id] != nil else {
+                continue
+            }
+            do {
+                _ = try await runUnregisterActiveSelectionStep("emergency close \(id)") {
+                    try await self.call(plugin.close, options: ["id": id, "isAnimated": false])
+                }
+            } catch {
+                logUnregisterActiveSelectionStep("emergency close \(id) ignored: \(String(describing: error))")
+            }
+        }
+        for id in plugin.webViewControllers.keys.sorted() where !ids.contains(id) {
+            do {
+                _ = try await runUnregisterActiveSelectionStep("emergency close extra \(id)") {
+                    try await self.call(plugin.close, options: ["id": id, "isAnimated": false])
+                }
+            } catch {
+                logUnregisterActiveSelectionStep("emergency close extra \(id) ignored: \(String(describing: error))")
+            }
+        }
+        for _ in 0 ..< 3 {
+            await drainMainQueue()
+        }
+        logUnregisterActiveSelectionStep("END emergency teardown")
+    }
+
     /// Deferred presentation, remote WebKit loads, and UIApplication lifecycle hooks need a foreground
     /// hosted UIApplication with a key window (SwiftPM tests still run inside the simulator host).
     @MainActor
@@ -769,21 +802,36 @@ final class BrowserFullscreenTests: XCTestCase {
         let harness = try await runUnregisterActiveSelectionStep("makePluginTestHarness") {
             try self.makePluginTestHarness()
         }
-        defer { harness.teardown() }
         let plugin = harness.plugin
+        var openedWebViewIds: [String] = []
+        addTeardownBlock { [harness] in
+            let teardownCompleted = XCTestExpectation(description: "unregister active selection teardown")
+            Task { @MainActor in
+                defer { teardownCompleted.fulfill() }
+                await self.emergencyCloseWebViewsForUnregisterTest(
+                    plugin: harness.plugin,
+                    ids: openedWebViewIds
+                )
+                harness.teardown()
+            }
+            _ = XCTWaiter.wait(for: [teardownCompleted], timeout: 12)
+        }
 
         let idAResult = try await runUnregisterActiveSelectionStep("openWebView idA") {
             try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
         }
         let idA = try XCTUnwrap(idAResult["id"] as? String)
+        openedWebViewIds.append(idA)
         let idBResult = try await runUnregisterActiveSelectionStep("openWebView idB") {
             try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"])
         }
         let idB = try XCTUnwrap(idBResult["id"] as? String)
+        openedWebViewIds.append(idB)
         let idCResult = try await runUnregisterActiveSelectionStep("openWebView idC") {
             try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"])
         }
         let idC = try XCTUnwrap(idCResult["id"] as? String)
+        openedWebViewIds.append(idC)
         try assertUnregisterActiveSelectionStep("assert active idC after opens") {
             XCTAssertEqual(plugin.webViewController?.instanceId, idC)
         }
