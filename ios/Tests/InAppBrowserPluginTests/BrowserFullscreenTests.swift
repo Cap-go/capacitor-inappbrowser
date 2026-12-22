@@ -101,6 +101,49 @@ final class BrowserFullscreenTests: XCTestCase {
         await fulfillment(of: [drained], timeout: 2)
     }
 
+    private func logUnregisterActiveSelectionStep(_ message: String) {
+        NSLog("[UnregisterActiveSelection] %@", message)
+    }
+
+    @MainActor
+    private func runUnregisterActiveSelectionStep<T>(
+        _ step: String,
+        _ operation: () async throws -> T
+    ) async throws -> T {
+        logUnregisterActiveSelectionStep("BEGIN \(step)")
+        do {
+            let value = try await operation()
+            logUnregisterActiveSelectionStep("END \(step)")
+            return value
+        } catch {
+            logUnregisterActiveSelectionStep("THROW \(step): \(String(describing: error))")
+            for symbol in Thread.callStackSymbols {
+                logUnregisterActiveSelectionStep("stack \(symbol)")
+            }
+            throw error
+        }
+    }
+
+    @MainActor
+    private func assertUnregisterActiveSelectionStep(
+        _ step: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ assertions: () throws -> Void
+    ) rethrows {
+        logUnregisterActiveSelectionStep("BEGIN \(step)")
+        defer { logUnregisterActiveSelectionStep("END \(step)") }
+        do {
+            try assertions()
+        } catch {
+            logUnregisterActiveSelectionStep("THROW \(step): \(String(describing: error))")
+            for symbol in Thread.callStackSymbols {
+                logUnregisterActiveSelectionStep("stack \(symbol)")
+            }
+            throw error
+        }
+    }
+
     /// Deferred presentation, remote WebKit loads, and UIApplication lifecycle hooks need a foreground
     /// hosted UIApplication with a key window (SwiftPM tests still run inside the simulator host).
     @MainActor
@@ -720,35 +763,66 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testUnregisteringNonActiveWebViewPreservesCurrentActiveSelection() async throws {
-        let harness = try makePluginTestHarness()
+        logUnregisterActiveSelectionStep("BEGIN test body")
+        defer { logUnregisterActiveSelectionStep("END test body") }
+
+        let harness = try await runUnregisterActiveSelectionStep("makePluginTestHarness") {
+            try self.makePluginTestHarness()
+        }
         defer { harness.teardown() }
         let plugin = harness.plugin
 
-        let idAResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
+        let idAResult = try await runUnregisterActiveSelectionStep("openWebView idA") {
+            try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
+        }
         let idA = try XCTUnwrap(idAResult["id"] as? String)
-        let idBResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"])
+        let idBResult = try await runUnregisterActiveSelectionStep("openWebView idB") {
+            try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"])
+        }
         let idB = try XCTUnwrap(idBResult["id"] as? String)
-        let idCResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"])
+        let idCResult = try await runUnregisterActiveSelectionStep("openWebView idC") {
+            try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"])
+        }
         let idC = try XCTUnwrap(idCResult["id"] as? String)
-        XCTAssertEqual(plugin.webViewController?.instanceId, idC)
-        for _ in 0 ..< 3 {
-            await drainMainQueue()
+        try assertUnregisterActiveSelectionStep("assert active idC after opens") {
+            XCTAssertEqual(plugin.webViewController?.instanceId, idC)
+        }
+        try await runUnregisterActiveSelectionStep("drain after opens") {
+            for _ in 0 ..< 3 {
+                await self.drainMainQueue()
+            }
         }
 
-        _ = try await call(plugin.close, options: ["id": idC, "isAnimated": false])
-        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
-        for _ in 0 ..< 3 {
-            await drainMainQueue()
+        _ = try await runUnregisterActiveSelectionStep("close idC") {
+            try await self.call(plugin.close, options: ["id": idC, "isAnimated": false])
+        }
+        try assertUnregisterActiveSelectionStep("assert active idB after close idC") {
+            XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+        }
+        try await runUnregisterActiveSelectionStep("drain after close idC") {
+            for _ in 0 ..< 3 {
+                await self.drainMainQueue()
+            }
         }
 
-        _ = try await call(plugin.close, options: ["id": idA, "isAnimated": false])
-        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
-        for _ in 0 ..< 3 {
-            await drainMainQueue()
+        _ = try await runUnregisterActiveSelectionStep("close idA") {
+            try await self.call(plugin.close, options: ["id": idA, "isAnimated": false])
+        }
+        try assertUnregisterActiveSelectionStep("assert active idB after close idA") {
+            XCTAssertEqual(plugin.webViewController?.instanceId, idB)
+        }
+        try await runUnregisterActiveSelectionStep("drain after close idA") {
+            for _ in 0 ..< 3 {
+                await self.drainMainQueue()
+            }
         }
 
-        _ = try await call(plugin.close, options: ["id": idB, "isAnimated": false])
-        XCTAssertNil(plugin.webViewController)
+        _ = try await runUnregisterActiveSelectionStep("close idB") {
+            try await self.call(plugin.close, options: ["id": idB, "isAnimated": false])
+        }
+        try assertUnregisterActiveSelectionStep("assert nil webViewController after close idB") {
+            XCTAssertNil(plugin.webViewController)
+        }
     }
 
     @MainActor
