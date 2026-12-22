@@ -693,15 +693,12 @@ final class BrowserFullscreenTests: XCTestCase {
         defer { harness.teardown() }
         let plugin = harness.plugin
 
-        let idA = try XCTUnwrap(
-            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"]))["id"] as? String
-        )
-        let idB = try XCTUnwrap(
-            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"]))["id"] as? String
-        )
-        let idC = try XCTUnwrap(
-            (try await call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"]))["id"] as? String
-        )
+        let idAResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
+        let idA = try XCTUnwrap(idAResult["id"] as? String)
+        let idBResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"])
+        let idB = try XCTUnwrap(idBResult["id"] as? String)
+        let idCResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"])
+        let idC = try XCTUnwrap(idCResult["id"] as? String)
         _ = try await call(plugin.bringToFront, options: ["id": idB, "isAnimated": false])
         XCTAssertEqual(plugin.webViewController?.instanceId, idB)
 
@@ -721,9 +718,8 @@ final class BrowserFullscreenTests: XCTestCase {
         defer { harness.teardown() }
         let plugin = harness.plugin
 
-        let idA = try XCTUnwrap(
-            (try await call(plugin.openWebView, options: ["url": "https://refused-present-survivor-a.example.test/"]))["id"] as? String
-        )
+        let idAResult = try await call(plugin.openWebView, options: ["url": "https://refused-present-survivor-a.example.test/"])
+        let idA = try XCTUnwrap(idAResult["id"] as? String)
         XCTAssertEqual(plugin.webViewController?.instanceId, idA)
 
         do {
