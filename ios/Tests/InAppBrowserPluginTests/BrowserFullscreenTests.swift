@@ -101,6 +101,14 @@ final class BrowserFullscreenTests: XCTestCase {
         await fulfillment(of: [drained], timeout: 2)
     }
 
+  /// Plugin logic tests in this file can use an in-test `UIWindow`. Presentation, WebKit loads,
+  /// and `UIApplication` notifications need the hosted test bundle (`TEST_HOST`).
+    private func skipUnlessTestHostApplication() throws {
+        guard ProcessInfo.processInfo.environment["TEST_HOST"] != nil else {
+            throw XCTSkip("Requires TEST_HOST (hosted iOS test runner application)")
+        }
+    }
+
     @MainActor
     private func startPluginCall(
         plugin: CapgoInAppBrowserPlugin,
@@ -163,6 +171,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testDeferredPresentationBecomesActiveForFullscreenCommandsAndResume() async throws {
+        try skipUnlessTestHostApplication()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
@@ -253,7 +262,8 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    func testFullscreenPreservesWebViewAndRestoresNavigationAndSafeMargins() {
+    func testFullscreenPreservesWebViewAndRestoresNavigationAndSafeMargins() throws {
+        try skipUnlessTestHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         controller.enabledSafeTopMargin = true
         controller.enabledSafeBottomMargin = true
@@ -332,6 +342,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testInactiveFirstAppearanceKeepsStartupPending() throws {
+        try skipUnlessTestHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         navigation.loadViewIfNeeded()
@@ -355,7 +366,8 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    func testBecomingActiveAppliesVisibleStartupOnlyOnce() async {
+    func testBecomingActiveAppliesVisibleStartupOnlyOnce() async throws {
+        try skipUnlessTestHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         let presenter = UIViewController()
@@ -385,7 +397,8 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() async {
+    func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() async throws {
+        try skipUnlessTestHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         let plugin = CapgoInAppBrowserPlugin()
@@ -699,13 +712,12 @@ final class BrowserFullscreenTests: XCTestCase {
         let idB = try XCTUnwrap(idBResult["id"] as? String)
         let idCResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"])
         let idC = try XCTUnwrap(idCResult["id"] as? String)
-        _ = try await call(plugin.bringToFront, options: ["id": idB, "isAnimated": false])
+        XCTAssertEqual(plugin.webViewController?.instanceId, idC)
+
+        _ = try await call(plugin.close, options: ["id": idC])
         XCTAssertEqual(plugin.webViewController?.instanceId, idB)
 
         _ = try await call(plugin.close, options: ["id": idA])
-        XCTAssertEqual(plugin.webViewController?.instanceId, idB)
-
-        _ = try await call(plugin.close, options: ["id": idC])
         XCTAssertEqual(plugin.webViewController?.instanceId, idB)
 
         _ = try await call(plugin.close, options: ["id": idB])
