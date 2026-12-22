@@ -151,9 +151,6 @@ final class BrowserFullscreenTests: XCTestCase {
     ) async {
         logUnregisterActiveSelectionStep("BEGIN emergency teardown")
         for id in ids.reversed() {
-            guard plugin.webViewControllers[id] != nil else {
-                continue
-            }
             do {
                 _ = try await runUnregisterActiveSelectionStep("emergency close \(id)") {
                     try await self.call(plugin.close, options: ["id": id, "isAnimated": false])
@@ -162,13 +159,13 @@ final class BrowserFullscreenTests: XCTestCase {
                 logUnregisterActiveSelectionStep("emergency close \(id) ignored: \(String(describing: error))")
             }
         }
-        for id in plugin.webViewControllers.keys.sorted() where !ids.contains(id) {
+        if plugin.webViewController != nil {
             do {
-                _ = try await runUnregisterActiveSelectionStep("emergency close extra \(id)") {
-                    try await self.call(plugin.close, options: ["id": id, "isAnimated": false])
+                _ = try await runUnregisterActiveSelectionStep("emergency close active") {
+                    try await self.call(plugin.close, options: ["isAnimated": false])
                 }
             } catch {
-                logUnregisterActiveSelectionStep("emergency close extra \(id) ignored: \(String(describing: error))")
+                logUnregisterActiveSelectionStep("emergency close active ignored: \(String(describing: error))")
             }
         }
         for _ in 0 ..< 3 {
@@ -603,6 +600,7 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertFalse(controller.supportsBrowserFullscreen)
     }
 
+#if !CAPGO_MAIN_PLUGIN_COMPARE
     @MainActor
     func testHideCancelsDeferredAutoPresentation() async throws {
         let harness = try makePluginTestHarness()
@@ -635,7 +633,9 @@ final class BrowserFullscreenTests: XCTestCase {
 
         _ = try await call(plugin.close, options: ["id": deferredId])
     }
+#endif
 
+#if !CAPGO_MAIN_PLUGIN_COMPARE
     @MainActor
     func testPageLoadPreShowScriptRunsAfterHideThenShow() async throws {
         let harness = try makePluginTestHarness(makePlugin: { PresentViewCountingPlugin() })
@@ -683,6 +683,7 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertTrue(preShowScriptRan)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
+#endif
 
     @MainActor
     func testBringToFrontRevealsHiddenLayeredBrowser() async throws {
@@ -817,52 +818,39 @@ final class BrowserFullscreenTests: XCTestCase {
             _ = XCTWaiter.wait(for: [teardownCompleted], timeout: 12)
         }
 
-        let idAResult = try await runUnregisterActiveSelectionStep("openWebView idA") {
-            try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
+        let idAResult = try await runUnregisterActiveSelectionStep("openWebView hidden idA") {
+            try await self.call(plugin.openWebView, options: [
+                "url": "https://preserve-active-a.example.test/",
+                "hidden": true,
+            ])
         }
         let idA = try XCTUnwrap(idAResult["id"] as? String)
         openedWebViewIds.append(idA)
-        let idBResult = try await runUnregisterActiveSelectionStep("openWebView idB") {
+        try await runUnregisterActiveSelectionStep("drain after hidden open idA") {
+            for _ in 0 ..< 3 {
+                await self.drainMainQueue()
+            }
+        }
+
+        let idBResult = try await runUnregisterActiveSelectionStep("openWebView visible idB") {
             try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"])
         }
         let idB = try XCTUnwrap(idBResult["id"] as? String)
         openedWebViewIds.append(idB)
-        let idCResult = try await runUnregisterActiveSelectionStep("openWebView idC") {
-            try await self.call(plugin.openWebView, options: ["url": "https://preserve-active-c.example.test/"])
-        }
-        let idC = try XCTUnwrap(idCResult["id"] as? String)
-        openedWebViewIds.append(idC)
-        try assertUnregisterActiveSelectionStep("assert active idC after opens") {
-            XCTAssertEqual(plugin.webViewController?.instanceId, idC)
-        }
-        try await runUnregisterActiveSelectionStep("drain after opens") {
-            for _ in 0 ..< 3 {
-                await self.drainMainQueue()
-            }
-        }
-
-        _ = try await runUnregisterActiveSelectionStep("close idC") {
-            try await self.call(plugin.close, options: ["id": idC, "isAnimated": false])
-        }
-        try assertUnregisterActiveSelectionStep("assert active idB after close idC") {
+        try assertUnregisterActiveSelectionStep("assert active idB after opens") {
             XCTAssertEqual(plugin.webViewController?.instanceId, idB)
         }
-        try await runUnregisterActiveSelectionStep("drain after close idC") {
+        try await runUnregisterActiveSelectionStep("drain after visible open idB") {
             for _ in 0 ..< 3 {
                 await self.drainMainQueue()
             }
         }
 
-        _ = try await runUnregisterActiveSelectionStep("close idA") {
+        _ = try await runUnregisterActiveSelectionStep("close hidden idA") {
             try await self.call(plugin.close, options: ["id": idA, "isAnimated": false])
         }
-        try assertUnregisterActiveSelectionStep("assert active idB after close idA") {
+        try assertUnregisterActiveSelectionStep("assert active idB after close hidden idA") {
             XCTAssertEqual(plugin.webViewController?.instanceId, idB)
-        }
-        try await runUnregisterActiveSelectionStep("drain after close idA") {
-            for _ in 0 ..< 3 {
-                await self.drainMainQueue()
-            }
         }
 
         _ = try await runUnregisterActiveSelectionStep("close idB") {
@@ -871,6 +859,38 @@ final class BrowserFullscreenTests: XCTestCase {
         try assertUnregisterActiveSelectionStep("assert nil webViewController after close idB") {
             XCTAssertNil(plugin.webViewController)
         }
+    }
+
+    @MainActor
+    func testSecondImmediateOpenRejectsWhileFirstIsPresented() async throws {
+        let harness = try makePluginTestHarness()
+        let plugin = harness.plugin
+        var openedWebViewIds: [String] = []
+        addTeardownBlock { [harness] in
+            let teardownCompleted = XCTestExpectation(description: "second open refusal teardown")
+            Task { @MainActor in
+                defer { teardownCompleted.fulfill() }
+                await self.emergencyCloseWebViewsForUnregisterTest(
+                    plugin: harness.plugin,
+                    ids: openedWebViewIds
+                )
+                harness.teardown()
+            }
+            _ = XCTWaiter.wait(for: [teardownCompleted], timeout: 12)
+        }
+
+        let idAResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
+        let idA = try XCTUnwrap(idAResult["id"] as? String)
+        openedWebViewIds.append(idA)
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
+
+        do {
+            _ = try await call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"])
+            XCTFail("Expected second immediate open to reject while first webview is presented")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("Failed to present webview"))
+        }
+        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
     }
 
     @MainActor
@@ -1025,6 +1045,7 @@ final class BrowserFullscreenTests: XCTestCase {
         _ = try await call(plugin.close, options: ["id": idA])
     }
 
+#if !CAPGO_MAIN_PLUGIN_COMPARE
     @MainActor
     func testHiddenDeferredOpenRunsPageLoadPreShowScriptWithoutPresenting() throws {
         let plugin = PresentViewCountingPlugin()
@@ -1044,6 +1065,7 @@ final class BrowserFullscreenTests: XCTestCase {
         controller.webView(webView, didFinish: nil)
         XCTAssertEqual(plugin.presentViewInvocationCount, 0)
     }
+#endif
 
     @MainActor
     func testImmediateOpenRejectsAndClearsWhenPresentationFails() async throws {
@@ -1101,6 +1123,7 @@ final class BrowserFullscreenTests: XCTestCase {
         _ = try await call(plugin.close, options: ["id": managedId])
     }
 
+#if !CAPGO_MAIN_PLUGIN_COMPARE
     @MainActor
     func testPopupInheritsPresentAfterPageLoadFromParent() {
         let parent = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
@@ -1116,6 +1139,7 @@ final class BrowserFullscreenTests: XCTestCase {
         )
         XCTAssertTrue(popup.isPresentAfterPageLoad)
     }
+#endif
 
     @MainActor
     func testHideWithoutIdAppliesWhenFirstOpenCompletesAfterInvoke() async throws {

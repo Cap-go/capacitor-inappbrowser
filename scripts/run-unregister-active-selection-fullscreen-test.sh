@@ -1,28 +1,44 @@
 #!/usr/bin/env bash
-# Run BrowserFullscreenTests.testUnregisteringNonActiveWebViewPreservesCurrentActiveSelection
-# with either the PR checkout plugin sources (default) or origin/main plugin sources.
+# Run BrowserFullscreenTests unregister / second-open tests via xcodebuild on an iOS Simulator.
 #
 # Usage:
-#   ./scripts/run-unregister-active-selection-fullscreen-test.sh [pr|main-plugin] [simulator name]
+#   ./scripts/run-unregister-active-selection-fullscreen-test.sh [pr|main-plugin] [simulator]
+#
+# Arguments:
+#   pr|main-plugin   Plugin sources (default: pr)
+#   simulator        One of:
+#                    - DEST=id=<udid> or a full xcodebuild destination string (via DEST env)
+#                    - A device type name such as "iPhone Duo" (creates a new simulator)
+#                    - Omitted: first available iPhone simulator
 #
 # Environment:
-#   DEST   Full xcodebuild destination string (overrides simulator name)
+#   DEST   Full destination, or id=<udid> only
 #
-# Logs: xctest / Console lines prefixed with [UnregisterActiveSelection]
+# Example app QA (multi-open harness, separate from this script):
+#   cd example-app && bun install --ignore-scripts && bun run build && bunx cap sync ios
+#
+# Logs: lines prefixed with [UnregisterActiveSelection]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLUGIN_DIR="$ROOT/ios/Sources/InAppBrowserPlugin"
 TEST_DIR="$ROOT/ios/Tests/InAppBrowserPluginTests"
 MODE="${1:-pr}"
-SIM_NAME="${2:-}"
+SIM_ARG="${2:-}"
 SCHEME="CapgoCapacitorInappbrowser"
-TEST_TARGET="InappbrowserPluginTests/BrowserFullscreenTests/testUnregisteringNonActiveWebViewPreservesCurrentActiveSelection"
+TEST_FILTER="InappbrowserPluginTests/BrowserFullscreenTests/testUnregisteringNonActiveWebViewPreservesCurrentActiveSelection"
+TEST_FILTER_SECOND="InappbrowserPluginTests/BrowserFullscreenTests/testSecondImmediateOpenRejectsWhileFirstIsPresented"
 PLUGIN_BACKUP=""
 EXCLUDED_TEST_BACKUP=""
 EXCLUDED_TEST_FILES=(InAppBrowserPluginTests.swift)
+CREATED_SIM_UDID=""
 
 restore_workspace() {
+  if [[ -n "$CREATED_SIM_UDID" ]]; then
+    xcrun simctl shutdown "$CREATED_SIM_UDID" 2>/dev/null || true
+    xcrun simctl delete "$CREATED_SIM_UDID" 2>/dev/null || true
+    CREATED_SIM_UDID=""
+  fi
   if [[ -n "$PLUGIN_BACKUP" && -d "$PLUGIN_BACKUP" ]]; then
     rm -rf "$PLUGIN_DIR"
     mkdir -p "$ROOT/ios/Sources"
@@ -35,44 +51,100 @@ restore_workspace() {
         mv "$EXCLUDED_TEST_BACKUP/$file" "$TEST_DIR/$file"
       fi
     done
-    rmdir "$EXCLUDED_TEST_BACKUP" 2>/dev/null || rm -rf "$EXCLUDED_TEST_BACKUP"
+    rm -rf "$EXCLUDED_TEST_BACKUP"
     EXCLUDED_TEST_BACKUP=""
   fi
 }
 
 trap restore_workspace EXIT
 
+latest_ios_runtime_identifier() {
+  xcrun simctl list runtimes available | awk '/iOS/ { identifier=$NF; gsub(/[()]/, "", identifier) } END { print identifier }'
+}
+
+device_type_identifier_for_name() {
+  local name="$1"
+  xcrun simctl list devicetypes | while IFS= read -r line; do
+    if [[ "$line" == *"$name"* ]]; then
+      echo "$line" | awk '{print $NF}' | tr -d '()'
+      break
+    fi
+  done
+}
+
 resolve_destination() {
-  if [[ -n "${DEST:-}" ]]; then
-    printf '%s\n' "$DEST"
+  local dest_override="${DEST:-}"
+  if [[ -z "$dest_override" && -n "$SIM_ARG" && ( "$SIM_ARG" == id=* || "$SIM_ARG" == platform=* ) ]]; then
+    dest_override="$SIM_ARG"
+  fi
+  if [[ -n "$dest_override" ]]; then
+    if [[ "$dest_override" == id=* ]]; then
+      local udid="${dest_override#id=}"
+      printf 'platform=iOS Simulator,id=%s\n' "$udid"
+      return
+    fi
+    printf '%s\n' "$dest_override"
     return
   fi
-  if [[ -n "$SIM_NAME" ]]; then
-    printf 'platform=iOS Simulator,name=%s\n' "$SIM_NAME"
+
+  if [[ -n "$SIM_ARG" ]]; then
+    local devicetype runtime udid sim_name
+    devicetype="$(device_type_identifier_for_name "$SIM_ARG")"
+    if [[ -n "$devicetype" ]]; then
+      runtime="$(latest_ios_runtime_identifier)"
+      if [[ -z "$runtime" ]]; then
+        echo "No iOS simulator runtime found for device type $SIM_ARG" >&2
+        exit 2
+      fi
+      sim_name="capgo-iab-$(echo "$SIM_ARG" | tr ' ' '-' | tr '[:upper:]' '[:lower:]')-$$"
+      udid="$(xcrun simctl create "$sim_name" "$devicetype" "$runtime")"
+      CREATED_SIM_UDID="$udid"
+      xcrun simctl boot "$udid" 2>/dev/null || true
+      printf 'platform=iOS Simulator,id=%s\n' "$udid"
+      return
+    fi
+    printf 'platform=iOS Simulator,name=%s\n' "$SIM_ARG"
     return
   fi
-  local first_iphone
-  first_iphone="$(
-    xcrun simctl list devices available 2>/dev/null |
-      awk -F '[()]' '/^[[:space:]]+iPhone/ { gsub(/^[[:space:]]+/, "", $1); print $1; exit }'
+
+  local udid
+  udid="$(
+    xcrun simctl list devices available | awk -F '[()]' '/^[[:space:]]+iPhone/ {
+      gsub(/^[[:space:]]+/, "", $1); print $2; exit
+    }'
   )"
-  if [[ -z "$first_iphone" ]]; then
-    echo "No available iPhone simulator found. Set DEST or pass a simulator name." >&2
+  if [[ -z "$udid" ]]; then
+    echo "No available iPhone simulator. Pass DEST=id=<udid> or a device type name." >&2
     exit 2
   fi
-  printf 'platform=iOS Simulator,name=%s\n' "$first_iphone"
+  printf 'platform=iOS Simulator,id=%s\n' "$udid"
 }
 
 run_xcodebuild_test() {
-  local destination
+  local destination swift_flags
   destination="$(resolve_destination)"
+  swift_flags=""
+  if [[ "$MODE" == "main-plugin" ]]; then
+    swift_flags="-D CAPGO_MAIN_PLUGIN_COMPARE"
+  fi
   cd "$ROOT"
-  echo "=== xcodebuild test (plugin: $MODE, destination: $destination) ==="
-  xcodebuild test \
-    -scheme "$SCHEME" \
-    -destination "$destination" \
-    -only-testing:"$TEST_TARGET" \
-    CODE_SIGNING_ALLOWED=NO
+  echo "=== xcodebuild test (mode=$MODE, destination=$destination) ==="
+  if [[ -n "$swift_flags" ]]; then
+    xcodebuild test \
+      -scheme "$SCHEME" \
+      -destination "$destination" \
+      -only-testing:"$TEST_FILTER" \
+      -only-testing:"$TEST_FILTER_SECOND" \
+      CODE_SIGNING_ALLOWED=NO \
+      "OTHER_SWIFT_FLAGS=$(inherited) $swift_flags"
+  else
+    xcodebuild test \
+      -scheme "$SCHEME" \
+      -destination "$destination" \
+      -only-testing:"$TEST_FILTER" \
+      -only-testing:"$TEST_FILTER_SECOND" \
+      CODE_SIGNING_ALLOWED=NO
+  fi
 }
 
 if [[ "$MODE" == "main-plugin" ]]; then

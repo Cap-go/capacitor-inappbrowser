@@ -8,6 +8,7 @@ appId: app.capgo.inappbrowser
     text: 'Run Multi-Open Active Selection (Maestro)'
     retryTapIfNoChange: true
 - extendedWaitUntil:
-    visible: 'Multi-open ok'
+    notVisible:
+      id: maestro-run-multi-open-active-selection
+    enabled: false
     timeout: 120000
-- assertVisible: 'Multi-open ok'

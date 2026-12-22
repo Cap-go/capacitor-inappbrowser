@@ -38,6 +38,9 @@ export function attachMultiOpenActiveSelectionHarness() {
     status.textContent = text;
     details.textContent = detailText;
     syncMaestroNativeStatus(text, detailText);
+    if (readyBanner && (text.startsWith("Multi-open") || text.startsWith("Opening"))) {
+      readyBanner.textContent = detailText ? `${text}: ${detailText}` : text;
+    }
   };
 
   openQaToolsPanel();
@@ -61,9 +64,13 @@ export function attachMultiOpenActiveSelectionHarness() {
         setStatus(`Open ${label} ok`, `id=${result.id}`);
       }
       setStatus("Multi-open ok", `ids=${openedIds.join(",")}`);
+      readyBanner.textContent = "Multi-open ok";
+      console.log("[MultiOpenActiveSelection] Multi-open ok", openedIds.join(","));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       setStatus("Multi-open refused", detail);
+      readyBanner.textContent = `Multi-open refused: ${detail}`;
+      console.log("[MultiOpenActiveSelection] Multi-open refused", detail);
     } finally {
       for (const id of openedIds.reverse()) {
         try {
