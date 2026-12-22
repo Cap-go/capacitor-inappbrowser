@@ -568,10 +568,11 @@ final class BrowserFullscreenTests: XCTestCase {
             XCTFail("Expected PresentViewCountingPlugin")
             return
         }
+        let preShowProbeKey = "__capgoPreShowProbe"
         let openResult = try await call(plugin.openWebView, options: [
             "url": "https://preshow-hide-show.example.test/",
             "isPresentAfterPageLoad": true,
-            "preShowScript": "void 0",
+            "preShowScript": "window.\(preShowProbeKey) = 1;",
             "preShowScriptInjectionTime": "pageLoad",
         ])
         let webViewId = try XCTUnwrap(openResult["id"] as? String)
@@ -594,6 +595,16 @@ final class BrowserFullscreenTests: XCTestCase {
         webView.loadHTMLString("<html><body></body></html>", baseURL: URL(string: "https://preshow-hide-show.example.test/"))
         await fulfillment(of: [presentedAfterPreShow], timeout: 15)
         XCTAssertGreaterThan(plugin.presentViewInvocationCount, 0)
+        let preShowScriptRan = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
+            webView.evaluateJavaScript("window.\(preShowProbeKey) === 1") { value, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                continuation.resume(returning: (value as? NSNumber)?.boolValue == true)
+            }
+        }
+        XCTAssertTrue(preShowScriptRan)
         _ = try await call(plugin.close, options: ["id": webViewId])
     }
 
