@@ -85,4 +85,43 @@ final class StackedWebViewPresentationTests: XCTestCase {
         await waitUntil { firstNavigation.presentingViewController == nil }
         XCTAssertNil(plugin.navigationWebViewController)
     }
+
+    @MainActor
+    func testPresentViewRefusesWhenUnmanagedModalBlocksPresenter() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let host = BridgeHost()
+        host.contentDirectory = directory
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let blocker = UIViewController()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            host.present(blocker, animated: false) { continuation.resume() }
+        }
+
+        let plugin = CapgoInAppBrowserPlugin()
+        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+
+        let opened = try await call(plugin.openWebView, options: [
+            "url": "https://blocked.example.test/",
+            "hidden": true,
+        ])
+        let webViewId = try XCTUnwrap(opened["id"] as? String)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        navigation.loadViewIfNeeded()
+
+        XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
+        XCTAssertNil(navigation.presentingViewController)
+        await waitUntil(timeout: 1) { navigation.presentingViewController == nil }
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            blocker.dismiss(animated: false) { continuation.resume() }
+        }
+    }
 }

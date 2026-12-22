@@ -766,7 +766,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
 
-            var anchor = BlankTargetNavigationSupport.topPresenter(from: presenter)
+            var anchor = presenter
             while let child = anchor.presentedViewController {
                 guard self.navigationControllers.values.contains(where: { $0 === child }) else {
                     print("[InAppBrowser] Cannot present webview; another view is already presented")
