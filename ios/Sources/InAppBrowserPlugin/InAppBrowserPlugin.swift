@@ -2218,6 +2218,19 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                let webViewController = self.resolveWebViewController(for: capturedTargetIdAtInvocation) {
                 suppressAutomaticPresentation(for: webViewController)
             }
+        } else if explicitTargetId == nil {
+            capturedTargetIdAtInvocation = DispatchQueue.main.sync {
+                let captured = ActiveWebViewSupport.resolveVisibilityTarget(
+                    originatingWebViewId: nil,
+                    activeWebViewId: self.activeWebViewId
+                )
+                if hidden,
+                   let captured,
+                   let webViewController = self.resolveWebViewController(for: captured) {
+                    self.suppressAutomaticPresentation(for: webViewController)
+                }
+                return captured
+            }
         } else {
             capturedTargetIdAtInvocation = explicitTargetId
         }
@@ -2315,6 +2328,13 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                let webViewController = self.resolveWebViewController(for: capturedTargetIdAtInvocation) {
                 webViewController.transparentHostBackground = transparentBackground
                 webViewController.isLayeredBehind = true
+            }
+        } else if explicitTargetId == nil {
+            capturedTargetIdAtInvocation = DispatchQueue.main.sync {
+                ActiveWebViewSupport.resolveVisibilityTarget(
+                    originatingWebViewId: nil,
+                    activeWebViewId: self.activeWebViewId
+                )
             }
         } else {
             capturedTargetIdAtInvocation = explicitTargetId

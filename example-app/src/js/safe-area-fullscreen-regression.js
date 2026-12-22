@@ -170,6 +170,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         backgroundColor: BackgroundColor.WHITE,
         enabledSafeTopMargin: false,
         enabledSafeBottomMargin: false,
+        fullscreen: true,
         isPresentAfterPageLoad: true,
       });
       probeWebViewId = id;

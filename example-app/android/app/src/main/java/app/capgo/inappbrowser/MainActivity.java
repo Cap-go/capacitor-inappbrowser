@@ -419,6 +419,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateMaestroRunning(boolean running) {
+        if (running) {
+            maestroPendingRun = false;
+            maestroPendingDeepLinkRun = false;
+        }
         setMaestroRunningWithoutDispatch(running);
         if (!running && maestroReady) {
             if (maestroPendingRun) {

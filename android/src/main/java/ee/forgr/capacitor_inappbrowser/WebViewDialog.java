@@ -4831,8 +4831,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             resolveStatusBarTopFallback()
         );
         int fallbackBottomInset = applyBottomInset ? getSystemNavigationBarHeight() : 0;
+        int systemBarsTopForFallback = SafeAreaInsetsSupport.systemBarsTopForBottomInsetFallback(bars.top, displayCutout.top);
         int safeBottomInset = SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(
-            bars.top,
+            systemBarsTopForFallback,
             bars.bottom,
             navigationBars.bottom,
             systemGestures.bottom,
@@ -4864,7 +4865,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             _options.getEnabledSafeTopMargin(),
             containerTopPaddingForCss,
             safeTopInset,
-            nativeFullscreenCss
+            nativeFullscreenCss,
+            isEdgeToEdge
         );
         int cssBottom = SafeAreaInsetsSupport.cssBottomInsetForPublish(
             SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset),
@@ -7908,14 +7910,19 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     boolean hasPendingOpenCall = !openWebViewResolved && _options != null && _options.getPluginCall() != null;
                     if (hasPendingOpenCall) {
                         rejectOpenWebViewIfNeeded("WebView renderer process died");
-                        if (callbacks != null) {
-                            callbacks.releaseManagedInstance();
+                        if (isInitialized) {
+                            if (callbacks != null) {
+                                callbacks.releaseManagedInstance();
+                            }
+                            dismiss();
                         }
-                    } else if (callbacks != null) {
-                        String currentUrl = getUrl();
-                        callbacks.closeEvent(currentUrl != null ? currentUrl : "");
+                    } else {
+                        if (callbacks != null) {
+                            String currentUrl = getUrl();
+                            callbacks.closeEvent(currentUrl != null ? currentUrl : "");
+                        }
+                        dismiss();
                     }
-                    dismiss();
                     return true;
                 }
 

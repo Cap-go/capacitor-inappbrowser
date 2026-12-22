@@ -207,6 +207,33 @@ export function setupProxyRegression(root, options = {}) {
       }
     };
 
+    const handleProxyRegressionMessage = async (detail) => {
+      if (detail.state === "passed") {
+        await finishRun(
+          "Proxy regression passed",
+          `${detail.scriptMessage} | ${detail.fetchMessage} | ${detail.xhrMessage}`,
+        );
+        return;
+      }
+      await finishRun("Proxy regression failed", detail.reason ?? "Unknown proxy error");
+    };
+
+    const replayBufferedEvents = async (drained) => {
+      if (!drained) {
+        return;
+      }
+      if (drained.pageLoadError) {
+        await finishRun("Proxy regression failed", "pageLoadError");
+        return;
+      }
+      for (const detail of drained.proxyMessages) {
+        await handleProxyRegressionMessage(detail);
+        if (run.runCompleted) {
+          return;
+        }
+      }
+    };
+
     runButton.disabled = true;
     notifyRunningChange(true);
     setStatus("Proxy regression running...", "");
@@ -244,23 +271,11 @@ export function setupProxyRegression(root, options = {}) {
         if (!run.isActiveRun() || run.runCompleted) {
           return;
         }
-        if (run.runProxyWebViewId && event.id && event.id !== run.runProxyWebViewId) {
-          return;
-        }
         const detail = event.detail ?? {};
-        if (detail.type !== "proxyRegression") {
-          return;
+        const outcome = run.recordProxyMessage(event.id, detail);
+        if (outcome === "deliver") {
+          await handleProxyRegressionMessage(detail);
         }
-
-        if (detail.state === "passed") {
-          await finishRun(
-            "Proxy regression passed",
-            `${detail.scriptMessage} | ${detail.fetchMessage} | ${detail.xhrMessage}`,
-          );
-          return;
-        }
-
-        await finishRun("Proxy regression failed", detail.reason ?? "Unknown proxy error");
       }),
     );
 
@@ -269,10 +284,10 @@ export function setupProxyRegression(root, options = {}) {
         if (!run.isActiveRun() || run.runCompleted) {
           return;
         }
-        if (run.runProxyWebViewId && event.id && event.id !== run.runProxyWebViewId) {
-          return;
+        const outcome = run.recordPageLoadError(event.id);
+        if (outcome === "deliver") {
+          await finishRun("Proxy regression failed", "pageLoadError");
         }
-        await finishRun("Proxy regression failed", "pageLoadError");
       }),
     );
 
@@ -307,11 +322,11 @@ export function setupProxyRegression(root, options = {}) {
         return;
       }
       const openAssignment = run.assignOpenedProxyId(openedId);
-      if (openAssignment === "early_close") {
+      if (openAssignment.status === "early_close") {
         await handleEarlyRendererClose();
         return;
       }
-      if (openAssignment === "stale") {
+      if (openAssignment.status === "stale") {
         if (openedId && !runKeepBrowserOpenOnFinish) {
           try {
             await InAppBrowser.close({ id: openedId });
@@ -320,6 +335,7 @@ export function setupProxyRegression(root, options = {}) {
         return;
       }
       runBrowserOpened = true;
+      await replayBufferedEvents(openAssignment.drained);
     } catch (error) {
       if (!run.isActiveRun()) {
         return;

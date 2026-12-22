@@ -150,10 +150,20 @@ final class SafeAreaInsetsSupport {
      * publishes the physical inset regardless of the margin option.
      */
     static int cssTopInset(boolean enabledSafeTopMargin, int containerTopPadding, int safeTopInset) {
-        return cssTopInset(enabledSafeTopMargin, containerTopPadding, safeTopInset, false);
+        return cssTopInset(enabledSafeTopMargin, containerTopPadding, safeTopInset, false, true);
     }
 
     static int cssTopInset(boolean enabledSafeTopMargin, int containerTopPadding, int safeTopInset, boolean nativeFullscreenCss) {
+        return cssTopInset(enabledSafeTopMargin, containerTopPadding, safeTopInset, nativeFullscreenCss, true);
+    }
+
+    static int cssTopInset(
+        boolean enabledSafeTopMargin,
+        int containerTopPadding,
+        int safeTopInset,
+        boolean nativeFullscreenCss,
+        boolean isEdgeToEdge
+    ) {
         if (nativeFullscreenCss) {
             return Math.max(0, safeTopInset);
         }
@@ -162,7 +172,15 @@ final class SafeAreaInsetsSupport {
             return Math.max(0, containerTopPadding);
         }
 
+        if (!isEdgeToEdge) {
+            return 0;
+        }
+
         return Math.max(0, safeTopInset);
+    }
+
+    static int systemBarsTopForBottomInsetFallback(int systemBarsTop, int displayCutoutTop) {
+        return systemBarsTop;
     }
 
     /**

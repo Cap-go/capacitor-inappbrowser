@@ -145,7 +145,11 @@
           if (insetsAppliedMarker && nativeInsetCustomPropertiesPublished()) {
             insetsAppliedMarker.classList.remove("insets-pending");
           }
-          if (window.mobileApp && typeof window.mobileApp.postMessage === "function") {
+          if (
+            window.mobileApp &&
+            typeof window.mobileApp.postMessage === "function" &&
+            nativeInsetCustomPropertiesPublished()
+          ) {
             window.mobileApp.postMessage({
               detail: { type: "safeAreaFullscreenProbeReady", text: values.textContent },
             });

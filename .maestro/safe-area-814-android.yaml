@@ -8,17 +8,17 @@ androidWebViewHierarchy: devtools
     optional: true
 - extendedWaitUntil:
     visible: "Maestro Ready"
-    timeout: 240000
+    timeout: 120000
 - tapOn:
     text: "Run Safe Area Fullscreen (Maestro)"
     retryTapIfNoChange: true
 - extendedWaitUntil:
     visible: "Safe area fullscreen"
-    timeout: 120000
+    timeout: 60000
 - extendedWaitUntil:
     visible: "Bottom anchor (must clear nav bar)"
-    timeout: 60000
+    timeout: 30000
 - extendedWaitUntil:
     visible: "Insets applied"
-    timeout: 60000
+    timeout: 30000
 - takeScreenshot: ${SCREENSHOT_PATH}

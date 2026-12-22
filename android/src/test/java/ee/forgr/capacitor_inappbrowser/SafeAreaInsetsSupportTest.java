@@ -112,8 +112,18 @@ public class SafeAreaInsetsSupportTest {
     @Test
     public void fullscreenBottomFallbackUsesRawSystemBarsTopNotDisplayCutoutTop() {
         int fallbackBottom = 48;
-        assertEquals(0, SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(96, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true));
-        assertEquals(48, SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(0, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true));
+        int systemBarsTop = 0;
+        int displayCutoutTop = 96;
+        int discriminatorTop = SafeAreaInsetsSupport.systemBarsTopForBottomInsetFallback(systemBarsTop, displayCutoutTop);
+        assertEquals(0, discriminatorTop);
+        assertEquals(
+            48,
+            SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(discriminatorTop, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true)
+        );
+        assertEquals(
+            0,
+            SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(displayCutoutTop, 0, 0, 0, 0, 0, 0, 0, 0, fallbackBottom, true)
+        );
     }
 
     @Test
@@ -179,6 +189,7 @@ public class SafeAreaInsetsSupportTest {
     public void cssTopInsetFollowsSafeTopOption() {
         assertEquals(87, SafeAreaInsetsSupport.cssTopInset(true, 87, 63));
         assertEquals(63, SafeAreaInsetsSupport.cssTopInset(false, 0, 63));
+        assertEquals(0, SafeAreaInsetsSupport.cssTopInset(false, 0, 63, false, false));
     }
 
     @Test

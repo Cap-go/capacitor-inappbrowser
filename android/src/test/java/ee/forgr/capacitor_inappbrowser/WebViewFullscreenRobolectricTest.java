@@ -653,6 +653,7 @@ public class WebViewFullscreenRobolectricTest {
         setup.invoke(f.dialog);
         assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
         assertTrue(terminalTracker.released);
+        assertEquals(1, terminalTracker.releaseCount);
         assertFalse(terminalTracker.closed);
     }
 
@@ -676,10 +677,12 @@ public class WebViewFullscreenRobolectricTest {
 
         boolean released;
         boolean closed;
+        int releaseCount;
 
         @Override
         public void releaseManagedInstance() {
             released = true;
+            releaseCount++;
         }
 
         @Override
