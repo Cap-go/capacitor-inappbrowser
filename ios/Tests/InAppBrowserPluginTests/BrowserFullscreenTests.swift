@@ -101,11 +101,18 @@ final class BrowserFullscreenTests: XCTestCase {
         await fulfillment(of: [drained], timeout: 2)
     }
 
-  /// Plugin logic tests in this file can use an in-test `UIWindow`. Presentation, WebKit loads,
-  /// and `UIApplication` notifications need the hosted test bundle (`TEST_HOST`).
-    private func skipUnlessTestHostApplication() throws {
-        guard ProcessInfo.processInfo.environment["TEST_HOST"] != nil else {
-            throw XCTSkip("Requires TEST_HOST (hosted iOS test runner application)")
+    /// Deferred presentation, remote WebKit loads, and UIApplication lifecycle hooks need a foreground
+    /// hosted UIApplication with a key window (SwiftPM tests still run inside the simulator host).
+    @MainActor
+    private func skipUnlessInteractiveHostApplication() throws {
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard windowScenes.contains(where: { scene in
+            scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
+        }) else {
+            throw XCTSkip("Skipped: no foreground UIWindowScene (UIApplication is not in an active simulator host)")
+        }
+        guard windowScenes.flatMap(\.windows).contains(where: \.isKeyWindow) else {
+            throw XCTSkip("Skipped: UIApplication has no key window (modal presentation and WebKit need a hosted window)")
         }
     }
 
@@ -171,7 +178,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testDeferredPresentationBecomesActiveForFullscreenCommandsAndResume() async throws {
-        try skipUnlessTestHostApplication()
+        try skipUnlessInteractiveHostApplication()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
@@ -263,7 +270,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testFullscreenPreservesWebViewAndRestoresNavigationAndSafeMargins() throws {
-        try skipUnlessTestHostApplication()
+        try skipUnlessInteractiveHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         controller.enabledSafeTopMargin = true
         controller.enabledSafeBottomMargin = true
@@ -342,7 +349,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testInactiveFirstAppearanceKeepsStartupPending() throws {
-        try skipUnlessTestHostApplication()
+        try skipUnlessInteractiveHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         navigation.loadViewIfNeeded()
@@ -367,7 +374,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testBecomingActiveAppliesVisibleStartupOnlyOnce() async throws {
-        try skipUnlessTestHostApplication()
+        try skipUnlessInteractiveHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         let presenter = UIViewController()
@@ -398,7 +405,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() async throws {
-        try skipUnlessTestHostApplication()
+        try skipUnlessInteractiveHostApplication()
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         let plugin = CapgoInAppBrowserPlugin()
