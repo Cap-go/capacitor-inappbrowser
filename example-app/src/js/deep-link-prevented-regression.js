@@ -23,23 +23,6 @@ async function waitUntil(predicate, timeoutMs, intervalMs = 50) {
   throw new Error("Timed out waiting for condition");
 }
 
-async function triggerCustomSchemeNavigation(webViewId) {
-  const clickScript = [
-    "(function () {",
-    "  var link = document.getElementById('deeplink-link');",
-    "  if (!link) {",
-    "  return 'missing-link';",
-    "  }",
-    "  link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));",
-    "  return 'clicked';",
-    "})();",
-  ].join("");
-  await InAppBrowser.executeScript({
-    id: webViewId,
-    code: clickScript,
-  });
-}
-
 async function waitForStableCount(readCount, stableMs, timeoutMs) {
   let lastCount = readCount();
   let stableSince = Date.now();
@@ -199,27 +182,17 @@ export function attachDeepLinkPreventedRegressionHarness() {
         await pageLoadedListener.remove().catch(() => {});
       }
 
-      const eventDeadline = Date.now() + 20_000;
-      while (
-        Date.now() < eventDeadline &&
-        !preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL)
-      ) {
-        if (!isActiveRun()) {
-          return;
-        }
-        await triggerCustomSchemeNavigation(webViewId);
-        await new Promise((resolve) => globalThis.setTimeout(resolve, 250));
-      }
+      await InAppBrowser.executeScript({
+        id: webViewId,
+        code: "document.getElementById('deeplink-link').click();",
+      });
 
-      if (!preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL)) {
-        throw new Error("deepLinkPrevented did not fire for custom scheme navigation");
-      }
-
-      const eventCountBeforeHttps = await waitForStableCount(
-        () => preventedEvents.length,
-        500,
-        5_000,
+      await waitUntil(
+        () => preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL),
+        15_000,
       );
+
+      const eventCountBeforeHttps = preventedEvents.length;
 
       await InAppBrowser.executeScript({
         id: webViewId,
