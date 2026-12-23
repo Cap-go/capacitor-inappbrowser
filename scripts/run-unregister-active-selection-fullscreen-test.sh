@@ -180,8 +180,9 @@ run_xcodebuild_test() {
 
 if [[ "$MODE" == "main-plugin" ]]; then
   git -C "$ROOT" fetch origin main
-  PLUGIN_BACKUP="$(mktemp -d)/InAppBrowserPlugin"
-  cp -a "$PLUGIN_DIR" "$PLUGIN_BACKUP"
+  plugin_backup_staging="$(mktemp -d)"
+  cp -a "$PLUGIN_DIR" "$plugin_backup_staging/InAppBrowserPlugin"
+  PLUGIN_BACKUP="$plugin_backup_staging/InAppBrowserPlugin"
   rm -rf "$PLUGIN_DIR"
   git -C "$ROOT" archive origin/main ios/Sources/InAppBrowserPlugin | tar -x -C "$ROOT"
   EXCLUDED_TEST_BACKUP="$(mktemp -d)"
