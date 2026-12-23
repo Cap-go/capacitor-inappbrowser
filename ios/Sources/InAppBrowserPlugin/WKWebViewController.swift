@@ -2003,8 +2003,11 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !instanceId.isEmpty, view.window != nil {
-            capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
+        if !instanceId.isEmpty,
+           let plugin = capBrowserPlugin,
+           let navigationController,
+           plugin.isNavigationControllerPresented(navigationController) {
+            plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
         }
         syncWebViewSafeAreaLayout()
         updateFullscreenExitButtonPosition()

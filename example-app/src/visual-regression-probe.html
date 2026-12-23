@@ -90,11 +90,25 @@
                 probeHeight: document.getElementById("visual-regression-probe")?.offsetHeight ?? null,
               },
             });
+            return true;
           }
+          return false;
+        };
+
+        const scheduleReadyPost = (attemptsLeft) => {
+          if (postReady()) {
+            return;
+          }
+          if (attemptsLeft <= 0) {
+            return;
+          }
+          window.requestAnimationFrame(() => {
+            scheduleReadyPost(attemptsLeft - 1);
+          });
         };
 
         window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(postReady);
+          scheduleReadyPost(120);
         });
       })();
     </script>

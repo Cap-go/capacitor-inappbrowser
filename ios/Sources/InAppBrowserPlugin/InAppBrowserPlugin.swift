@@ -866,6 +866,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 completion?(presented)
             }
             top.present(navigationController, animated: animated) {
+                if let webViewId {
+                    self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+                }
                 finishPresent(true)
             }
             if let webViewId {
