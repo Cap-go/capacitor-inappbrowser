@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { InAppBrowser } from "@capgo/capacitor-inappbrowser";
 import {
   scheduleHarnessAttach,
+  syncMaestroNativeReady,
   syncMaestroNativeRunning,
   syncMaestroNativeStatus,
 } from "./maestro-native-harness.js";
@@ -86,8 +87,10 @@ export function attachMultiOpenActiveSelectionHarness() {
     openedIds.length = 0;
   };
 
+  readyBanner.textContent = "Maestro Ready";
   openQaToolsPanel();
   runButton.disabled = false;
+  syncMaestroNativeReady(true);
   setStatus("Not started");
 
   window.__capgoRunMaestroMultiOpenActiveSelection = () => {

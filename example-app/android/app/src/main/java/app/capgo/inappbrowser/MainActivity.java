@@ -275,7 +275,26 @@ public class MainActivity extends BridgeActivity {
         WebView webView = bridge.getWebView();
         webView.post(() ->
             webView.evaluateJavascript(
-                "(function(){var button=document.getElementById('maestro-run-proxy')||document.getElementById('run-proxy-regression');return !!(window.__capgoRunMaestroProxy||(button&&!button.disabled));})()",
+                "(function(){"
+                    + "var runners=["
+                    + "'__capgoRunMaestroProxy',"
+                    + "'__capgoRunMaestroVisualRegression',"
+                    + "'__capgoRunMaestroSafeAreaFullscreen',"
+                    + "'__capgoRunMaestroMultiOpenActiveSelection',"
+                    + "'__capgoRunMaestroDeepLinkPrevented'"
+                    + "];"
+                    + "for(var i=0;i<runners.length;i++){if(typeof window[runners[i]]==='function'){return true;}}"
+                    + "var ids=["
+                    + "'maestro-run-proxy','run-proxy-regression',"
+                    + "'maestro-run-visual-regression',"
+                    + "'maestro-run-safe-area-fullscreen',"
+                    + "'maestro-run-multi-open-active-selection',"
+                    + "'maestro-run-deep-link-prevented'"
+                    + "];"
+                    + "for(var j=0;j<ids.length;j++){var btn=document.getElementById(ids[j]);if(btn&&!btn.disabled){return true;}}"
+                    + "var banner=document.getElementById('maestro-ready-banner');"
+                    + "return !!(banner&&banner.textContent==='Maestro Ready');"
+                    + "})()",
                 value -> {
                     if ("true".equals(value)) {
                         updateMaestroReady(true);
