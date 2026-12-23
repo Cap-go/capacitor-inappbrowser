@@ -17,6 +17,7 @@ const sourceFiles = [
   path.join(exampleDir, "src/js/safe-area-fullscreen-regression.js"),
   path.join(exampleDir, "src/safe-area-fullscreen-probe.html"),
   path.join(exampleDir, "src/js/deep-link-prevented-regression.js"),
+  path.join(exampleDir, "src/js/multi-open-active-selection-regression.js"),
   path.join(exampleDir, "src/js/download-lifecycle-regression.js"),
   path.join(exampleDir, "android/app/src/main/java/app/capgo/inappbrowser/MainActivity.java"),
 ];
