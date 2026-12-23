@@ -139,6 +139,25 @@ final class PresentationConfirmationSupportTests: XCTestCase {
     }
 
     @MainActor
+    func testViewDidMoveToWindowResolvesDeferredOpenWhenNavigationIsPresented() async throws {
+        let (window, host, plugin) = makeHostedNavigationFixture()
+        var resolveCount = 0
+        let (webViewId, webView, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {
+            resolveCount += 1
+        }
+
+        host.present(navigation, animated: false)
+        await drainMainQueuePass()
+        webView.view.layoutIfNeeded()
+        await drainMainQueuePass()
+
+        XCTAssertEqual(resolveCount, 1)
+        XCTAssertFalse(plugin.hasDeferredOpenCallForTesting(webViewId: webViewId))
+
+        window.isHidden = true
+    }
+
+    @MainActor
     func testViewDidAppearResolvesDeferredOpenWhenNavigationIsPresented() async throws {
         let (window, host, plugin) = makeHostedNavigationFixture()
         var resolveCount = 0
