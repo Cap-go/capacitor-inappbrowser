@@ -107,6 +107,12 @@ final class PresentationConfirmationSupportTests: XCTestCase {
     }
 
     @MainActor
+    func testResolvePendingOpenWebViewPresentationIfNeededIgnoresUnknownId() {
+        let plugin = CapgoInAppBrowserPlugin()
+        plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: "not-registered")
+    }
+
+    @MainActor
     func testConfirmNavigationControllerPresentationSkipsWhenDidFinishPresentAlreadyTrue() throws {
         let plugin = CapgoInAppBrowserPlugin()
         let navigationController = UINavigationController(rootViewController: UIViewController())

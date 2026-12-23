@@ -3008,6 +3008,9 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     override open func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if !instanceId.isEmpty {
+            capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
+        }
         refreshWebViewViewportIfNeeded(force: true)
         scheduleWebViewViewportRefresh(force: true, delay: 0.25)
 

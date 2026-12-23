@@ -12,17 +12,10 @@ const harnessState = {
   pending: false,
 };
 
-const openHarnessPageUrl = (label) =>
-  `data:text/html;charset=utf-8,${encodeURIComponent(
-    `<!doctype html><html><body><p>${label}</p></body></html>`,
-  )}`;
-
-// data: URLs avoid proxy-backed example.test loads that can stall the iOS Capacitor bridge
-// while a modal is presented (Maestro needs openWebView to resolve before the second open).
 const OPEN_URLS = [
-  openHarnessPageUrl("preserve-active-a"),
-  openHarnessPageUrl("preserve-active-b"),
-  openHarnessPageUrl("preserve-active-c"),
+  "https://preserve-active-a.example.test/",
+  "https://preserve-active-b.example.test/",
+  "https://preserve-active-c.example.test/",
 ];
 
 const HARNESS_DONE_BANNER = "Multi-open harness done";
@@ -112,14 +105,14 @@ export function attachMultiOpenActiveSelectionHarness() {
     const platform = Capacitor.getPlatform();
     try {
       setStatus("Opening webview A", OPEN_URLS[0]);
-      const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0], isAnimated: false });
+      const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
       openedIds.push(first.id);
       setStatus("Open A ok", `id=${first.id}`);
 
       if (platform === "ios") {
         setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
         try {
-          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1], isAnimated: false });
+          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1] });
           openedIds.push(second.id);
           const detail = `second visible open unexpectedly succeeded on iOS id=${second.id}`;
           setHarnessFailureBanner(detail, detail);
@@ -133,16 +126,13 @@ export function attachMultiOpenActiveSelectionHarness() {
           }
           harnessDetail = `${ISSUE_824_REFUSAL_TEXT}: ${detail}`;
           harnessSucceeded = true;
-          await closeOpenedIds(openedIds);
-          setStatus(HARNESS_DONE_BANNER, harnessDetail);
-          readyBanner.textContent = HARNESS_DONE_BANNER;
           console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
         }
       } else {
         for (let index = 1; index < OPEN_URLS.length; index += 1) {
           const label = String.fromCharCode(65 + index);
           setStatus(`Opening webview ${label}`, OPEN_URLS[index]);
-          const result = await InAppBrowser.openWebView({ url: OPEN_URLS[index], isAnimated: false });
+          const result = await InAppBrowser.openWebView({ url: OPEN_URLS[index] });
           openedIds.push(result.id);
           setStatus(`Open ${label} ok`, `id=${result.id}`);
         }
