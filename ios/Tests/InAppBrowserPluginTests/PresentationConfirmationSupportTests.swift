@@ -33,8 +33,9 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         resolveCount: @escaping () -> Void
     ) -> (webViewId: String, webView: WKWebViewController, navigation: UINavigationController, call: CAPPluginCall) {
         let webView = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+        let webViewId = UUID().uuidString
+        webView.instanceId = webViewId
         webView.capBrowserPlugin = plugin
-        let webViewId = webView.instanceId
         let navigation = UINavigationController(rootViewController: webView)
         guard let call = CAPPluginCall(
             callbackId: "deferred-open-test",
