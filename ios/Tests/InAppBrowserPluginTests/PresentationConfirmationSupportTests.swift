@@ -3,6 +3,14 @@ import UIKit
 import XCTest
 @testable import InappbrowserPlugin
 
+/// Exercises `isNavigationControllerPresented` without modal `present` (SPM test bundle has no host app).
+private final class NavigationControllerWithFakePresenter: UINavigationController {
+    weak var fakePresentingViewController: UIViewController?
+    override var presentingViewController: UIViewController? {
+        fakePresentingViewController ?? super.presentingViewController
+    }
+}
+
 final class PresentationConfirmationSupportTests: XCTestCase {
     @MainActor
     private func drainMainQueuePass() async {
@@ -11,20 +19,6 @@ final class PresentationConfirmationSupportTests: XCTestCase {
             drained.fulfill()
         }
         await fulfillment(of: [drained], timeout: 2)
-    }
-
-    @MainActor
-    private func presentModally(
-        _ presented: UIViewController,
-        from host: UIViewController,
-        animated: Bool = false
-    ) async {
-        let presentCompleted = expectation(description: "present completion")
-        host.present(presented, animated: animated) {
-            presentCompleted.fulfill()
-        }
-        await fulfillment(of: [presentCompleted], timeout: 5)
-        await drainMainQueuePass()
     }
 
     @MainActor
@@ -92,24 +86,14 @@ final class PresentationConfirmationSupportTests: XCTestCase {
     }
 
     @MainActor
-    func testIsNavigationControllerPresentedWhenPresentingViewControllerSet() async throws {
+    func testIsNavigationControllerPresentedWhenPresentingViewControllerSet() throws {
         let plugin = CapgoInAppBrowserPlugin()
         let host = UIViewController()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
-        }
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.loadViewIfNeeded()
-
-        let navigationController = UINavigationController(rootViewController: UIViewController())
+        let navigationController = NavigationControllerWithFakePresenter(rootViewController: UIViewController())
         XCTAssertFalse(plugin.isNavigationControllerPresented(navigationController))
 
-        await presentModally(navigationController, from: host)
+        navigationController.fakePresentingViewController = host
         XCTAssertTrue(plugin.isNavigationControllerPresented(navigationController))
-
-        window.isHidden = true
     }
 
     @MainActor
