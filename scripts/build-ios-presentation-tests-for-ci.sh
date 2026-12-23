@@ -1,0 +1,32 @@
+#!/usr/bin/env sh
+set -eu
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCHEME="CapgoCapacitorInappbrowser"
+TEST_TARGET="InappbrowserPluginTests/PresentationConfirmationSupportTests"
+DERIVED_DATA="$ROOT/build/ios-xctest-derived"
+
+step_start() {
+  STEP_NAME="$1"
+  STEP_TS="$(date +%s)"
+  echo "::group::${STEP_NAME}"
+  echo "[presentation-build] START ${STEP_NAME} at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+step_end() {
+  END_TS="$(date +%s)"
+  DURATION="$((END_TS - STEP_TS))"
+  echo "[presentation-build] END ${STEP_NAME} duration=${DURATION}s"
+  echo "::endgroup::"
+}
+
+step_start "xcodebuild build-for-testing"
+cd "$ROOT"
+xcodebuild build-for-testing \
+  -scheme "$SCHEME" \
+  -destination "generic/platform=iOS Simulator" \
+  -only-testing:"$TEST_TARGET" \
+  -derivedDataPath "$DERIVED_DATA" \
+  CODE_SIGNING_ALLOWED=NO \
+  COMPILER_INDEX_STORE_ENABLE=NO
+step_end

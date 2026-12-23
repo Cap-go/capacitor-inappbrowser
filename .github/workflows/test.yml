@@ -101,7 +101,8 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             ~/Library/Developer/Xcode/DerivedData
             build/ios-derived
-          key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', '!**/node_modules/**') }}
+            build/ios-xctest-derived
+          key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', 'ios/Sources/**', 'ios/Tests/**', '!**/node_modules/**') }}
           restore-keys: |
             ${{ runner.os }}-cap9-ios-
       - name: Build
@@ -110,8 +111,24 @@ jobs:
       - name: Verify packed package in example app (iOS)
         shell: bash
         run: bash ./.github/scripts/verify-packed-example.sh ios
-      - name: Build iOS example app for Maestro
-        run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
+      - name: Build iOS example app and presentation unit tests (parallel)
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "[build_ios] START parallel simulator builds at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          TS_PARALLEL="$(date +%s)"
+          bash ./scripts/build-ios-presentation-tests-for-ci.sh &
+          PRESENTATION_BUILD_PID=$!
+          bash ./scripts/build-ios-maestro-simulator-app-ci.sh
+          wait "$PRESENTATION_BUILD_PID"
+          echo "[build_ios] END parallel simulator builds duration=$(( $(date +%s) - TS_PARALLEL ))s"
+      - name: Upload iOS presentation test DerivedData
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-presentation-xctest-derived
+          path: build/ios-xctest-derived
+          retention-days: 1
+          compression-level: 6
       - name: Upload iOS Maestro app artifact
         uses: actions/upload-artifact@v4
         with:
@@ -123,35 +140,18 @@ jobs:
     runs-on: macOS-latest
     timeout-minutes: 10
     name: iOS presentation confirmation unit tests
+    needs: build_ios
     steps:
       - name: Check out
         uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Download iOS presentation test DerivedData
+        uses: actions/download-artifact@v4
         with:
-          node-version: 24.x
-      - name: Install dependencies
-        run: bun i
-      - name: Cache SwiftPM and presentation test DerivedData
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/Developer/Xcode/DerivedData
-            build/ios-xctest-derived
-          key: ${{ runner.os }}-cap9-ios-xctest-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', 'ios/Tests/**', '!**/node_modules/**') }}
-          restore-keys: |
-            ${{ runner.os }}-cap9-ios-xctest-
-      - name: Select iOS Simulator for plugin unit tests
-        run: |
-          IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-          if [ -z "$IOS_SIMULATOR_UDID" ]; then
-            echo "No available iPhone simulator found" >&2
-            exit 1
-          fi
-          echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
+          name: ios-presentation-xctest-derived
+          path: build/ios-xctest-derived
       - name: Run iOS presentation confirmation unit tests
+        env:
+          IOS_PRESENTATION_TESTS_SKIP_BUILD: "1"
         run: bash ./scripts/run-ios-presentation-confirmation-tests-ci.sh
   web:
     runs-on: ubuntu-latest
