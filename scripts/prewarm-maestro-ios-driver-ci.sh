@@ -16,9 +16,11 @@ fi
 
 log_file="/tmp/maestro-ios-driver-prewarm.log"
 phase_started_at="$(date +%s)"
+export MAESTRO_DRIVER_STARTUP_TIMEOUT="${MAESTRO_DRIVER_STARTUP_TIMEOUT:-120000}"
 
 set +e
-"$maestro_bin" --udid "$IOS_SIMULATOR_UDID" hierarchy --no-reinstall-driver >"$log_file" 2>&1
+perl -e 'alarm shift; exec @ARGV' 120 "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" hierarchy --no-reinstall-driver \
+  >"$log_file" 2>&1
 status=$?
 set -e
 

@@ -15,7 +15,7 @@ udid="$(
       }
       return ""
     }
-    /iPhone SE \(3rd generation)/ {
+    /iPhone SE \(3rd generation\)/ {
       u = device_uuid($0)
       if (u != "") se = u
     }

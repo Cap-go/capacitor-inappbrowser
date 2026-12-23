@@ -76,7 +76,11 @@ prewarm_pid=$!
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
 log_phase "simctl install"
 
-wait "$prewarm_pid" 2>/dev/null || true
+if kill -0 "$prewarm_pid" 2>/dev/null; then
+  if ! perl -e 'alarm shift; $p = shift; wait $p if $p > 0' 15 "$prewarm_pid" 2>/dev/null; then
+    echo "[timing] driver prewarm still running 15s after install; continuing without blocking Maestro test"
+  fi
+fi
 
 # Maestro talks to the simulator through simctl and its XCTest driver, so the Simulator.app GUI is
 # not needed on CI. Rendering its window costs CPU on small runners. Set OPEN_SIMULATOR_APP=1 to
