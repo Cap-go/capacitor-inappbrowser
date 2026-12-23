@@ -1311,6 +1311,16 @@ export interface OpenWebViewOptions {
    */
   closeButtonPosition?: CloseButtonPosition;
   /**
+   * Text for the native toolbar close button, shown in place of its icon (the X, or the arrow
+   * when `showArrow` is true), at the same position and in `toolbarTextColor`. The button still
+   * closes the browser as the icon does. Ignored when empty.
+   *
+   * @since 9.2.0
+   * @example
+   * closeButtonText: 'Done'
+   */
+  closeButtonText?: string;
+  /**
    * Captures the visible webview and includes it as `screenshot` in `hideEvent`
    * before the toolbar close button hides the webview.
    *

@@ -1675,6 +1675,8 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     open var websiteTitleInNavigationBar = true
     open var doneBarButtonItemPosition: NavigationBarPosition = .right
     open var showArrowAsClose = false
+    /// Text for the close button in place of its icon, when set and not empty.
+    open var closeButtonText: String?
     open var documentStartUserScripts: [String] = []
     open var preShowScript: String?
     open var preShowScriptInjectionTime: String = "pageLoad" // "documentStart" or "pageLoad"
@@ -1861,7 +1863,13 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     }()
 
     fileprivate lazy var doneBarButtonItem: UIBarButtonItem = {
-        if showArrowAsClose {
+        if let closeButtonText = closeButtonText, !closeButtonText.isEmpty {
+            let barButtonItem = UIBarButtonItem(title: closeButtonText, style: .done, target: self, action: #selector(doneDidClick(sender:)))
+            if let tintColor = self.tintColor ?? self.navigationController?.navigationBar.tintColor {
+                barButtonItem.tintColor = tintColor
+            }
+            return barButtonItem
+        } else if showArrowAsClose {
             // Show chevron icon when showArrowAsClose is true (originally was arrow.left)
             let chevronImage = UIImage(systemName: "chevron.left")?.withRenderingMode(.alwaysTemplate)
             let barButtonItem = UIBarButtonItem(image: chevronImage, style: .plain, target: self, action: #selector(doneDidClick(sender:)))
@@ -2907,6 +2915,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         self.websiteTitleInNavigationBar = parent.websiteTitleInNavigationBar
         self.doneBarButtonItemPosition = parent.doneBarButtonItemPosition
         self.showArrowAsClose = parent.showArrowAsClose
+        self.closeButtonText = parent.closeButtonText
         self.documentStartUserScripts = parent.documentStartUserScripts
         self.preShowScript = parent.preShowScript
         self.preShowScriptInjectionTime = parent.preShowScriptInjectionTime

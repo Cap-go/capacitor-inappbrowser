@@ -21,6 +21,23 @@
 		android:src="@drawable/ic_clear_24px"
 		android:translationX="-12dp" />
 
+	<!-- Takes the close button's place when closeButtonText is set. -->
+	<TextView
+		android:id="@+id/closeButtonText"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_gravity="start"
+		android:background="?android:attr/selectableItemBackground"
+		android:clickable="true"
+		android:focusable="true"
+		android:gravity="center_vertical"
+		android:minHeight="48dp"
+		android:paddingStart="8dp"
+		android:paddingEnd="8dp"
+		android:textColor="#262626"
+		android:textSize="17sp"
+		android:visibility="gone" />
+
     <ImageButton
         android:id="@+id/buttonNearDone"
         android:layout_width="48dp"

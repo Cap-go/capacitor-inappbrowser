@@ -624,6 +624,16 @@ public class Options {
         this.showReloadButton = showReloadButton;
     }
 
+    private String closeButtonText;
+
+    public String getCloseButtonText() {
+        return closeButtonText;
+    }
+
+    public void setCloseButtonText(String closeButtonText) {
+        this.closeButtonText = closeButtonText;
+    }
+
     public void setShareDisclaimer(JSObject shareDisclaimer) {
         this.shareDisclaimer = shareDisclaimer;
     }
@@ -892,6 +902,7 @@ public class Options {
         copy.setButtonNearDone(buttonNearDone);
         copy.setCloseAction(closeAction);
         copy.setCloseButtonPosition(closeButtonPosition);
+        copy.setCloseButtonText(closeButtonText);
         copy.setTitleFontFamily(titleFontFamily);
         copy.setTitleIcon(titleIcon);
         copy.setUrl("about:blank");

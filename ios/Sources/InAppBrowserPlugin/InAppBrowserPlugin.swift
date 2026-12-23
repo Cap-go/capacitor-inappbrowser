@@ -1724,6 +1724,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 webViewController.doneBarButtonItemPosition = toolbarType == "activity" ? .none : .right
                 webViewController.showArrowAsClose = false
             }
+            webViewController.closeButtonText = call.getString("closeButtonText")
 
             // Configure navigation buttons based on toolbarType
             if toolbarType == "activity" {

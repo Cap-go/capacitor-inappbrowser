@@ -1124,6 +1124,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         options.setCustomUserAgent(call.getString("customUserAgent"));
         options.setCredentials(call.getObject("credentials"));
         options.setShowReloadButton(Boolean.TRUE.equals(call.getBoolean("showReloadButton", false)));
+        options.setCloseButtonText(call.getString("closeButtonText"));
         options.setVisibleTitle(Boolean.TRUE.equals(call.getBoolean("visibleTitle", true)));
         if (Boolean.TRUE.equals(options.getVisibleTitle())) {
             options.setTitle(call.getString("title", "New Window"));

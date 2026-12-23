@@ -6444,6 +6444,20 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             closeButtonView.setImageResource(R.drawable.arrow_back_enabled);
         }
 
+        // closeButtonText puts a text button in the icon's place, at the same position, doing the same.
+        String closeButtonText = _options.getCloseButtonText();
+        TextView closeButtonTextView = _toolbar.findViewById(R.id.closeButtonText);
+        if (closeButtonTextView != null && closeButtonText != null && !closeButtonText.isEmpty()) {
+            if (closeButtonView.getLayoutParams() instanceof Toolbar.LayoutParams closeButtonParams) {
+                closeButtonTextView.setLayoutParams(new Toolbar.LayoutParams(closeButtonParams));
+            }
+            closeButtonTextView.setText(closeButtonText);
+            closeButtonTextView.setTextColor(iconColor);
+            closeButtonTextView.setOnClickListener((view) -> closeButtonView.performClick());
+            closeButtonView.setVisibility(View.GONE);
+            closeButtonTextView.setVisibility(View.VISIBLE);
+        }
+
         // Handle reload button visibility
         if (_options.getShowReloadButton() && !TextUtils.equals(_options.getToolbarType(), "activity")) {
             View reloadButtonView = _toolbar.findViewById(R.id.reloadButton);
