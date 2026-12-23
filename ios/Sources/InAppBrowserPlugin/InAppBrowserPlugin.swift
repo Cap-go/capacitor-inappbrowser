@@ -868,7 +868,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             top.present(navigationController, animated: animated) {
                 finishPresent(true)
             }
-            if let webViewId, !animated {
+            if let webViewId {
                 self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
             }
             DispatchQueue.main.async {
@@ -878,12 +878,19 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 if self.isNavigationControllerPresented(navigationController) {
                     finishPresent(true)
                 }
+                if let webViewId {
+                    self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+                }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.navigationPresentationConfirmationTimeout) {
                 if didFinishPresent {
                     return
                 }
-                finishPresent(false)
+                if self.isNavigationControllerPresented(navigationController) {
+                    finishPresent(true)
+                } else {
+                    finishPresent(false)
+                }
             }
         }
 
