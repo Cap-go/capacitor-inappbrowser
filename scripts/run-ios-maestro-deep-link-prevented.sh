@@ -7,9 +7,28 @@ flow_path=".maestro/deep-link-prevented-ios.yaml"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-ios-deep-link.log"
 
+if [ ! -x "$maestro_bin" ]; then
+  maestro_bin="$(command -v maestro || true)"
+fi
+
+reinstall_flag=""
+if [ "${MAESTRO_IOS_DRIVER_PREWARMED:-0}" = "1" ]; then
+  reinstall_flag="--reinstall-driver=false"
+fi
+
+maestro_cmd() {
+  if [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
+    # shellcheck disable=SC2086
+    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" $reinstall_flag "$@"
+  else
+    # shellcheck disable=SC2086
+    "$maestro_bin" $reinstall_flag "$@"
+  fi
+}
+
 run_flow() {
   set +e
-  "$maestro_bin" test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
+  maestro_cmd test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   return $status

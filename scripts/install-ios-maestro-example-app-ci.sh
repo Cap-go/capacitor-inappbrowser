@@ -53,10 +53,15 @@ log_phase() {
   timed xcodebuild -version
 ) >/tmp/maestro-ios-warmup.log 2>&1 &
 
-# Boot the simulator. The first boot of a device on a fresh CI VM spends most of its time in
-# "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
-xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
-log_phase "simctl boot"
+# Boot the simulator. An earlier workflow step may already have called
+# start-ios-maestro-simulator-boot-ci.sh so artifact download can overlap boot.
+early_boot_mark="/tmp/maestro-ios-early-boot-${IOS_SIMULATOR_UDID}"
+if [ -f "$early_boot_mark" ]; then
+  log_phase "simctl boot (already started)"
+else
+  xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
+  log_phase "simctl boot"
+fi
 if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1; then
   echo "Simulator bootstatus capped at 75s; continuing for Maestro."
 fi
@@ -64,8 +69,14 @@ fi
 grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"
 
+script_dir="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "$script_dir/prewarm-maestro-ios-driver-ci.sh" &
+prewarm_pid=$!
+
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
 log_phase "simctl install"
+
+wait "$prewarm_pid" 2>/dev/null || true
 
 # Maestro talks to the simulator through simctl and its XCTest driver, so the Simulator.app GUI is
 # not needed on CI. Rendering its window costs CPU on small runners. Set OPEN_SIMULATOR_APP=1 to

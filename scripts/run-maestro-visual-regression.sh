@@ -42,9 +42,16 @@ else
 fi
 
 # On iOS, target the simulator chosen by the workflow so Maestro never picks another booted device.
+maestro_reinstall_driver_flag() {
+  if [ "$platform" = "ios" ] && [ "${MAESTRO_IOS_DRIVER_PREWARMED:-0}" = "1" ]; then
+    printf %s '--reinstall-driver=false'
+  fi
+}
+
 maestro_cmd() {
   if [ "$platform" = "ios" ] && [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
-    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
+    # shellcheck disable=SC2046
+    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" $(maestro_reinstall_driver_flag) "$@"
   else
     "$maestro_bin" "$@"
   fi
