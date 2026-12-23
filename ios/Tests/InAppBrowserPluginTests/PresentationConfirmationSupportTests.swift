@@ -14,6 +14,33 @@ final class PresentationConfirmationSupportTests: XCTestCase {
     }
 
     @MainActor
+    private func skipUnlessInteractiveHostApplication() throws {
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard windowScenes.contains(where: { scene in
+            scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
+        }) else {
+            throw XCTSkip("Skipped: no foreground UIWindowScene (UIApplication is not in an active simulator host)")
+        }
+        guard windowScenes.flatMap(\.windows).contains(where: \.isKeyWindow) else {
+            throw XCTSkip("Skipped: UIApplication has no key window (modal presentation and WebKit need a hosted window)")
+        }
+    }
+
+    @MainActor
+    private func presentModally(
+        _ presented: UIViewController,
+        from host: UIViewController,
+        animated: Bool = false
+    ) async {
+        let presentCompleted = expectation(description: "present completion")
+        host.present(presented, animated: animated) {
+            presentCompleted.fulfill()
+        }
+        await fulfillment(of: [presentCompleted], timeout: 5)
+        await drainMainQueuePass()
+    }
+
+    @MainActor
     private func makeHostedNavigationFixture() -> (window: UIWindow, host: UIViewController, plugin: CapgoInAppBrowserPlugin) {
         let plugin = CapgoInAppBrowserPlugin()
         let host = UIViewController()
@@ -62,6 +89,7 @@ final class PresentationConfirmationSupportTests: XCTestCase {
 
     @MainActor
     func testIsNavigationControllerPresentedWhenPresentingViewControllerSet() async throws {
+        try skipUnlessInteractiveHostApplication()
         let plugin = CapgoInAppBrowserPlugin()
         let host = UIViewController()
         let window = UIWindow(frame: UIScreen.main.bounds)
@@ -75,8 +103,7 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         let navigationController = UINavigationController(rootViewController: UIViewController())
         XCTAssertFalse(plugin.isNavigationControllerPresented(navigationController))
 
-        host.present(navigationController, animated: false)
-        await drainMainQueuePass()
+        await presentModally(navigationController, from: host)
         XCTAssertTrue(plugin.isNavigationControllerPresented(navigationController))
 
         window.isHidden = true
@@ -101,14 +128,14 @@ final class PresentationConfirmationSupportTests: XCTestCase {
 
     @MainActor
     func testResolvePendingOpenWebViewPresentationIfNeededResolvesOnceWhenPresented() async throws {
+        try skipUnlessInteractiveHostApplication()
         let (window, host, plugin) = makeHostedNavigationFixture()
         var resolveCount = 0
         let (webViewId, _, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {
             resolveCount += 1
         }
 
-        host.present(navigation, animated: false)
-        await drainMainQueuePass()
+        await presentModally(navigation, from: host)
 
         plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
         await drainMainQueuePass()
@@ -140,23 +167,19 @@ final class PresentationConfirmationSupportTests: XCTestCase {
 
     @MainActor
     func testViewDidLayoutSubviewsResolvesDeferredOpenWhenNavigationIsPresented() async throws {
+        try skipUnlessInteractiveHostApplication()
         let (window, host, plugin) = makeHostedNavigationFixture()
         var resolveCount = 0
         let (webViewId, webView, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {
             resolveCount += 1
         }
 
-        host.present(navigation, animated: false)
-        await drainMainQueuePass()
-        if webView.view.window == nil {
-            navigation.view.frame = window.bounds
-            window.addSubview(navigation.view)
-            await drainMainQueuePass()
-        }
-        XCTAssertTrue(plugin.isNavigationControllerPresented(navigation))
-        XCTAssertNotNil(webView.view.window, "Navigation UI should be in the host window for layout")
-        navigation.view.setNeedsLayout()
-        navigation.view.layoutIfNeeded()
+        navigation.loadViewIfNeeded()
+        webView.loadViewIfNeeded()
+        await presentModally(navigation, from: host)
+        XCTAssertNotNil(webView.view.window, "Presented web view should join the host window")
+        webView.view.setNeedsLayout()
+        webView.view.layoutIfNeeded()
         await drainMainQueuePass()
 
         XCTAssertEqual(resolveCount, 1)
@@ -167,14 +190,14 @@ final class PresentationConfirmationSupportTests: XCTestCase {
 
     @MainActor
     func testViewDidAppearResolvesDeferredOpenWhenNavigationIsPresented() async throws {
+        try skipUnlessInteractiveHostApplication()
         let (window, host, plugin) = makeHostedNavigationFixture()
         var resolveCount = 0
         let (webViewId, webView, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {
             resolveCount += 1
         }
 
-        host.present(navigation, animated: false)
-        await drainMainQueuePass()
+        await presentModally(navigation, from: host)
         webView.viewDidAppear(false)
         await drainMainQueuePass()
 
