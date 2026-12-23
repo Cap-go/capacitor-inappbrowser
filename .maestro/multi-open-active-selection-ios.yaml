@@ -1,4 +1,4 @@
-appId: app.capgo.inappbrowser
+appId: ${APP_ID}
 ---
 - launchApp
 - extendedWaitUntil:
