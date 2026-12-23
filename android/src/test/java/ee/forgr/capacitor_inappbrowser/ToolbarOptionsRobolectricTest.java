@@ -1,9 +1,13 @@
 package ee.forgr.capacitor_inappbrowser;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.activity.ComponentActivity;
 import org.junit.Test;
@@ -76,5 +80,58 @@ public class ToolbarOptionsRobolectricTest {
         options.setCloseButtonText("Done");
 
         assertEquals("Done", options.copyForPopup().getCloseButtonText());
+    }
+
+    private static WebView findWebView(View view) {
+        if (view instanceof WebView webView) {
+            return webView;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                WebView webView = findWebView(group.getChildAt(i));
+                if (webView != null) {
+                    return webView;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void reportProgress(WebViewDialog dialog, int progress) {
+        WebView webView = findWebView(dialog.getWindow().getDecorView());
+        webView.getWebChromeClient().onProgressChanged(webView, progress);
+    }
+
+    @Test
+    public void progressBarFollowsThePageLoad() {
+        Options options = toolbarOptions();
+        options.setShowProgressBar(true);
+        WebViewDialog dialog = present(options);
+        ProgressBar progressBar = dialog.findViewById(R.id.pageLoadProgress);
+
+        reportProgress(dialog, 40);
+        assertEquals(View.VISIBLE, progressBar.getVisibility());
+        assertEquals(40, progressBar.getProgress());
+
+        reportProgress(dialog, 100);
+        assertEquals(View.GONE, progressBar.getVisibility());
+    }
+
+    @Test
+    public void progressBarStaysHiddenByDefault() {
+        WebViewDialog dialog = present(toolbarOptions());
+
+        reportProgress(dialog, 40);
+
+        assertEquals(View.GONE, dialog.findViewById(R.id.pageLoadProgress).getVisibility());
+    }
+
+    @Test
+    public void popupsInheritShowProgressBar() {
+        Options options = toolbarOptions();
+        options.setShowProgressBar(true);
+
+        assertTrue(options.copyForPopup().getShowProgressBar());
+        assertFalse(toolbarOptions().copyForPopup().getShowProgressBar());
     }
 }

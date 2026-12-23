@@ -1321,6 +1321,17 @@ export interface OpenWebViewOptions {
    */
   closeButtonText?: string;
   /**
+   * Android only: show a thin (3dp) load progress bar along the toolbar's bottom edge, in
+   * `toolbarTextColor`, while a page loads, and hide it once the page has loaded. It is drawn
+   * over the toolbar, so showing it moves nothing. iOS always shows its own progress bar.
+   *
+   * @since 9.2.0
+   * @default false
+   * @example
+   * showProgressBar: true
+   */
+  showProgressBar?: boolean;
+  /**
    * Captures the visible webview and includes it as `screenshot` in `hideEvent`
    * before the toolbar close button hides the webview.
    *

@@ -634,6 +634,16 @@ public class Options {
         this.closeButtonText = closeButtonText;
     }
 
+    private boolean showProgressBar;
+
+    public boolean getShowProgressBar() {
+        return showProgressBar;
+    }
+
+    public void setShowProgressBar(boolean showProgressBar) {
+        this.showProgressBar = showProgressBar;
+    }
+
     public void setShareDisclaimer(JSObject shareDisclaimer) {
         this.shareDisclaimer = shareDisclaimer;
     }
@@ -903,6 +913,7 @@ public class Options {
         copy.setCloseAction(closeAction);
         copy.setCloseButtonPosition(closeButtonPosition);
         copy.setCloseButtonText(closeButtonText);
+        copy.setShowProgressBar(showProgressBar);
         copy.setTitleFontFamily(titleFontFamily);
         copy.setTitleIcon(titleIcon);
         copy.setUrl("about:blank");

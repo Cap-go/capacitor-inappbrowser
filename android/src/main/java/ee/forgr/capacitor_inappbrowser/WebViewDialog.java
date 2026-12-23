@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -67,6 +68,7 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -3479,6 +3481,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (_options.getCallbacks() != null) {
                         _options.getCallbacks().pageLoadProgress(newProgress / 100.0);
                     }
+                    updatePageLoadProgress(newProgress);
 
                     // When the page is almost loaded, inject our date picker customization
                     // Only if materialPicker option is enabled
@@ -6703,6 +6706,23 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     /**
+     * Shows the page's load progress along the toolbar's bottom edge when showProgressBar is set,
+     * in the toolbar's icon colour, as iOS does, and hides it once the page has loaded.
+     */
+    private void updatePageLoadProgress(int progress) {
+        if (_options == null || !_options.getShowProgressBar()) {
+            return;
+        }
+        ProgressBar progressBar = findViewById(R.id.pageLoadProgress);
+        if (progressBar == null) {
+            return;
+        }
+        progressBar.setProgressTintList(ColorStateList.valueOf(iconColor));
+        progressBar.setProgress(progress);
+        progressBar.setVisibility(progress >= 100 ? View.GONE : View.VISIBLE);
+    }
+
+    /**
      * Applies background and tint colors to all buttons in the toolbar
      */
     private void applyColorToAllButtons(int backgroundColor, int iconColor) {
@@ -7686,6 +7706,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (_options.getCallbacks() != null) {
                         _options.getCallbacks().pageLoadStart();
                     }
+                    updatePageLoadProgress(0);
                     if (ProxyRequestSupport.shouldInjectBridge(_options) && proxyBridgeScript != null && proxyAccessToken != null) {
                         String preparedProxyBridgeScript = prepareProxyBridgeScript();
                         if (preparedProxyBridgeScript != null) {
@@ -7782,6 +7803,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     }
 
                     updateNavigationButtonsState();
+                    updatePageLoadProgress(100);
 
                     _options.getCallbacks().pageLoaded();
                     stopReloadGesture();
