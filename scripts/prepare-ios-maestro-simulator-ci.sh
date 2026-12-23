@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pick an available iPhone simulator and export IOS_SIMULATOR_UDID to GITHUB_ENV.
+# Select a simulator, export IOS_SIMULATOR_UDID, and start boot in this shell.
 set -euo pipefail
 
 if [ -z "${GITHUB_ENV:-}" ]; then
@@ -26,5 +26,11 @@ if [ -z "$udid" ]; then
   exit 1
 fi
 
+export IOS_SIMULATOR_UDID="$udid"
 echo "IOS_SIMULATOR_UDID=$udid" >>"$GITHUB_ENV"
 echo "Selected iOS simulator UDID $udid"
+
+mark="/tmp/maestro-ios-early-boot-${udid}"
+xcrun simctl boot "$udid" 2>/dev/null || true
+: >"$mark"
+echo "Started early simulator boot for $udid"
