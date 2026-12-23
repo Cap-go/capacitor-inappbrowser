@@ -21,6 +21,7 @@ const OPEN_URLS = [
 const HARNESS_DONE_BANNER = "Multi-open harness done";
 const ISSUE_824_REFUSAL_TEXT = "Failed to present webview";
 const HARNESS_FAIL_BANNER_PREFIX = "Multi-open failed:";
+const IOS_PAGE_LOAD_TIMEOUT_MS = 30_000;
 
 export function attachMultiOpenActiveSelectionHarness() {
   if (harnessState.attached) {
@@ -52,15 +53,22 @@ export function attachMultiOpenActiveSelectionHarness() {
     if (typeof error === "string") {
       return error;
     }
-    if (error instanceof Error) {
-      const extra = error.code ? `code=${error.code}` : "";
-      return [error.message, extra].filter(Boolean).join(" ");
+    const parts = [];
+    if (error instanceof Error && error.message) {
+      parts.push(error.message);
+    }
+    if (typeof error === "object" && error.errorMessage) {
+      parts.push(String(error.errorMessage));
     }
     try {
-      return JSON.stringify(error);
+      parts.push(JSON.stringify(error));
     } catch (_jsonError) {
-      return String(error);
+      parts.push(String(error));
     }
+    if (!parts.includes(String(error))) {
+      parts.push(String(error));
+    }
+    return [...new Set(parts.filter(Boolean))].join(" ");
   };
 
   const isIssue824Refusal = (error) => describePluginError(error).includes(ISSUE_824_REFUSAL_TEXT);
@@ -70,6 +78,51 @@ export function attachMultiOpenActiveSelectionHarness() {
     readyBanner.textContent = headline;
     setStatus("Multi-open harness failed", detailText || summary);
     console.log("[MultiOpenActiveSelection]", headline, detailText || summary);
+  };
+
+  const buildOpenWebViewOptions = (url) => {
+    const options = { url };
+    if (Capacitor.getPlatform() === "ios") {
+      // CI simulators can stall deferred resolvePendingOpenWebViewCall for fullscreen opens.
+      options.width = Math.round(globalThis.innerWidth * 0.95);
+      options.height = Math.round(globalThis.innerHeight * 0.85);
+    }
+    return options;
+  };
+
+  const waitUntil = async (predicate, timeoutMs, intervalMs = 50) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) {
+        return;
+      }
+      await new Promise((resolve) => globalThis.setTimeout(resolve, intervalMs));
+    }
+    throw new Error("Timed out waiting for condition");
+  };
+
+  const waitForBrowserPageLoaded = async (webViewId, timeoutMs) => {
+    let pageLoaded = false;
+    const listener = await InAppBrowser.addListener("browserPageLoaded", (event) => {
+      if (event.id && event.id !== webViewId) {
+        return;
+      }
+      pageLoaded = true;
+    });
+    try {
+      await waitUntil(() => pageLoaded, timeoutMs);
+    } catch (_error) {
+      throw new Error(`browserPageLoaded timeout id=${webViewId}`);
+    } finally {
+      await listener.remove().catch(() => {});
+    }
+  };
+
+  const closeOpenedIds = async (openedIds) => {
+    for (const id of [...openedIds].reverse()) {
+      await InAppBrowser.close({ id, isAnimated: false });
+    }
+    openedIds.length = 0;
   };
 
   openQaToolsPanel();
@@ -91,14 +144,17 @@ export function attachMultiOpenActiveSelectionHarness() {
     const platform = Capacitor.getPlatform();
     try {
       setStatus("Opening webview A", OPEN_URLS[0]);
-      const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
+      const first = await InAppBrowser.openWebView(buildOpenWebViewOptions(OPEN_URLS[0]));
       openedIds.push(first.id);
+      if (platform === "ios") {
+        await waitForBrowserPageLoaded(first.id, IOS_PAGE_LOAD_TIMEOUT_MS);
+      }
       setStatus("Open A ok", `id=${first.id}`);
 
       if (platform === "ios") {
         setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
         try {
-          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1] });
+          const second = await InAppBrowser.openWebView(buildOpenWebViewOptions(OPEN_URLS[1]));
           openedIds.push(second.id);
           const detail = `second visible open unexpectedly succeeded on iOS id=${second.id}`;
           setHarnessFailureBanner(detail, detail);
@@ -111,7 +167,6 @@ export function attachMultiOpenActiveSelectionHarness() {
             throw error;
           }
           harnessDetail = `${ISSUE_824_REFUSAL_TEXT}: ${detail}`;
-          setStatus(HARNESS_DONE_BANNER, harnessDetail);
           harnessSucceeded = true;
           console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
         }
@@ -119,12 +174,11 @@ export function attachMultiOpenActiveSelectionHarness() {
         for (let index = 1; index < OPEN_URLS.length; index += 1) {
           const label = String.fromCharCode(65 + index);
           setStatus(`Opening webview ${label}`, OPEN_URLS[index]);
-          const result = await InAppBrowser.openWebView({ url: OPEN_URLS[index] });
+          const result = await InAppBrowser.openWebView(buildOpenWebViewOptions(OPEN_URLS[index]));
           openedIds.push(result.id);
           setStatus(`Open ${label} ok`, `id=${result.id}`);
         }
         harnessDetail = `ids=${openedIds.join(",")}`;
-        setStatus(HARNESS_DONE_BANNER, harnessDetail);
         harnessSucceeded = true;
         console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, openedIds.join(","));
       }
@@ -135,17 +189,13 @@ export function attachMultiOpenActiveSelectionHarness() {
         failureBannerSet = true;
       }
     } finally {
-      for (const id of openedIds.reverse()) {
-        try {
-          await InAppBrowser.close({ id, isAnimated: false });
-        } catch (closeError) {
-          const detail = describePluginError(closeError);
-          if (harnessSucceeded) {
-            harnessSucceeded = false;
-          }
-          setHarnessFailureBanner(`close id=${id}: ${detail}`, detail);
-          failureBannerSet = true;
-        }
+      try {
+        await closeOpenedIds(openedIds);
+      } catch (closeError) {
+        const detail = describePluginError(closeError);
+        harnessSucceeded = false;
+        setHarnessFailureBanner(`close failed: ${detail}`, detail);
+        failureBannerSet = true;
       }
       if (harnessSucceeded) {
         setStatus(HARNESS_DONE_BANNER, harnessDetail);

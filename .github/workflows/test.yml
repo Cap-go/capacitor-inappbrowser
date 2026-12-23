@@ -340,6 +340,14 @@ jobs:
         run: |
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
           sh ./scripts/run-ios-maestro-multi-open-active-selection.sh
+      - name: Upload Maestro multi-open debug on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-ios-multi-open-debug
+          path: maestro-artifacts/maestro-debug
+          if-no-files-found: ignore
+          retention-days: 5
 
   maestro_ios_deep_link_prevented:
     needs: [build_ios]
