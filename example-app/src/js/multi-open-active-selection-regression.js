@@ -114,14 +114,13 @@ export function attachMultiOpenActiveSelectionHarness() {
           : await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
       openedIds.push(first.id);
       setStatus("Open A ok", `id=${first.id}`);
-      if (platform === "ios") {
-        void InAppBrowser.show({ id: first.id });
-      }
 
       if (platform === "ios") {
         setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
+        const secondPromise = InAppBrowser.openWebView({ url: OPEN_URLS[1] });
+        void InAppBrowser.show({ id: first.id });
         try {
-          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1] });
+          const second = await secondPromise;
           openedIds.push(second.id);
           const detail = `second visible open unexpectedly succeeded on iOS id=${second.id}`;
           setHarnessFailureBanner(detail, detail);

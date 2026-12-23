@@ -111,17 +111,10 @@ jobs:
       - name: Verify packed package in example app (iOS)
         shell: bash
         run: bash ./.github/scripts/verify-packed-example.sh ios
-      - name: Build iOS example app and presentation unit tests (parallel)
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "[build_ios] START parallel simulator builds at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          TS_PARALLEL="$(date +%s)"
-          bash ./scripts/build-ios-presentation-tests-for-ci.sh &
-          PRESENTATION_BUILD_PID=$!
-          bash ./scripts/build-ios-maestro-simulator-app-ci.sh
-          wait "$PRESENTATION_BUILD_PID"
-          echo "[build_ios] END parallel simulator builds duration=$(( $(date +%s) - TS_PARALLEL ))s"
+      - name: Build iOS example app for Maestro
+        run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
+      - name: Build iOS presentation unit tests for simulator
+        run: bash ./scripts/build-ios-presentation-tests-for-ci.sh
       - name: Upload iOS presentation test DerivedData
         uses: actions/upload-artifact@v4
         with:
