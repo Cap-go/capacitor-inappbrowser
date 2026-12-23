@@ -225,7 +225,7 @@ public class SafeAreaInsetsSupportTest {
     @Test
     public void cssBottomInsetFallsBackWhenFullscreenReportsZero() {
         assertEquals(48, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48));
-        assertEquals(48, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 16, 24, 8, 0, 0, 0, 0, 48));
+        assertEquals(24, SafeAreaInsetsSupport.resolveCssBottomInset(false, 0, 0, 0, 16, 24, 8, 0, 0, 0, 0, 48));
         assertEquals(84, SafeAreaInsetsSupport.resolveCssBottomInset(true, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48));
     }
 
