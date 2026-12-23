@@ -795,11 +795,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         return true
     }
 
-    private func isNavigationControllerPresented(_ navigationController: UINavigationController) -> Bool {
+    func isNavigationControllerPresented(_ navigationController: UINavigationController) -> Bool {
         navigationController.presentingViewController != nil || navigationController.view.window != nil
     }
 
-    private func confirmNavigationControllerPresentation(
+    func confirmNavigationControllerPresentation(
         navigationController: UINavigationController,
         attempt: Int,
         maxAttempts: Int,

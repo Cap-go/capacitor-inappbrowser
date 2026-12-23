@@ -107,6 +107,16 @@ jobs:
       - name: Build
         id: build_code
         run: bun run verify:ios
+      - name: Select iOS Simulator for plugin unit tests
+        run: |
+          IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
+          if [ -z "$IOS_SIMULATOR_UDID" ]; then
+            echo "No available iPhone simulator found" >&2
+            exit 1
+          fi
+          echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
+      - name: Run iOS presentation confirmation unit tests
+        run: bash ./scripts/run-ios-presentation-confirmation-tests-ci.sh
       - name: Verify packed package in example app (iOS)
         shell: bash
         run: bash ./.github/scripts/verify-packed-example.sh ios
