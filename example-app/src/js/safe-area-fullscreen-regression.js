@@ -94,6 +94,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
   };
 
   runButton.addEventListener("click", async () => {
+    readyBanner.textContent = "Maestro Ready";
     runButton.disabled = true;
     syncMaestroNativeRunning(true);
     setStatus("Safe area probe booting", "Opening blank fullscreen webview...");

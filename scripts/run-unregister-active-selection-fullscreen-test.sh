@@ -33,6 +33,7 @@ PLUGIN_BACKUP=""
 EXCLUDED_TEST_BACKUP=""
 EXCLUDED_TEST_FILES=(InAppBrowserPluginTests.swift)
 CREATED_SIM_UDID=""
+RESOLVED_DESTINATION=""
 
 restore_workspace() {
   if [[ -n "$CREATED_SIM_UDID" ]]; then
@@ -65,10 +66,12 @@ list_device_type_names() {
 
 latest_ios_runtime_identifier() {
   xcrun simctl list runtimes available | awk '/iOS/ {
-    identifier=$NF
-    gsub(/[()]/, "", identifier)
-    last=identifier
-  } END { print last }'
+    for (i = 1; i <= NF; i++) {
+      if ($i ~ /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-/) {
+        identifier=$i
+      }
+    }
+  } END { print identifier }'
 }
 
 existing_simulator_udid_for_name() {
@@ -97,11 +100,12 @@ resolve_destination() {
   if [[ -n "$dest_override" ]]; then
     if [[ "$dest_override" == id=* ]]; then
       local udid="${dest_override#id=}"
-      printf 'platform=iOS Simulator,id=%s\n' "$udid"
-      return
+      udid="${udid%"${udid##*[![:space:]]}"}"
+      RESOLVED_DESTINATION="platform=iOS Simulator,id=${udid}"
+      return 0
     fi
-    printf '%s\n' "$dest_override"
-    return
+    RESOLVED_DESTINATION="$dest_override"
+    return 0
   fi
 
   if [[ -n "$SIM_ARG" ]]; then
@@ -109,8 +113,8 @@ resolve_destination() {
     existing_udid="$(existing_simulator_udid_for_name "$SIM_ARG" || true)"
     if [[ -n "$existing_udid" ]]; then
       xcrun simctl boot "$existing_udid" 2>/dev/null || true
-      printf 'platform=iOS Simulator,id=%s\n' "$existing_udid"
-      return
+      RESOLVED_DESTINATION="platform=iOS Simulator,id=${existing_udid}"
+      return 0
     fi
     if ! devicetype="$(device_type_identifier_for_name "$SIM_ARG")"; then
       echo "No booted or available simulator named '$SIM_ARG' and no matching device type." >&2
@@ -128,44 +132,46 @@ resolve_destination() {
     CREATED_SIM_UDID="$udid"
     xcrun simctl boot "$udid" 2>/dev/null || true
     echo "Created simulator $sim_name ($udid) for device type $SIM_ARG" >&2
-    printf 'platform=iOS Simulator,id=%s\n' "$udid"
-    return
+    RESOLVED_DESTINATION="platform=iOS Simulator,id=${udid}"
+    return 0
   fi
 
   local udid
   udid="$(
     xcrun simctl list devices available | awk -F '[()]' '/^[[:space:]]+iPhone/ {
-      gsub(/^[[:space:]]+/, "", $1); print $2; exit
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
+      print $2
+      exit
     }'
   )"
   if [[ -z "$udid" ]]; then
     echo "No available iPhone simulator. Pass DEST=id=<udid> or a device type name." >&2
     exit 2
   fi
-  printf 'platform=iOS Simulator,id=%s\n' "$udid"
+  RESOLVED_DESTINATION="platform=iOS Simulator,id=${udid}"
 }
 
 run_xcodebuild_test() {
-  local destination swift_flags
-  destination="$(resolve_destination)"
+  local swift_flags
+  resolve_destination
   swift_flags=""
   if [[ "$MODE" == "main-plugin" ]]; then
     swift_flags="-D CAPGO_MAIN_PLUGIN_COMPARE"
   fi
   cd "$ROOT"
-  echo "=== xcodebuild test (mode=$MODE, destination=$destination) ==="
+  echo "=== xcodebuild test (mode=$MODE, destination=$RESOLVED_DESTINATION) ==="
   if [[ -n "$swift_flags" ]]; then
     xcodebuild test \
       -scheme "$SCHEME" \
-      -destination "$destination" \
+      -destination "$RESOLVED_DESTINATION" \
       -only-testing:"$TEST_FILTER" \
       -only-testing:"$TEST_FILTER_SECOND" \
       CODE_SIGNING_ALLOWED=NO \
-      "OTHER_SWIFT_FLAGS=$(inherited) $swift_flags"
+      "OTHER_SWIFT_FLAGS=\$(inherited) ${swift_flags}"
   else
     xcodebuild test \
       -scheme "$SCHEME" \
-      -destination "$destination" \
+      -destination "$RESOLVED_DESTINATION" \
       -only-testing:"$TEST_FILTER" \
       -only-testing:"$TEST_FILTER_SECOND" \
       CODE_SIGNING_ALLOWED=NO

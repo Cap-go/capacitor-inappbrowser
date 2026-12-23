@@ -93,12 +93,15 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    private func drainMainQueue() async {
-        let drained = expectation(description: "main queue drained")
-        DispatchQueue.main.async {
-            drained.fulfill()
+    private func drainMainQueue(iterations: Int = 1) async {
+        let passes = max(1, iterations)
+        for pass in 0 ..< passes {
+            let drained = expectation(description: "main queue drained \(pass)")
+            DispatchQueue.main.async {
+                drained.fulfill()
+            }
+            await fulfillment(of: [drained], timeout: 2)
         }
-        await fulfillment(of: [drained], timeout: 2)
     }
 
     private func logUnregisterActiveSelectionStep(_ message: String) {
@@ -159,18 +162,29 @@ final class BrowserFullscreenTests: XCTestCase {
                 logUnregisterActiveSelectionStep("emergency close \(id) ignored: \(String(describing: error))")
             }
         }
-        if plugin.webViewController != nil {
-            do {
-                _ = try await runUnregisterActiveSelectionStep("emergency close active") {
-                    try await self.call(plugin.close, options: ["isAnimated": false])
+        var attempts = 0
+        while plugin.webViewController != nil && attempts < 8 {
+            attempts += 1
+            if let activeId = plugin.webViewController?.instanceId {
+                do {
+                    _ = try await runUnregisterActiveSelectionStep("emergency close active \(activeId)") {
+                        try await self.call(plugin.close, options: ["id": activeId, "isAnimated": false])
+                    }
+                } catch {
+                    logUnregisterActiveSelectionStep("emergency close active \(activeId) ignored: \(String(describing: error))")
                 }
-            } catch {
-                logUnregisterActiveSelectionStep("emergency close active ignored: \(String(describing: error))")
+            } else {
+                do {
+                    _ = try await runUnregisterActiveSelectionStep("emergency close legacy active") {
+                        try await self.call(plugin.close, options: ["isAnimated": false])
+                    }
+                } catch {
+                    logUnregisterActiveSelectionStep("emergency close legacy active ignored: \(String(describing: error))")
+                }
             }
+            await drainMainQueue(iterations: 2)
         }
-        for _ in 0 ..< 3 {
-            await drainMainQueue()
-        }
+        await drainMainQueue(iterations: 3)
         logUnregisterActiveSelectionStep("END emergency teardown")
     }
 
@@ -749,10 +763,9 @@ final class BrowserFullscreenTests: XCTestCase {
             }
             openSettled.fulfill()
         }
-        await drainMainQueue()
+        await drainMainQueue(iterations: 1)
         let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
         _ = try await call(plugin.hide, options: ["id": webViewId])
-        await drainMainQueue()
         await fulfillment(of: [openSettled], timeout: 5)
         XCTAssertEqual(openedId, webViewId)
         _ = try await call(plugin.show, options: ["id": webViewId])
@@ -777,10 +790,9 @@ final class BrowserFullscreenTests: XCTestCase {
             }
             openSettled.fulfill()
         }
-        await drainMainQueue()
+        await drainMainQueue(iterations: 1)
         let webViewId = try XCTUnwrap(plugin.webViewController?.instanceId)
         _ = try await call(plugin.sendToBack, options: ["id": webViewId])
-        await drainMainQueue()
         let controller = try XCTUnwrap(plugin.webViewController)
         let navigation = try XCTUnwrap(plugin.navigationWebViewController)
         let hostWebView = try XCTUnwrap(harness.host.bridge?.webView)

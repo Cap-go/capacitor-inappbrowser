@@ -26,13 +26,15 @@ The example app QA panel includes **Run Multi-Open Active Selection (Maestro)**.
 
 1. From the repo root: `bun run build`
 2. `cd example-app && bun install --ignore-scripts && bun run build && bunx cap sync ios`
-3. Run the example app on a simulator, or: `maestro test .maestro/multi-open-active-selection-ios.yaml`
+3. Return to the repo root (`cd ..`), then run the example app on a simulator, or: `maestro test .maestro/multi-open-active-selection-ios.yaml`
 
-The top **Maestro Ready** banner and console lines prefixed with `[MultiOpenActiveSelection]` show `Multi-open ok` or `Multi-open refused`.
+On iOS the flow documents [issue #824](https://github.com/Cap-go/capacitor-inappbrowser/issues/824): the second visible `openWebView` is refused while the first browser stays presented. The **Maestro Ready** banner shows `Multi-open harness done` when that check finishes.
+
+CI runs this flow in the `iOS Maestro multi-open active selection` job via `scripts/run-ios-maestro-multi-open-active-selection.sh`.
 
 ### iOS unregister fullscreen XCTest (Mac)
 
-`scripts/run-unregister-active-selection-fullscreen-test.sh` runs two `BrowserFullscreenTests` cases via `xcodebuild` on an iOS Simulator. Pass a device type name (for example `iPhone Duo`) to create a simulator when no existing device matches, or set `DEST=id=<udid>`.
+`scripts/run-unregister-active-selection-fullscreen-test.sh` runs two `BrowserFullscreenTests` cases via `xcodebuild` on an iOS Simulator. Pass the mode and device type (for example `./scripts/run-unregister-active-selection-fullscreen-test.sh pr "iPhone Duo"`) to create a simulator when no existing device matches, or set `DEST=id=<udid>`.
 
 ### Run locally
 
