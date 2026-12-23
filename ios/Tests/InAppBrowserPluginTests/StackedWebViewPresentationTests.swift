@@ -87,6 +87,69 @@ final class StackedWebViewPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testOpenWebViewRejectsWhenUnmanagedModalBlocksPresenter() async throws {
+        let (host, window, plugin, directory) = try PluginIntegrationTestSupport.makeHostedPlugin()
+        defer {
+            window.isHidden = true
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let blocker = UIViewController()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            host.present(blocker, animated: false) { continuation.resume() }
+        }
+
+        do {
+            _ = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
+                "url": "https://blocked.example.test/",
+            ])
+            XCTFail("openWebView should reject when an unmanaged modal blocks presentation")
+        } catch {
+            XCTAssertTrue((error as NSError).localizedDescription.contains("Failed to present webview"))
+        }
+        XCTAssertNil(plugin.navigationWebViewController)
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            blocker.dismiss(animated: false) { continuation.resume() }
+        }
+    }
+
+    @MainActor
+    func testHideLowerStackedWebViewUnregistersUpperOnes() async throws {
+        let (_, window, plugin, directory) = try PluginIntegrationTestSupport.makeHostedPlugin()
+        defer {
+            window.isHidden = true
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let firstResult = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
+            "url": "https://lower.example.test/",
+        ])
+        let firstId = try XCTUnwrap(firstResult["id"] as? String)
+        let firstNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        plugin.webViewController?.capableWebView?.navigationDelegate = nil
+        await waitUntilPluginCondition {
+            firstNavigation.presentingViewController != nil && !firstNavigation.isBeingPresented
+        }
+
+        let secondResult = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
+            "url": "https://upper.example.test/",
+        ])
+        let secondId = try XCTUnwrap(secondResult["id"] as? String)
+        await waitUntilPluginCondition { plugin.navigationWebViewController != nil }
+
+        _ = try await PluginIntegrationTestSupport.call(plugin.hide, options: ["id": firstId])
+        XCTAssertNil(plugin.navigationWebViewController)
+
+        do {
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": secondId, "isAnimated": false])
+            XCTFail("Upper webview should already be torn down with hide(lower)")
+        } catch {
+            XCTAssertTrue((error as NSError).localizedDescription.contains("not initialized"))
+        }
+    }
+
+    @MainActor
     func testPresentViewRefusesWhenUnmanagedModalBlocksPresenter() async throws {
         let (host, window, plugin, directory) = try PluginIntegrationTestSupport.makeHostedPlugin()
         defer {

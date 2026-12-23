@@ -636,6 +636,10 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         return navigationWebViewController
     }
 
+    private func isManagedNavigationController(_ viewController: UIViewController) -> Bool {
+        navigationControllers.values.contains(where: { $0 === viewController })
+    }
+
     private func managedWebViewIdsPresented(from navigationController: UINavigationController) -> [String] {
         var ids: [String] = []
         var current: UIViewController? = navigationController.presentedViewController
@@ -647,6 +651,40 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             current = presented.presentedViewController
         }
         return ids
+    }
+
+    private func resolveManagedPresentationAnchor(from presenter: UIViewController) -> UIViewController? {
+        let bridgeRoot = self.bridge?.viewController
+        var anchor = presenter
+        if !isManagedNavigationController(anchor), anchor !== bridgeRoot {
+            return nil
+        }
+        while let child = anchor.presentedViewController {
+            guard isManagedNavigationController(child) else {
+                return nil
+            }
+            anchor = child
+        }
+        return anchor
+    }
+
+    private func tearDownManagedStackPresented(on navigationController: UINavigationController) {
+        for stackedId in managedWebViewIdsPresented(from: navigationController).reversed() {
+            guard let stackedController = webViewControllers[stackedId] else {
+                continue
+            }
+            let stackedUrl = stackedController.url?.absoluteString ?? ""
+            stackedController.cleanupWebView()
+            handleWebViewDidClose(id: stackedId, url: stackedUrl)
+        }
+    }
+
+    private func rollbackUnpresentedWebView(id: String?) {
+        guard let id, let controller = webViewControllers[id] else {
+            return
+        }
+        controller.cleanupWebView()
+        unregisterWebView(id: id)
     }
 
     private func notifyPopupWindowOpened(id: String, parentId: String?, url: String?, visible: Bool) {
@@ -736,10 +774,21 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             navigationController.modalPresentationStyle = .overFullScreen
             navigationController.modalTransitionStyle = .crossDissolve
 
-            let presenter = BlankTargetNavigationSupport.popupPresenter(
-                parentController: parentController,
-                bridgeViewController: self.bridge?.viewController
-            )
+            let presenter: UIViewController
+            if parentController.view.window != nil,
+               let parentNavigation = parentController.navigationController,
+               isManagedNavigationController(parentNavigation) {
+                presenter = parentNavigation
+            } else {
+                presenter = BlankTargetNavigationSupport.popupPresenter(
+                    parentController: parentController,
+                    bridgeViewController: self.bridge?.viewController
+                )
+            }
+            guard resolveManagedPresentationAnchor(from: presenter) != nil else {
+                unregisterWebView(id: popupId)
+                return nil
+            }
             presentNavigationControllerSafely(navigationController, from: presenter, animated: true) { [weak self] presented in
                 if !presented {
                     self?.unregisterWebView(id: popupId)
@@ -762,44 +811,52 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         return popupWebView
     }
 
+    @discardableResult
     private func presentNavigationControllerSafely(
         _ navigationController: UINavigationController,
         from presenter: UIViewController?,
         animated: Bool,
         completion: ((Bool) -> Void)? = nil
-    ) {
+    ) -> Bool {
         guard let presenter else {
             completion?(false)
-            return
+            return false
         }
+
+        var presentedSynchronously = false
+        var presentationSucceeded = false
 
         let presentBlock = {
             if navigationController.presentingViewController != nil {
+                presentationSucceeded = true
                 completion?(true)
                 return
             }
 
-            var anchor = presenter
-            while let child = anchor.presentedViewController {
-                guard self.navigationControllers.values.contains(where: { $0 === child }) else {
-                    print("[InAppBrowser] Cannot present webview; another view is already presented")
-                    completion?(false)
-                    return
-                }
-                anchor = child
+            guard let anchor = self.resolveManagedPresentationAnchor(from: presenter) else {
+                print("[InAppBrowser] Cannot present webview; another view is already presented")
+                presentationSucceeded = false
+                completion?(false)
+                return
             }
             anchor.present(navigationController, animated: animated) {
                 completion?(true)
             }
+            presentationSucceeded = true
         }
 
         if Thread.isMainThread,
            !presenter.isBeingPresented,
            !presenter.isBeingDismissed {
             presentBlock()
+            presentedSynchronously = true
         } else {
             DispatchQueue.main.async(execute: presentBlock)
         }
+        if presentedSynchronously {
+            return presentationSucceeded
+        }
+        return true
     }
 
     private func resolveWebViewController(for id: String?) -> WKWebViewController? {
@@ -895,7 +952,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         dismissActiveKeyboard()
         let presenter = self.bridge?.viewController
-        presentNavigationControllerSafely(navigationController, from: presenter, animated: isAnimated) { presented in
+        let presentedNow = presentNavigationControllerSafely(navigationController, from: presenter, animated: isAnimated) { presented in
             if presented {
                 if let resolvedId,
                    let controller = self.webViewControllers[resolvedId],
@@ -905,12 +962,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     self.setActiveWebView(id: resolvedId, webView: controller, navigationController: navigationController)
                 }
             } else {
-                // openWebView already resolves with the webView id on success.
-                // Resolving here caused a double-resolve (empty, then with id). See #631.
+                self.rollbackUnpresentedWebView(id: resolvedId)
                 self.currentPluginCall?.reject("Failed to present webview")
             }
         }
-        return true
+        return presentedNow
     }
 
     private func storeSubviewBackgrounds(from view: UIView) {
@@ -2070,6 +2126,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     call?.reject("Failed to get active window for hidden webview")
                     return
                 }
+                if let navigationController {
+                    self.tearDownManagedStackPresented(on: navigationController)
+                }
                 self.dismissNavigationControllerIfPresented(navigationController)
             } else {
                 webViewController.toolbarHideInProgress = false
@@ -2156,6 +2215,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
             let transparentBackground = call.getBool("transparentBackground", true)
             webViewController.setBrowserFullscreen(false)
+            self.tearDownManagedStackPresented(on: navigationController)
             self.dismissNavigationControllerIfPresented(navigationController) {
                 webViewController.isLayeredBehind = true
                 webViewController.transparentHostBackground = transparentBackground
@@ -2724,22 +2784,24 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                let webViewController = self.webViewControllers[targetId],
                let navigationController = self.navigationControllers[targetId] {
                 let stackedIds = self.managedWebViewIdsPresented(from: navigationController)
-                for stackedId in stackedIds.reversed() {
-                    guard let stackedController = self.webViewControllers[stackedId] else {
-                        continue
-                    }
-                    let stackedUrl = stackedController.url?.absoluteString ?? ""
-                    stackedController.cleanupWebView()
-                    self.handleWebViewDidClose(id: stackedId, url: stackedUrl)
-                }
-                let currentUrl = webViewController.url?.absoluteString ?? ""
+                let idsToClose = stackedIds + [targetId]
                 let wasPresented = navigationController.presentingViewController != nil
-                webViewController.cleanupWebView()
-                self.handleWebViewDidClose(id: targetId, url: currentUrl)
-                if wasPresented {
-                    navigationController.dismiss(animated: isAnimated, completion: nil)
+                let finishClose = {
+                    for id in idsToClose {
+                        guard let controller = self.webViewControllers[id] else {
+                            continue
+                        }
+                        let url = controller.url?.absoluteString ?? ""
+                        controller.cleanupWebView()
+                        self.handleWebViewDidClose(id: id, url: url)
+                    }
+                    call.resolve()
                 }
-                call.resolve()
+                if wasPresented {
+                    navigationController.dismiss(animated: isAnimated, completion: finishClose)
+                } else {
+                    finishClose()
+                }
                 return
             }
 
