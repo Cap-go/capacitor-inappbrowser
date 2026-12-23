@@ -239,6 +239,19 @@ export function attachDeepLinkPreventedRegressionHarness() {
       setStatus(EVENT_OK_STATUS, successDetails);
     };
 
+    const closeOpenWebView = async () => {
+      if (!webViewId) {
+        return;
+      }
+      const id = webViewId;
+      try {
+        await InAppBrowser.close({ id });
+        webViewId = null;
+      } catch {
+        // keep webViewId so finally can retry close after a rejected native cleanup
+      }
+    };
+
     const workPromise = work();
     try {
       await Promise.race([workPromise, timeoutPromise]);
@@ -248,20 +261,14 @@ export function attachDeepLinkPreventedRegressionHarness() {
         setStatus("Deep link prevented regression failed", message);
       }
       activeRegressionGeneration++;
-      if (webViewId) {
-        await InAppBrowser.close({ id: webViewId }).catch(() => {});
-        webViewId = null;
-      }
+      await closeOpenWebView();
       throw error;
     } finally {
       if (timeoutId !== null) {
         globalThis.clearTimeout(timeoutId);
       }
       await workPromise.catch(() => {});
-      if (webViewId) {
-        await InAppBrowser.close({ id: webViewId }).catch(() => {});
-        webViewId = null;
-      }
+      await closeOpenWebView();
       if (deepLinkListener) {
         await deepLinkListener.remove().catch(() => {});
       }
