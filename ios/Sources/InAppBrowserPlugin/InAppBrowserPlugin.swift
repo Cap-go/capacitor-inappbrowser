@@ -799,8 +799,10 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         navigationController.presentingViewController != nil || navigationController.view.window != nil
     }
 
+    private static let navigationPresentationConfirmationTimeout: TimeInterval = 10
+
     /// Resolves a deferred immediate `openWebView` once the presented navigation UI is on-screen.
-    /// Backup when modal transition completion and polling do not run (e.g. main-queue pressure in hosted apps).
+    /// Backup when modal `present` completion does not run (e.g. main-queue pressure in hosted apps).
     func resolvePendingOpenWebViewPresentationIfNeeded(webViewId: String) {
         DispatchQueue.main.async {
             guard self.pendingOpenWebViewCallsById[webViewId] != nil,
@@ -812,33 +814,19 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    func confirmNavigationControllerPresentation(
+    /// Test-only: registers navigation + pending immediate `openWebView` without presenting.
+    internal func installDeferredOpenCallForTesting(
+        webViewId: String,
+        webView: WKWebViewController,
         navigationController: UINavigationController,
-        attempt: Int,
-        maxAttempts: Int,
-        finishPresent: @escaping (Bool) -> Void,
-        didFinishPresent: @escaping () -> Bool
+        call: CAPPluginCall
     ) {
-        guard !didFinishPresent() else {
-            return
-        }
-        if isNavigationControllerPresented(navigationController) {
-            finishPresent(true)
-            return
-        }
-        guard attempt < maxAttempts else {
-            finishPresent(false)
-            return
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            self.confirmNavigationControllerPresentation(
-                navigationController: navigationController,
-                attempt: attempt + 1,
-                maxAttempts: maxAttempts,
-                finishPresent: finishPresent,
-                didFinishPresent: didFinishPresent
-            )
-        }
+        registerWebView(id: webViewId, webView: webView, navigationController: navigationController)
+        pendingOpenWebViewCallsById[webViewId] = call
+    }
+
+    internal func hasDeferredOpenCallForTesting(webViewId: String) -> Bool {
+        pendingOpenWebViewCallsById[webViewId] != nil
     }
 
     private func presentNavigationControllerSafely(
@@ -888,13 +876,12 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     finishPresent(true)
                 }
             }
-            self.confirmNavigationControllerPresentation(
-                navigationController: navigationController,
-                attempt: 0,
-                maxAttempts: 200,
-                finishPresent: finishPresent,
-                didFinishPresent: { didFinishPresent }
-            )
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.navigationPresentationConfirmationTimeout) {
+                if didFinishPresent {
+                    return
+                }
+                finishPresent(false)
+            }
         }
 
         let shouldDeferToNextRunLoop = webViewId != nil

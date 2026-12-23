@@ -38,7 +38,7 @@ final class FailSecondPresentPlugin: CapgoInAppBrowserPlugin {
 }
 
 final class BrowserFullscreenTests: XCTestCase {
-    /// Must exceed `confirmNavigationControllerPresentation` production bound (200 × 0.05s).
+    /// Must exceed navigation presentation confirmation timeout (10s) used by deferred immediate opens.
     private static let pluginCallTimeout: TimeInterval = 12
 
     private class BridgeHost: CAPBridgeViewController {
@@ -260,13 +260,6 @@ final class BrowserFullscreenTests: XCTestCase {
         }
         method(pluginCall)
         await fulfillment(of: [expectation], timeout: Self.pluginCallTimeout)
-        guard expectation.isFulfilled else {
-            throw NSError(
-                domain: "FullscreenTests",
-                code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "Plugin call timed out after \(Self.pluginCallTimeout)s"]
-            )
-        }
         if let pluginError {
             throw pluginError
         }
@@ -881,6 +874,17 @@ final class BrowserFullscreenTests: XCTestCase {
         try assertUnregisterActiveSelectionStep("assert nil webViewController after close idB") {
             XCTAssertNil(plugin.webViewController)
         }
+    }
+
+    @MainActor
+    func testHttpsImmediateOpenResolvesWhenNavigationIsPresented() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let result = try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
+        let id = try XCTUnwrap(result["id"] as? String)
+        let navigation = try XCTUnwrap(plugin.navigationControllers[id])
+        XCTAssertTrue(plugin.isNavigationControllerPresented(navigation))
     }
 
     @MainActor

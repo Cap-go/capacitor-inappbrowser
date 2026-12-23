@@ -1,3 +1,4 @@
+import Capacitor
 import UIKit
 import XCTest
 @testable import InappbrowserPlugin
@@ -10,6 +11,52 @@ final class PresentationConfirmationSupportTests: XCTestCase {
             drained.fulfill()
         }
         await fulfillment(of: [drained], timeout: 2)
+    }
+
+    @MainActor
+    private func makeHostedNavigationFixture() -> (window: UIWindow, host: UIViewController, plugin: CapgoInAppBrowserPlugin) {
+        let plugin = CapgoInAppBrowserPlugin()
+        let host = UIViewController()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window.windowScene = scene
+        }
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.loadViewIfNeeded()
+        return (window, host, plugin)
+    }
+
+    @MainActor
+    private func makeDeferredOpenFixture(
+        plugin: CapgoInAppBrowserPlugin,
+        resolveCount: @escaping () -> Void
+    ) -> (webViewId: String, webView: WKWebViewController, navigation: UINavigationController, call: CAPPluginCall) {
+        let webView = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+        webView.capBrowserPlugin = plugin
+        let webViewId = webView.instanceId
+        let navigation = UINavigationController(rootViewController: webView)
+        guard let call = CAPPluginCall(
+            callbackId: "deferred-open-test",
+            methodName: "openWebView",
+            options: [:],
+            success: { _, _ in
+                resolveCount()
+            },
+            error: { error in
+                XCTFail("Unexpected reject: \(error?.message ?? "unknown")")
+            }
+        ) else {
+            XCTFail("CAPPluginCall init failed")
+            fatalError()
+        }
+        plugin.installDeferredOpenCallForTesting(
+            webViewId: webViewId,
+            webView: webView,
+            navigationController: navigation,
+            call: call
+        )
+        return (webViewId, webView, navigation, call)
     }
 
     @MainActor
@@ -52,82 +99,61 @@ final class PresentationConfirmationSupportTests: XCTestCase {
     }
 
     @MainActor
-    func testConfirmNavigationControllerPresentationFinishesTrueOnceAttached() async throws {
-        let plugin = CapgoInAppBrowserPlugin()
-        let host = UIViewController()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
+    func testResolvePendingOpenWebViewPresentationIfNeededResolvesOnceWhenPresented() async throws {
+        let (window, host, plugin) = makeHostedNavigationFixture()
+        var resolveCount = 0
+        let (webViewId, _, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {
+            resolveCount += 1
         }
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.loadViewIfNeeded()
 
-        let navigationController = UINavigationController(rootViewController: UIViewController())
-        host.present(navigationController, animated: false)
+        host.present(navigation, animated: false)
         await drainMainQueuePass()
 
-        var finishValues: [Bool] = []
-        plugin.confirmNavigationControllerPresentation(
-            navigationController: navigationController,
-            attempt: 0,
-            maxAttempts: 200,
-            finishPresent: { presented in
-                finishValues.append(presented)
-            },
-            didFinishPresent: { false }
-        )
+        plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+        await drainMainQueuePass()
+        XCTAssertEqual(resolveCount, 1)
+        XCTAssertFalse(plugin.hasDeferredOpenCallForTesting(webViewId: webViewId))
 
-        XCTAssertEqual(finishValues, [true])
+        plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+        await drainMainQueuePass()
+        XCTAssertEqual(resolveCount, 1)
 
         window.isHidden = true
     }
 
     @MainActor
-    func testConfirmNavigationControllerPresentationFinishesFalseAfterMaxAttempts() async throws {
-        let plugin = CapgoInAppBrowserPlugin()
-        let navigationController = UINavigationController(rootViewController: UIViewController())
+    func testResolvePendingOpenWebViewPresentationIfNeededLeavesPendingWhenNotPresented() async throws {
+        let (window, _, plugin) = makeHostedNavigationFixture()
+        var resolveCount = 0
+        let (webViewId, _, _, _) = makeDeferredOpenFixture(plugin: plugin) {
+            resolveCount += 1
+        }
 
-        var finishValues: [Bool] = []
-        let failed = expectation(description: "presentation confirmation timed out")
-        plugin.confirmNavigationControllerPresentation(
-            navigationController: navigationController,
-            attempt: 0,
-            maxAttempts: 2,
-            finishPresent: { presented in
-                finishValues.append(presented)
-                failed.fulfill()
-            },
-            didFinishPresent: { false }
-        )
+        plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+        await drainMainQueuePass()
+        XCTAssertEqual(resolveCount, 0)
+        XCTAssertTrue(plugin.hasDeferredOpenCallForTesting(webViewId: webViewId))
 
-        await fulfillment(of: [failed], timeout: 1)
-
-        XCTAssertEqual(finishValues, [false])
+        window.isHidden = true
     }
 
     @MainActor
-    func testResolvePendingOpenWebViewPresentationIfNeededIgnoresUnknownId() {
-        let plugin = CapgoInAppBrowserPlugin()
-        plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: "not-registered")
-    }
+    func testViewDidAppearResolvesDeferredOpenWhenNavigationIsPresented() async throws {
+        let (window, host, plugin) = makeHostedNavigationFixture()
+        var resolveCount = 0
+        let (webViewId, webView, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {
+            resolveCount += 1
+        }
 
-    @MainActor
-    func testConfirmNavigationControllerPresentationSkipsWhenDidFinishPresentAlreadyTrue() throws {
-        let plugin = CapgoInAppBrowserPlugin()
-        let navigationController = UINavigationController(rootViewController: UIViewController())
+        host.present(navigation, animated: false)
+        await drainMainQueuePass()
+        webView.viewDidAppear(false)
+        await drainMainQueuePass()
 
-        var finishCount = 0
-        plugin.confirmNavigationControllerPresentation(
-            navigationController: navigationController,
-            attempt: 0,
-            maxAttempts: 200,
-            finishPresent: { _ in
-                finishCount += 1
-            },
-            didFinishPresent: { true }
-        )
+        XCTAssertEqual(resolveCount, 1)
+        XCTAssertFalse(plugin.hasDeferredOpenCallForTesting(webViewId: webViewId))
+        XCTAssertEqual(webViewId, webView.instanceId)
 
-        XCTAssertEqual(finishCount, 0)
+        window.isHidden = true
     }
 }
