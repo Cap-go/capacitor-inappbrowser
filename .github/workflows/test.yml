@@ -283,7 +283,7 @@ jobs:
         run: bash ./scripts/prepare-maestro-visual-regression.sh ios
       - name: Run Maestro visual regression (iOS)
         run: |
-          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=1
+          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=true
           sh ./scripts/run-maestro-visual-regression.sh ios
       - name: Upload Maestro visual regression artifacts
         if: always()
@@ -330,5 +330,5 @@ jobs:
         run: bash ./scripts/install-ios-maestro-example-app-ci.sh
       - name: Run Maestro deep link prevented (iOS)
         run: |
-          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=1
+          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=true
           sh ./scripts/run-ios-maestro-deep-link-prevented.sh

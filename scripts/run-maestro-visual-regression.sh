@@ -80,12 +80,14 @@ print_timeline() {
 run_flow() {
   set +e
   debug_args=""
+  maestro_no_reinstall=""
   if [ "$platform" = "ios" ]; then
     rm -rf "$debug_dir"
     debug_args="--debug-output $debug_dir"
+    maestro_no_reinstall="$(maestro_test_args)"
   fi
   # shellcheck disable=SC2086
-  maestro_cmd test $(maestro_test_args) $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  maestro_cmd test $maestro_no_reinstall $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   print_timeline

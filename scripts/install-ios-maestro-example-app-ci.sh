@@ -59,7 +59,7 @@ early_boot_mark="/tmp/maestro-ios-early-boot-${IOS_SIMULATOR_UDID}"
 if [ -f "$early_boot_mark" ]; then
   log_phase "simctl boot (already started)"
 else
-  xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
+  bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
   log_phase "simctl boot"
 fi
 if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1; then
@@ -69,16 +69,29 @@ fi
 grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"
 
-script_dir="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "$script_dir/prewarm-maestro-ios-driver-ci.sh" &
 prewarm_pid=$!
 
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
 log_phase "simctl install"
 
-if kill -0 "$prewarm_pid" 2>/dev/null; then
-  if ! perl -e 'alarm shift; $p = shift; wait $p if $p > 0' 15 "$prewarm_pid" 2>/dev/null; then
-    echo "[timing] driver prewarm still running 15s after install; continuing without blocking Maestro test"
+prewarm_wait_sec=120
+prewarm_deadline=$(( $(date +%s) + prewarm_wait_sec ))
+while kill -0 "$prewarm_pid" 2>/dev/null; do
+  if [ "$(date +%s)" -ge "$prewarm_deadline" ]; then
+    echo "[timing] driver prewarm still running ${prewarm_wait_sec}s after install; continuing to Maestro test" >&2
+    break
+  fi
+  sleep 1
+done
+if ! kill -0 "$prewarm_pid" 2>/dev/null; then
+  set +e
+  wait "$prewarm_pid"
+  prewarm_status=$?
+  set -e
+  if [ "$prewarm_status" -ne 0 ]; then
+    echo "[timing] driver prewarm exited $prewarm_status (Maestro test may reinstall driver)" >&2
   fi
 fi
 

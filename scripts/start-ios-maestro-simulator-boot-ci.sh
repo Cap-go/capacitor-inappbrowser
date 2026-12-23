@@ -13,6 +13,6 @@ if [ -f "$mark" ]; then
   exit 0
 fi
 
-xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
+bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
 : >"$mark"
 echo "Started early simulator boot for $IOS_SIMULATOR_UDID"

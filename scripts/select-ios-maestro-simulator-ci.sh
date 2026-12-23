@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Pick an available iPhone simulator and export IOS_SIMULATOR_UDID to GITHUB_ENV.
+# Matches main CI: first available iPhone in `simctl list` order (visual baseline is Pro-class).
 set -euo pipefail
 
 if [ -z "${GITHUB_ENV:-}" ]; then
@@ -7,34 +8,20 @@ if [ -z "${GITHUB_ENV:-}" ]; then
   exit 1
 fi
 
-udid="$(
-  xcrun simctl list devices available | awk '
-    function device_uuid(line) {
-      if (match(line, /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)) {
-        return substr(line, RSTART, RLENGTH)
-      }
-      return ""
-    }
-    /iPhone SE \(3rd generation\)/ {
-      u = device_uuid($0)
-      if (u != "") se = u
-    }
-    /iPhone 16 \(/ && $0 !~ /Pro|Plus/ {
-      u = device_uuid($0)
-      if (u != "" && i16 == "") i16 = u
-    }
+selection="$(
+  xcrun simctl list devices available | awk -F '[()]' '
     /iPhone/ {
-      u = device_uuid($0)
-      if (u != "" && any == "") any = u
-    }
-    END {
-      if (se != "") { print se; exit }
-      if (i16 != "") { print i16; exit }
-      if (any != "") { print any; exit }
-      exit 1
+      name = $1
+      sub(/^[[:space:]]+/, "", name)
+      print name
+      print $2
+      exit
     }
   '
 )"
+
+device_name="$(printf '%s\n' "$selection" | sed -n '1p')"
+udid="$(printf '%s\n' "$selection" | sed -n '2p')"
 
 if [ -z "$udid" ]; then
   echo "No available iPhone simulator found"
@@ -42,4 +29,4 @@ if [ -z "$udid" ]; then
 fi
 
 echo "IOS_SIMULATOR_UDID=$udid" >>"$GITHUB_ENV"
-echo "Selected iOS simulator UDID $udid"
+echo "Selected iOS simulator ${device_name} UDID $udid"
