@@ -19,7 +19,8 @@ const OPEN_URLS = [
 ];
 
 const HARNESS_DONE_BANNER = "Multi-open harness done";
-const ISSUE_824_DETAIL = "issue 824: second visible open refused";
+const ISSUE_824_REFUSAL_TEXT = "Failed to present webview";
+const HARNESS_FAIL_BANNER_PREFIX = "Multi-open failed:";
 
 export function attachMultiOpenActiveSelectionHarness() {
   if (harnessState.attached) {
@@ -44,6 +45,33 @@ export function attachMultiOpenActiveSelectionHarness() {
     syncMaestroNativeStatus(text, detailText);
   };
 
+  const describePluginError = (error) => {
+    if (error == null) {
+      return "unknown error";
+    }
+    if (typeof error === "string") {
+      return error;
+    }
+    if (error instanceof Error) {
+      const extra = error.code ? `code=${error.code}` : "";
+      return [error.message, extra].filter(Boolean).join(" ");
+    }
+    try {
+      return JSON.stringify(error);
+    } catch (_jsonError) {
+      return String(error);
+    }
+  };
+
+  const isIssue824Refusal = (error) => describePluginError(error).includes(ISSUE_824_REFUSAL_TEXT);
+
+  const setHarnessFailureBanner = (summary, detailText = "") => {
+    const headline = `${HARNESS_FAIL_BANNER_PREFIX} ${summary}`.slice(0, 160);
+    readyBanner.textContent = headline;
+    setStatus("Multi-open harness failed", detailText || summary);
+    console.log("[MultiOpenActiveSelection]", headline, detailText || summary);
+  };
+
   openQaToolsPanel();
   runButton.disabled = false;
   setStatus("Not started");
@@ -59,6 +87,7 @@ export function attachMultiOpenActiveSelectionHarness() {
     const openedIds = [];
     let harnessSucceeded = false;
     let harnessDetail = "";
+    let failureBannerSet = false;
     const platform = Capacitor.getPlatform();
     try {
       setStatus("Opening webview A", OPEN_URLS[0]);
@@ -69,23 +98,22 @@ export function attachMultiOpenActiveSelectionHarness() {
       if (platform === "ios") {
         setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
         try {
-          const secondOpenPromise = InAppBrowser.openWebView({ url: OPEN_URLS[1] });
-          const second = await Promise.race([
-            secondOpenPromise,
-            new Promise((_resolve, reject) => {
-              globalThis.setTimeout(() => {
-                reject(new Error("second visible open timed out while first is presented"));
-              }, 45_000);
-            }),
-          ]);
+          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1] });
           openedIds.push(second.id);
-          setStatus("Multi-open harness failed", "second visible open unexpectedly succeeded on iOS");
+          const detail = `second visible open unexpectedly succeeded on iOS id=${second.id}`;
+          setHarnessFailureBanner(detail, detail);
+          failureBannerSet = true;
         } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          harnessDetail = `${ISSUE_824_DETAIL}: ${detail}`;
+          const detail = describePluginError(error);
+          if (!isIssue824Refusal(error)) {
+            setHarnessFailureBanner(detail, detail);
+            failureBannerSet = true;
+            throw error;
+          }
+          harnessDetail = `${ISSUE_824_REFUSAL_TEXT}: ${detail}`;
           setStatus(HARNESS_DONE_BANNER, harnessDetail);
           harnessSucceeded = true;
-          console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, ISSUE_824_DETAIL, detail);
+          console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
         }
       } else {
         for (let index = 1; index < OPEN_URLS.length; index += 1) {
@@ -101,22 +129,29 @@ export function attachMultiOpenActiveSelectionHarness() {
         console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, openedIds.join(","));
       }
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      setStatus("Multi-open harness failed", detail);
-      console.log("[MultiOpenActiveSelection] Multi-open harness failed", detail);
+      const detail = describePluginError(error);
+      if (!failureBannerSet) {
+        setHarnessFailureBanner(detail, detail);
+        failureBannerSet = true;
+      }
     } finally {
       for (const id of openedIds.reverse()) {
         try {
           await InAppBrowser.close({ id, isAnimated: false });
-        } catch (_error) {
-          // ignore cleanup errors
+        } catch (closeError) {
+          const detail = describePluginError(closeError);
+          if (harnessSucceeded) {
+            harnessSucceeded = false;
+          }
+          setHarnessFailureBanner(`close id=${id}: ${detail}`, detail);
+          failureBannerSet = true;
         }
       }
       if (harnessSucceeded) {
         setStatus(HARNESS_DONE_BANNER, harnessDetail);
         readyBanner.textContent = HARNESS_DONE_BANNER;
-      } else {
-        readyBanner.textContent = "Maestro Ready";
+      } else if (!failureBannerSet) {
+        setHarnessFailureBanner("harness ended without success", details.textContent);
       }
       runButton.disabled = false;
       syncMaestroNativeRunning(false);
