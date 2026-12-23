@@ -35,12 +35,6 @@ enum PluginIntegrationTestSupport {
     }
 
     @MainActor
-    static func waitUntil(timeout: TimeInterval = 5, _ predicate: @escaping () -> Bool) async {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in predicate() }, object: nil)
-        await fulfillment(of: [expectation], timeout: timeout)
-    }
-
-    @MainActor
     static func makeHostedPlugin() throws -> (BridgeHost, UIWindow, CapgoInAppBrowserPlugin, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -55,5 +49,13 @@ enum PluginIntegrationTestSupport {
         let plugin = CapgoInAppBrowserPlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
         return (host, window, plugin, directory)
+    }
+}
+
+extension XCTestCase {
+    @MainActor
+    func waitUntilPluginCondition(timeout: TimeInterval = 5, _ predicate: @escaping () -> Bool) async {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in predicate() }, object: nil)
+        await fulfillment(of: [expectation], timeout: timeout)
     }
 }

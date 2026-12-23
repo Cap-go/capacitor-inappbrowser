@@ -636,6 +636,19 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         return navigationWebViewController
     }
 
+    private func managedWebViewIdsPresented(from navigationController: UINavigationController) -> [String] {
+        var ids: [String] = []
+        var current: UIViewController? = navigationController.presentedViewController
+        while let presented = current {
+            guard let id = navigationControllers.first(where: { $0.value === presented })?.key else {
+                break
+            }
+            ids.append(id)
+            current = presented.presentedViewController
+        }
+        return ids
+    }
+
     private func notifyPopupWindowOpened(id: String, parentId: String?, url: String?, visible: Bool) {
         var event: [String: Any] = [
             "id": id,
@@ -2710,6 +2723,15 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             if let targetId,
                let webViewController = self.webViewControllers[targetId],
                let navigationController = self.navigationControllers[targetId] {
+                let stackedIds = self.managedWebViewIdsPresented(from: navigationController)
+                for stackedId in stackedIds.reversed() {
+                    guard let stackedController = self.webViewControllers[stackedId] else {
+                        continue
+                    }
+                    let stackedUrl = stackedController.url?.absoluteString ?? ""
+                    stackedController.cleanupWebView()
+                    self.handleWebViewDidClose(id: stackedId, url: stackedUrl)
+                }
                 let currentUrl = webViewController.url?.absoluteString ?? ""
                 let wasPresented = navigationController.presentingViewController != nil
                 webViewController.cleanupWebView()
