@@ -1010,39 +1010,6 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         return true
     }
 
-    /// Reject before main-queue presentation work so the host bridge still receives the failure (#824).
-    private func shouldRefuseImmediateVisibleOpenWhileAnotherBrowserIsActive(
-        hidden: Bool,
-        toBack: Bool,
-        presentAfterPageLoad: Bool,
-        width: Float?,
-        height: Float?
-    ) -> Bool {
-        guard requiresPresentationConfirmationForImmediateOpen(
-            hidden: hidden,
-            toBack: toBack,
-            presentAfterPageLoad: presentAfterPageLoad,
-            width: width,
-            height: height
-        ) else {
-            return false
-        }
-        let inspect: () -> Bool = {
-            if !self.webViewControllers.isEmpty {
-                return true
-            }
-            guard let root = self.bridge?.viewController else {
-                return false
-            }
-            let top = BlankTargetNavigationSupport.topPresenter(from: root)
-            return top.presentedViewController != nil
-        }
-        if Thread.isMainThread {
-            return inspect()
-        }
-        return DispatchQueue.main.sync(execute: inspect)
-    }
-
     private func rejectOpenWebViewCallIfNeeded(_ message: String, originatingWebViewId: String?) {
         if let originatingWebViewId,
            pendingOpenWebViewCallsById[originatingWebViewId] != nil {
@@ -1834,20 +1801,6 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         // Validate dimension parameters
         if width != nil && height == nil {
             call.reject("Height must be specified when width is provided")
-            return
-        }
-
-        if self.shouldRefuseImmediateVisibleOpenWhileAnotherBrowserIsActive(
-            hidden: hidden,
-            toBack: toBack,
-            presentAfterPageLoad: presentAfterPageLoad,
-            width: width,
-            height: height
-        ) {
-            call.reject("Failed to present webview")
-            if self.currentPluginCall === call {
-                self.currentPluginCall = nil
-            }
             return
         }
 
