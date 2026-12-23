@@ -101,10 +101,16 @@ enum ScriptMessageHandlerSupport {
         "capgoProxyBridge"
     ]
 
-    static func removeAll(from userContentController: WKUserContentController) {
-        for name in allNames {
+    static func removeAll(from userContentController: WKUserContentController, extraNames: [String] = []) {
+        for name in allNames + extraNames {
             userContentController.removeScriptMessageHandler(forName: name)
         }
+    }
+
+    /// The extra names a page may post to, without the built-in ones (adding a name twice throws) or repeats.
+    static func extraNames(_ names: [String]) -> [String] {
+        var seen = Set(allNames)
+        return names.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 }
 
@@ -1677,6 +1683,9 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     open var showArrowAsClose = false
     /// Text for the close button in place of its icon, when set and not empty.
     open var closeButtonText: String?
+    /// Further `window.webkit.messageHandlers` names that deliver what a page posts as `messageFromWebview`,
+    /// as `messageHandler` (behind `window.mobileApp.postMessage`) does.
+    open var extraMessageHandlerNames: [String] = []
     open var documentStartUserScripts: [String] = []
     open var preShowScript: String?
     open var preShowScriptInjectionTime: String = "pageLoad" // "documentStart" or "pageLoad"
@@ -2322,7 +2331,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
              "blobDownloadRejectAck", "takeScreenshot", "magicPrint", "capgoProxyBridge":
             return true
         default:
-            return false
+            return ScriptMessageHandlerSupport.extraNames(extraMessageHandlerNames).contains(name)
         }
     }
 
@@ -2337,7 +2346,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             }
             return
         }
-        if message.name == "messageHandler" {
+        if message.name == "messageHandler" || ScriptMessageHandlerSupport.extraNames(extraMessageHandlerNames).contains(message.name) {
             if let messageBody = message.body as? [String: Any] {
                 print("Received message from JavaScript:", messageBody)
                 emit("messageFromWebview", data: messageBody)
@@ -2608,7 +2617,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         )
         let userContentController = webConfiguration.userContentController
         userContentController.removeAllUserScripts()
-        ScriptMessageHandlerSupport.removeAll(from: userContentController)
+        ScriptMessageHandlerSupport.removeAll(from: userContentController, extraNames: extraMessageHandlerNames)
 
         if proxyRequests || proxySchemeHandler != nil, let handler = proxySchemeHandler {
             let registered = WKWebView.enableCustomSchemeHandling(for: ["https", "http"])
@@ -2644,6 +2653,9 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         let weakHandler = WeakScriptMessageHandler(self)
         if !javascriptBridgeOriginPolicy.isDisabled {
             userContentController.add(weakHandler, name: "messageHandler")
+            for name in ScriptMessageHandlerSupport.extraNames(extraMessageHandlerNames) {
+                userContentController.add(weakHandler, name: name)
+            }
             userContentController.add(weakHandler, name: "close")
             userContentController.add(weakHandler, name: "hide")
             userContentController.add(weakHandler, name: "show")
@@ -2916,6 +2928,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         self.doneBarButtonItemPosition = parent.doneBarButtonItemPosition
         self.showArrowAsClose = parent.showArrowAsClose
         self.closeButtonText = parent.closeButtonText
+        self.extraMessageHandlerNames = parent.extraMessageHandlerNames
         self.documentStartUserScripts = parent.documentStartUserScripts
         self.preShowScript = parent.preShowScript
         self.preShowScriptInjectionTime = parent.preShowScriptInjectionTime
@@ -3190,7 +3203,10 @@ public extension WKWebViewController {
         webView.loadHTMLString("", baseURL: nil)
 
         webView.configuration.userContentController.removeAllUserScripts()
-        ScriptMessageHandlerSupport.removeAll(from: webView.configuration.userContentController)
+        ScriptMessageHandlerSupport.removeAll(
+            from: webView.configuration.userContentController,
+            extraNames: extraMessageHandlerNames
+        )
 
         webView.removeFromSuperview()
         // Also clean progress bar view if present

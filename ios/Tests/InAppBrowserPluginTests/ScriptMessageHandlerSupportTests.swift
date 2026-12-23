@@ -28,6 +28,33 @@ final class ScriptMessageHandlerSupportTests: XCTestCase {
             XCTAssertNoThrow(controller.add(handler, name: name))
         }
     }
+
+    func testExtraNamesDropsBuiltInEmptyAndRepeatedNames() {
+        let names = ScriptMessageHandlerSupport.extraNames(
+            ["first", "messageHandler", "", "second", "first", "close"]
+        )
+        XCTAssertEqual(names, ["first", "second"])
+    }
+
+    func testExtraNamesKeepsOrder() {
+        XCTAssertEqual(ScriptMessageHandlerSupport.extraNames(["b", "a"]), ["b", "a"])
+        XCTAssertEqual(ScriptMessageHandlerSupport.extraNames([]), [])
+    }
+
+    func testRemoveAllAlsoRemovesExtraNames() {
+        let controller = WKUserContentController()
+        let handler = DummyScriptMessageHandler()
+        let extra = ScriptMessageHandlerSupport.extraNames(["extraHandler"])
+
+        for name in ScriptMessageHandlerSupport.allNames + extra {
+            controller.add(handler, name: name)
+        }
+
+        ScriptMessageHandlerSupport.removeAll(from: controller, extraNames: extra)
+        for name in ScriptMessageHandlerSupport.allNames + extra {
+            XCTAssertNoThrow(controller.add(handler, name: name))
+        }
+    }
 }
 
 private final class DummyScriptMessageHandler: NSObject, WKScriptMessageHandler {

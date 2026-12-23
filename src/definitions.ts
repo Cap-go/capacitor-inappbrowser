@@ -1332,6 +1332,18 @@ export interface OpenWebViewOptions {
    */
   showProgressBar?: boolean;
   /**
+   * iOS only: further names under `window.webkit.messageHandlers` that a page can post to. Each
+   * is delivered as a `messageFromWebview` event exactly as `window.mobileApp.postMessage` is
+   * (an object arrives as it is, a string as `rawMessage`). This lets pages written for another
+   * bridge post unchanged: for example, a page written for cordova-plugin-inappbrowser posts to
+   * `cordova_iab`. Names the plugin already registers, empty names and repeats are ignored.
+   *
+   * @since 9.2.0
+   * @example
+   * extraMessageHandlerNames: ['cordova_iab']
+   */
+  extraMessageHandlerNames?: string[];
+  /**
    * Captures the visible webview and includes it as `screenshot` in `hideEvent`
    * before the toolbar close button hides the webview.
    *

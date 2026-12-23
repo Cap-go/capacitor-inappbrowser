@@ -1634,6 +1634,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             webViewController.allowScreenshotsFromWebPage = allowScreenshotsFromWebPage
             webViewController.javascriptBridgeOriginPolicy = javascriptBridgeOriginPolicy
             webViewController.captureConsoleLogs = captureConsoleLogs
+            // Before initWebview, which registers the handlers.
+            webViewController.extraMessageHandlerNames = call.getArray("extraMessageHandlerNames", []).compactMap { $0 as? String }
             webViewController.proxyRequests = legacyProxyRequests.isEnabled
             webViewController.proxySchemeHandler = proxyHandler
             webViewController.proxyBridge = proxyBridge
