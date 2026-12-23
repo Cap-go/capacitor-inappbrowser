@@ -148,7 +148,12 @@ final class PresentationConfirmationSupportTests: XCTestCase {
 
         host.present(navigation, animated: false)
         await drainMainQueuePass()
-        webView.viewDidLayoutSubviews()
+        webView.beginAppearanceTransition(true, animated: false)
+        webView.endAppearanceTransition()
+        await drainMainQueuePass()
+        XCTAssertNotNil(webView.view.window, "Presented web view should join the host window")
+        webView.view.setNeedsLayout()
+        webView.view.layoutIfNeeded()
         await drainMainQueuePass()
 
         XCTAssertEqual(resolveCount, 1)

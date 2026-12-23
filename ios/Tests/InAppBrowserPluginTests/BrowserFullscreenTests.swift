@@ -889,6 +889,20 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    func testImmediateOpenResolvesForUnreachableHostWithoutWaitingForPageLoad() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        let deadline = ContinuousClock.now + .seconds(5)
+        let result = try await call(plugin.openWebView, options: ["url": "https://capgo-unreachable.invalid/"])
+        XCTAssertLessThan(ContinuousClock.now, deadline)
+        let id = try XCTUnwrap(result["id"] as? String)
+        XCTAssertEqual(plugin.webViewController?.instanceId, id)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertTrue(plugin.isNavigationControllerPresented(navigation))
+    }
+
+    @MainActor
     func testSecondImmediateOpenRejectsWhileFirstIsPresented() async throws {
         let harness = try makePluginTestHarness()
         let plugin = harness.plugin
