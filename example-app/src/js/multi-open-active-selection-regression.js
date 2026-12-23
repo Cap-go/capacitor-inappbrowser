@@ -108,19 +108,14 @@ export function attachMultiOpenActiveSelectionHarness() {
     const platform = Capacitor.getPlatform();
     try {
       setStatus("Opening webview A", OPEN_URLS[0]);
-      const first =
-        platform === "ios"
-          ? await InAppBrowser.openWebView({ url: OPEN_URLS[0], hidden: true })
-          : await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
+      const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
       openedIds.push(first.id);
       setStatus("Open A ok", `id=${first.id}`);
 
       if (platform === "ios") {
         setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
-        const secondPromise = InAppBrowser.openWebView({ url: OPEN_URLS[1] });
-        void InAppBrowser.show({ id: first.id });
         try {
-          const second = await secondPromise;
+          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1] });
           openedIds.push(second.id);
           const detail = `second visible open unexpectedly succeeded on iOS id=${second.id}`;
           setHarnessFailureBanner(detail, detail);

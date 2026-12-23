@@ -120,7 +120,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-presentation-xctest-derived
-          path: build/ios-xctest-derived
+          path: |
+            build/ios-xctest-derived
+            build/swiftpm-clones-presentation
           retention-days: 1
           compression-level: 6
       - name: Upload iOS Maestro app artifact
@@ -142,7 +144,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ios-presentation-xctest-derived
-          path: build/ios-xctest-derived
+          path: build
       - name: Run iOS presentation confirmation unit tests
         env:
           IOS_PRESENTATION_TESTS_SKIP_BUILD: "1"
