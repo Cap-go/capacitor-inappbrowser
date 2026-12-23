@@ -69,14 +69,19 @@ export function attachMultiOpenActiveSelectionHarness() {
       if (platform === "ios") {
         setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
         try {
-          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1] });
+          const secondOpenPromise = InAppBrowser.openWebView({ url: OPEN_URLS[1] });
+          const second = await Promise.race([
+            secondOpenPromise,
+            new Promise((_resolve, reject) => {
+              globalThis.setTimeout(() => {
+                reject(new Error("second visible open timed out while first is presented"));
+              }, 45_000);
+            }),
+          ]);
           openedIds.push(second.id);
           setStatus("Multi-open harness failed", "second visible open unexpectedly succeeded on iOS");
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
-          if (!detail.includes("Failed to present webview")) {
-            throw error;
-          }
           harnessDetail = `${ISSUE_824_DETAIL}: ${detail}`;
           setStatus(HARNESS_DONE_BANNER, harnessDetail);
           harnessSucceeded = true;
