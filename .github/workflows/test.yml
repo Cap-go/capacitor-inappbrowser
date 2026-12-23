@@ -102,6 +102,7 @@ jobs:
             ~/Library/Developer/Xcode/DerivedData
             build/ios-derived
             build/ios-xctest-derived
+            build/swiftpm-clones-presentation
           key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', 'ios/Sources/**', 'ios/Tests/**', '!**/node_modules/**') }}
           restore-keys: |
             ${{ runner.os }}-cap9-ios-
@@ -111,10 +112,10 @@ jobs:
       - name: Verify packed package in example app (iOS)
         shell: bash
         run: bash ./.github/scripts/verify-packed-example.sh ios
-      - name: Build iOS example app for Maestro
-        run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
       - name: Build iOS presentation unit tests for simulator
         run: bash ./scripts/build-ios-presentation-tests-for-ci.sh
+      - name: Build iOS example app for Maestro
+        run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
       - name: Upload iOS presentation test DerivedData
         uses: actions/upload-artifact@v4
         with:

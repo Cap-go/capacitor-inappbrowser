@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCHEME="CapgoCapacitorInappbrowser"
 TEST_TARGET="InappbrowserPluginTests/PresentationConfirmationSupportTests"
 DERIVED_DATA="$ROOT/build/ios-xctest-derived"
+SWIFTPM_CLONES="$ROOT/build/swiftpm-clones-presentation"
 
 step_start() {
   STEP_NAME="$1"
@@ -27,6 +28,7 @@ xcodebuild build-for-testing \
   -destination "generic/platform=iOS Simulator" \
   -only-testing:"$TEST_TARGET" \
   -derivedDataPath "$DERIVED_DATA" \
+  -clonedSourcePackagesDirPath "$SWIFTPM_CLONES" \
   CODE_SIGNING_ALLOWED=NO \
   COMPILER_INDEX_STORE_ENABLE=NO
 step_end
