@@ -108,8 +108,14 @@ export function attachMultiOpenActiveSelectionHarness() {
     const platform = Capacitor.getPlatform();
     try {
       setStatus("Opening webview A", OPEN_URLS[0]);
-      const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
+      const first =
+        platform === "ios"
+          ? await InAppBrowser.openWebView({ url: OPEN_URLS[0], hidden: true })
+          : await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
       openedIds.push(first.id);
+      if (platform === "ios") {
+        await InAppBrowser.show({ id: first.id });
+      }
       setStatus("Open A ok", `id=${first.id}`);
 
       if (platform === "ios") {
