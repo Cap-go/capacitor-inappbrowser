@@ -139,7 +139,7 @@ final class PresentationConfirmationSupportTests: XCTestCase {
     }
 
     @MainActor
-    func testViewDidMoveToWindowResolvesDeferredOpenWhenNavigationIsPresented() async throws {
+    func testViewDidLayoutSubviewsResolvesDeferredOpenWhenNavigationIsPresented() async throws {
         let (window, host, plugin) = makeHostedNavigationFixture()
         var resolveCount = 0
         let (webViewId, webView, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {

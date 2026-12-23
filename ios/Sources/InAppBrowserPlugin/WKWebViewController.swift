@@ -3006,11 +3006,21 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         }
     }
 
-    open override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard view.window != nil, !instanceId.isEmpty else {
+    private var didAttemptResolvePendingOpenForWindow = false
+
+    override open func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard !instanceId.isEmpty else {
             return
         }
+        guard view.window != nil else {
+            didAttemptResolvePendingOpenForWindow = false
+            return
+        }
+        guard !didAttemptResolvePendingOpenForWindow else {
+            return
+        }
+        didAttemptResolvePendingOpenForWindow = true
         capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
     }
 
