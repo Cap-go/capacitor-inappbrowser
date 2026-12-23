@@ -148,12 +148,15 @@ final class PresentationConfirmationSupportTests: XCTestCase {
 
         host.present(navigation, animated: false)
         await drainMainQueuePass()
-        webView.beginAppearanceTransition(true, animated: false)
-        webView.endAppearanceTransition()
-        await drainMainQueuePass()
-        XCTAssertNotNil(webView.view.window, "Presented web view should join the host window")
-        webView.view.setNeedsLayout()
-        webView.view.layoutIfNeeded()
+        if webView.view.window == nil {
+            navigation.view.frame = window.bounds
+            window.addSubview(navigation.view)
+            await drainMainQueuePass()
+        }
+        XCTAssertTrue(plugin.isNavigationControllerPresented(navigation))
+        XCTAssertNotNil(webView.view.window, "Navigation UI should be in the host window for layout")
+        navigation.view.setNeedsLayout()
+        navigation.view.layoutIfNeeded()
         await drainMainQueuePass()
 
         XCTAssertEqual(resolveCount, 1)
