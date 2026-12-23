@@ -31,7 +31,10 @@ TEST_FILTER="InappbrowserPluginTests/BrowserFullscreenTests/testUnregisteringNon
 TEST_FILTER_SECOND="InappbrowserPluginTests/BrowserFullscreenTests/testSecondImmediateOpenRejectsWhileFirstIsPresented"
 PLUGIN_BACKUP=""
 EXCLUDED_TEST_BACKUP=""
-EXCLUDED_TEST_FILES=(InAppBrowserPluginTests.swift)
+EXCLUDED_TEST_FILES=(
+  InAppBrowserPluginTests.swift
+  PresentationConfirmationSupportTests.swift
+)
 CREATED_SIM_UDID=""
 RESOLVED_DESTINATION=""
 

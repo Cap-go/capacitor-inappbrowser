@@ -38,6 +38,9 @@ final class FailSecondPresentPlugin: CapgoInAppBrowserPlugin {
 }
 
 final class BrowserFullscreenTests: XCTestCase {
+    /// Must exceed `confirmNavigationControllerPresentation` production bound (200 × 0.05s).
+    private static let pluginCallTimeout: TimeInterval = 12
+
     private class BridgeHost: CAPBridgeViewController {
         var contentDirectory = FileManager.default.temporaryDirectory
 
@@ -256,7 +259,14 @@ final class BrowserFullscreenTests: XCTestCase {
             throw NSError(domain: "FullscreenTests", code: 2)
         }
         method(pluginCall)
-        await fulfillment(of: [expectation], timeout: 5)
+        await fulfillment(of: [expectation], timeout: Self.pluginCallTimeout)
+        guard expectation.isFulfilled else {
+            throw NSError(
+                domain: "FullscreenTests",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Plugin call timed out after \(Self.pluginCallTimeout)s"]
+            )
+        }
         if let pluginError {
             throw pluginError
         }

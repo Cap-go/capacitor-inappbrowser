@@ -110,6 +110,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
     let probeWebViewId = null;
     const pendingCloseEventIds = [];
     const pendingReadyMessagesById = new Map();
+    const pendingPageLoadErrorIds = new Set();
     const applyProbeReadyStatus = (eventId, detailText) => {
       if (probeWebViewId === null) {
         if (eventId) {
@@ -147,11 +148,7 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         maybeCleanupForProbeClose(event.id);
       });
 
-      handles.pageLoadErrorHandle = await InAppBrowser.addListener("pageLoadError", (event) => {
-        if (!probeWebViewId || event.id !== probeWebViewId) {
-          return;
-        }
-        const failedId = probeWebViewId;
+      const failProbeForPageLoadError = (failedId) => {
         void (async () => {
           setStatus("Safe area probe failed", "pageLoadError");
           try {
@@ -162,6 +159,20 @@ export function attachSafeAreaFullscreenRegressionHarness() {
           probeWebViewId = null;
           await cleanupProbeRun(handles, runToken);
         })();
+      };
+
+      handles.pageLoadErrorHandle = await InAppBrowser.addListener("pageLoadError", (event) => {
+        if (!event.id) {
+          return;
+        }
+        if (probeWebViewId === null) {
+          pendingPageLoadErrorIds.add(event.id);
+          return;
+        }
+        if (event.id !== probeWebViewId) {
+          return;
+        }
+        failProbeForPageLoadError(probeWebViewId);
       });
 
       const { id } = await InAppBrowser.openWebView({
@@ -175,7 +186,10 @@ export function attachSafeAreaFullscreenRegressionHarness() {
         isPresentAfterPageLoad: true,
       });
       probeWebViewId = id;
-      if (pendingCloseEventIds.includes(id)) {
+      if (pendingPageLoadErrorIds.has(id)) {
+        pendingPageLoadErrorIds.delete(id);
+        failProbeForPageLoadError(id);
+      } else if (pendingCloseEventIds.includes(id)) {
         void cleanupProbeRun(handles, runToken);
       } else if (pendingReadyMessagesById.has(id)) {
         applyProbeReadyStatus(id, pendingReadyMessagesById.get(id));

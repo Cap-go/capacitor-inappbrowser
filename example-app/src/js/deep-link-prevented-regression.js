@@ -129,6 +129,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
 
     runButton.disabled = true;
     syncMaestroNativeRunning(true);
+    const readyBanner = document.getElementById("maestro-ready-banner");
+    if (readyBanner) {
+      readyBanner.textContent = "Maestro Ready";
+    }
     setStatus("Deep link prevented regression running", "Opening webview...");
 
     const preventedEvents = [];
