@@ -2003,7 +2003,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !instanceId.isEmpty, view.window != nil {
+        if !instanceId.isEmpty {
             capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
         }
         syncWebViewSafeAreaLayout()

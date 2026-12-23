@@ -148,7 +148,7 @@ final class PresentationConfirmationSupportTests: XCTestCase {
 
         host.present(navigation, animated: false)
         await drainMainQueuePass()
-        webView.view.layoutIfNeeded()
+        webView.viewDidLayoutSubviews()
         await drainMainQueuePass()
 
         XCTAssertEqual(resolveCount, 1)
