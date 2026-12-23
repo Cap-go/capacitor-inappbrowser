@@ -804,13 +804,18 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Resolves a deferred immediate `openWebView` once the presented navigation UI is on-screen.
     /// Backup when modal `present` completion does not run (e.g. main-queue pressure in hosted apps).
     func resolvePendingOpenWebViewPresentationIfNeeded(webViewId: String) {
-        DispatchQueue.main.async {
+        let resolveIfPresented = {
             guard self.pendingOpenWebViewCallsById[webViewId] != nil,
                   let navigationController = self.navigationControllers[webViewId],
                   self.isNavigationControllerPresented(navigationController) else {
                 return
             }
             self.resolvePendingOpenWebViewCall(id: webViewId)
+        }
+        if Thread.isMainThread {
+            resolveIfPresented()
+        } else {
+            DispatchQueue.main.async(execute: resolveIfPresented)
         }
     }
 
@@ -866,8 +871,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 completion?(presented)
             }
             top.present(navigationController, animated: animated) {
-                if let webViewId {
-                    self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+                if let webViewId, self.pendingOpenWebViewCallsById[webViewId] != nil {
+                    self.resolvePendingOpenWebViewCall(id: webViewId)
                 }
                 finishPresent(true)
             }
