@@ -154,9 +154,17 @@ export function attachDeepLinkPreventedRegressionHarness() {
     });
 
     const work = async () => {
+      if (!isActiveRun()) {
+        return;
+      }
+
       deepLinkListener = await InAppBrowser.addListener("deepLinkPrevented", (event) => {
         preventedEvents.push(event);
       });
+
+      if (!isActiveRun()) {
+        return;
+      }
 
       const pageLoadedGate = createBrowserPageLoadedGate();
       const pageLoadedListener = await InAppBrowser.addListener("browserPageLoaded", (event) => {
@@ -164,6 +172,9 @@ export function attachDeepLinkPreventedRegressionHarness() {
       });
 
       try {
+        if (!isActiveRun()) {
+          return;
+        }
         pageLoadedGate.beginOpenWebView();
         const { id } = await InAppBrowser.openWebView({
           url: buildDeepLinkPreventedTestUrl(),
@@ -177,9 +188,13 @@ export function attachDeepLinkPreventedRegressionHarness() {
         });
         webViewId = id;
         pageLoadedGate.finishOpenWebView(id);
-        await waitUntil(() => pageLoadedGate.isPageLoaded(), 15_000);
+        await waitUntil(() => pageLoadedGate.isPageLoaded() || !isActiveRun(), 15_000);
       } finally {
         await pageLoadedListener.remove().catch(() => {});
+      }
+
+      if (!isActiveRun()) {
+        return;
       }
 
       await InAppBrowser.executeScript({
@@ -188,9 +203,15 @@ export function attachDeepLinkPreventedRegressionHarness() {
       });
 
       await waitUntil(
-        () => preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL),
+        () =>
+          !isActiveRun() ||
+          preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL),
         15_000,
       );
+
+      if (!isActiveRun()) {
+        return;
+      }
 
       const eventCountBeforeHttps = preventedEvents.length;
 
@@ -218,13 +239,15 @@ export function attachDeepLinkPreventedRegressionHarness() {
       setStatus(EVENT_OK_STATUS, successDetails);
     };
 
+    const workPromise = work();
     try {
-      await Promise.race([work(), timeoutPromise]);
+      await Promise.race([workPromise, timeoutPromise]);
     } catch (error) {
       if (isActiveRun()) {
         const message = error instanceof Error ? error.message : String(error);
         setStatus("Deep link prevented regression failed", message);
       }
+      activeRegressionGeneration++;
       if (webViewId) {
         await InAppBrowser.close({ id: webViewId }).catch(() => {});
       }
@@ -233,13 +256,12 @@ export function attachDeepLinkPreventedRegressionHarness() {
       if (timeoutId !== null) {
         globalThis.clearTimeout(timeoutId);
       }
+      await workPromise.catch(() => {});
       if (deepLinkListener) {
         await deepLinkListener.remove().catch(() => {});
       }
-      if (isActiveRun()) {
-        runButton.disabled = false;
-        syncMaestroNativeRunning(false);
-      }
+      runButton.disabled = false;
+      syncMaestroNativeRunning(false);
     }
   };
 
