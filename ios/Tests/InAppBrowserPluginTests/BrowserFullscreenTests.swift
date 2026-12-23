@@ -883,7 +883,8 @@ final class BrowserFullscreenTests: XCTestCase {
         let plugin = harness.plugin
         let result = try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
         let id = try XCTUnwrap(result["id"] as? String)
-        let navigation = try XCTUnwrap(plugin.navigationControllers[id])
+        XCTAssertEqual(plugin.webViewController?.instanceId, id)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
         XCTAssertTrue(plugin.isNavigationControllerPresented(navigation))
     }
 
