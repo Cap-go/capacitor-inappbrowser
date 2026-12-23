@@ -523,6 +523,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     open var capBrowserPlugin: CapgoInAppBrowserPlugin?
     open var isInspectable: Bool = false
     var instanceId: String = ""
+    private var didAttemptResolvePendingOpenForWindow = false
     var browserFullscreen = BrowserFullscreenState()
 
     override open var prefersStatusBarHidden: Bool { isBrowserFullscreen }
@@ -2003,6 +2004,14 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if !instanceId.isEmpty {
+            if view.window == nil {
+                didAttemptResolvePendingOpenForWindow = false
+            } else if !didAttemptResolvePendingOpenForWindow {
+                didAttemptResolvePendingOpenForWindow = true
+                capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
+            }
+        }
         syncWebViewSafeAreaLayout()
         updateFullscreenExitButtonPosition()
         refreshWebViewViewportIfNeeded()
@@ -3004,24 +3013,6 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 view.backgroundColor = color
             }
         }
-    }
-
-    private var didAttemptResolvePendingOpenForWindow = false
-
-    override open func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        guard !instanceId.isEmpty else {
-            return
-        }
-        guard view.window != nil else {
-            didAttemptResolvePendingOpenForWindow = false
-            return
-        }
-        guard !didAttemptResolvePendingOpenForWindow else {
-            return
-        }
-        didAttemptResolvePendingOpenForWindow = true
-        capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
     }
 
     override open func viewDidAppear(_ animated: Bool) {
