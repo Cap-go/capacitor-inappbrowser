@@ -194,16 +194,27 @@ final class BrowserFullscreenTests: XCTestCase {
     /// Deferred presentation, remote WebKit loads, and UIApplication lifecycle hooks need a foreground
     /// hosted UIApplication with a key window (SwiftPM tests still run inside the simulator host).
     @MainActor
-    private func skipUnlessInteractiveHostApplication() throws {
+    private func requireInteractiveHostApplication(file: StaticString = #file, line: UInt = #line) -> Bool {
         let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard windowScenes.contains(where: { scene in
             scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
         }) else {
-            throw XCTSkip("Skipped: no foreground UIWindowScene (UIApplication is not in an active simulator host)")
+            XCTFail(
+                "No foreground UIWindowScene (UIApplication is not in an active simulator host)",
+                file: file,
+                line: line
+            )
+            return false
         }
         guard windowScenes.flatMap(\.windows).contains(where: \.isKeyWindow) else {
-            throw XCTSkip("Skipped: UIApplication has no key window (modal presentation and WebKit need a hosted window)")
+            XCTFail(
+                "UIApplication has no key window (modal presentation and WebKit need a hosted window)",
+                file: file,
+                line: line
+            )
+            return false
         }
+        return true
     }
 
     @MainActor
@@ -268,7 +279,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testDeferredPresentationBecomesActiveForFullscreenCommandsAndResume() async throws {
-        try skipUnlessInteractiveHostApplication()
+        guard requireInteractiveHostApplication() else { return }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
@@ -360,7 +371,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testFullscreenPreservesWebViewAndRestoresNavigationAndSafeMargins() throws {
-        try skipUnlessInteractiveHostApplication()
+        guard requireInteractiveHostApplication() else { return }
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         controller.enabledSafeTopMargin = true
         controller.enabledSafeBottomMargin = true
@@ -439,7 +450,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testInactiveFirstAppearanceKeepsStartupPending() throws {
-        try skipUnlessInteractiveHostApplication()
+        guard requireInteractiveHostApplication() else { return }
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         navigation.loadViewIfNeeded()
@@ -464,7 +475,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testBecomingActiveAppliesVisibleStartupOnlyOnce() async throws {
-        try skipUnlessInteractiveHostApplication()
+        guard requireInteractiveHostApplication() else { return }
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         let presenter = UIViewController()
@@ -495,7 +506,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
     @MainActor
     func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() async throws {
-        try skipUnlessInteractiveHostApplication()
+        guard requireInteractiveHostApplication() else { return }
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
         let plugin = CapgoInAppBrowserPlugin()
