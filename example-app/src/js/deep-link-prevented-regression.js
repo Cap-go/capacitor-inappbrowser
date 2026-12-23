@@ -215,7 +215,11 @@ export function attachDeepLinkPreventedRegressionHarness() {
         throw new Error("deepLinkPrevented did not fire for custom scheme navigation");
       }
 
-      const eventCountBeforeHttps = preventedEvents.length;
+      const eventCountBeforeHttps = await waitForStableCount(
+        () => preventedEvents.length,
+        500,
+        5_000,
+      );
 
       await InAppBrowser.executeScript({
         id: webViewId,
