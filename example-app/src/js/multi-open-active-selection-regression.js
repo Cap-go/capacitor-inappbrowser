@@ -113,10 +113,12 @@ export function attachMultiOpenActiveSelectionHarness() {
           ? await InAppBrowser.openWebView({ url: OPEN_URLS[0], hidden: true })
           : await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
       openedIds.push(first.id);
-      if (platform === "ios") {
-        await InAppBrowser.show({ id: first.id });
-      }
       setStatus("Open A ok", `id=${first.id}`);
+      if (platform === "ios") {
+        // Do not await show(): host WKWebView cannot receive plugin callbacks while the
+        // in-app browser modal is presented, so a pending show() would stall this harness.
+        void InAppBrowser.show({ id: first.id });
+      }
 
       if (platform === "ios") {
         setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
