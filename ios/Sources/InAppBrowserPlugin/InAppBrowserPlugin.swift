@@ -603,7 +603,19 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             completion?()
             return
         }
-        navigationController.dismiss(animated: false, completion: completion)
+        navigationController.presentingViewController?.dismiss(animated: false, completion: completion)
+    }
+
+    private func dismissManagedNavigationControllerFromPresenter(
+        _ navigationController: UINavigationController,
+        animated: Bool,
+        completion: (() -> Void)? = nil
+    ) {
+        guard navigationController.presentingViewController != nil else {
+            completion?()
+            return
+        }
+        navigationController.presentingViewController?.dismiss(animated: animated, completion: completion)
     }
 
     private func unregisterWebView(id: String) {
@@ -824,25 +836,25 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         var presentedSynchronously = false
-        var presentationSucceeded = false
+        var syncResult: Bool?
 
         let presentBlock = {
             if navigationController.presentingViewController != nil {
-                presentationSucceeded = true
                 completion?(true)
+                syncResult = nil
                 return
             }
 
             guard let anchor = self.resolveManagedPresentationAnchor(from: presenter) else {
                 print("[InAppBrowser] Cannot present webview; another view is already presented")
-                presentationSucceeded = false
                 completion?(false)
+                syncResult = false
                 return
             }
             anchor.present(navigationController, animated: animated) {
                 completion?(true)
             }
-            presentationSucceeded = true
+            syncResult = nil
         }
 
         if Thread.isMainThread,
@@ -854,7 +866,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             DispatchQueue.main.async(execute: presentBlock)
         }
         if presentedSynchronously {
-            return presentationSucceeded
+            return syncResult
         }
         return nil
     }
@@ -916,7 +928,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @discardableResult
-    func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool? {
+    func presentView(webViewId: String? = nil, isAnimated: Bool = true, settlingCall: CAPPluginCall? = nil) -> Bool? {
         let resolvedId = webViewId ?? activeWebViewId
         let navigationController = resolvedId.flatMap { navigationControllers[$0] } ?? self.navigationWebViewController
         guard let navigationController else {
@@ -952,7 +964,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         dismissActiveKeyboard()
         let presenter = self.bridge?.viewController
-        let openCall = self.currentPluginCall
+        let openCall = settlingCall ?? self.currentPluginCall
         let presentedNow = presentNavigationControllerSafely(navigationController, from: presenter, animated: isAnimated) { presented in
             if presented {
                 if let resolvedId,
@@ -1694,6 +1706,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         DispatchQueue.main.async {
+            let openingCall = call
+            self.currentPluginCall = openingCall
             let webSourceResult = self.webSource(for: urlString)
             guard let webSource = webSourceResult else {
                 call.reject("Invalid URL format")
@@ -2059,7 +2073,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     return
                 }
             } else if !self.isPresentAfterPageLoad {
-                switch self.presentView(webViewId: webViewId, isAnimated: isAnimated) {
+                switch self.presentView(webViewId: webViewId, isAnimated: isAnimated, settlingCall: openingCall) {
                 case false:
                     return
                 case nil:
@@ -2069,8 +2083,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
             call.resolve(["id": webViewId])
-            // Only clear if this call still owns the slot (overlapping openWebView races).
-            if self.currentPluginCall === call {
+            if self.currentPluginCall === openingCall {
                 self.currentPluginCall = nil
             }
         }
@@ -2828,7 +2841,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.resolve()
                 }
                 if wasPresented {
-                    navigationController.dismiss(animated: isAnimated, completion: finishClose)
+                    self.dismissManagedNavigationControllerFromPresenter(
+                        navigationController,
+                        animated: isAnimated,
+                        completion: finishClose
+                    )
                 } else {
                     finishClose()
                 }
