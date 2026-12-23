@@ -1223,6 +1223,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
     func handleWebViewDidClose(id: String, url: String) {
         if !id.isEmpty, webViewControllers[id] != nil {
+            if let navigationController = navigationControllers[id] {
+                tearDownManagedStackPresented(on: navigationController)
+            }
             self.notifyListeners("closeEvent", data: ["id": id, "url": url])
             unregisterWebView(id: id)
             return
