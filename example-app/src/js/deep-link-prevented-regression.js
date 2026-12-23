@@ -203,6 +203,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
         "Negative OK: https produced no deepLinkPrevented",
       ].join("\n");
       setStatus(EVENT_OK_STATUS, successDetails);
+      const readyBanner = document.getElementById("maestro-ready-banner");
+      if (readyBanner) {
+        readyBanner.textContent = EVENT_OK_STATUS;
+      }
     };
 
     try {
@@ -211,6 +215,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
       if (isActiveRun()) {
         const message = error instanceof Error ? error.message : String(error);
         setStatus("Deep link prevented regression failed", message);
+        const readyBanner = document.getElementById("maestro-ready-banner");
+        if (readyBanner) {
+          readyBanner.textContent = "Maestro Ready";
+        }
       }
       if (webViewId) {
         await InAppBrowser.close({ id: webViewId }).catch(() => {});

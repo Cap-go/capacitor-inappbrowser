@@ -109,10 +109,12 @@ export function attachMultiOpenActiveSelectionHarness() {
       }
       if (harnessSucceeded) {
         setStatus(HARNESS_DONE_BANNER, harnessDetail);
+        readyBanner.textContent = HARNESS_DONE_BANNER;
+      } else {
+        readyBanner.textContent = "Maestro Ready";
       }
       runButton.disabled = false;
       syncMaestroNativeRunning(false);
-      readyBanner.textContent = "Maestro Ready";
     }
   });
 }

@@ -9,7 +9,12 @@ log_file="/tmp/maestro-ios-deep-link.log"
 
 run_flow() {
   set +e
-  "$maestro_bin" test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
+  if [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
+    # shellcheck disable=SC2086
+    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
+  else
+    "$maestro_bin" test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
+  fi
   status=$?
   cat "$log_file"
   return $status
