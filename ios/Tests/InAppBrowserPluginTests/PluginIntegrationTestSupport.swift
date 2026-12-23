@@ -58,4 +58,55 @@ extension XCTestCase {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in predicate() }, object: nil)
         await fulfillment(of: [expectation], timeout: timeout)
     }
+
+    @MainActor
+    func withHostedPlugin(
+        _ body: (CapgoInAppBrowserPlugin, PluginIntegrationTestSupport.BridgeHost, UIWindow, URL) async throws -> Void
+    ) async throws {
+        let (host, window, plugin, directory) = try PluginIntegrationTestSupport.makeHostedPlugin()
+        defer {
+            window.isHidden = true
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try await body(plugin, host, window, directory)
+    }
+
+    @MainActor
+    func openPresentedStackedPair(
+        plugin: CapgoInAppBrowserPlugin,
+        lowerURL: String,
+        upperURL: String
+    ) async throws -> (
+        lowerId: String,
+        upperId: String,
+        lowerNavigation: UINavigationController,
+        upperNavigation: UINavigationController
+    ) {
+        let lowerResult = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": lowerURL])
+        let lowerId = try XCTUnwrap(lowerResult["id"] as? String)
+        let lowerNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        plugin.webViewController?.capableWebView?.navigationDelegate = nil
+        await waitUntilPluginCondition {
+            lowerNavigation.presentingViewController != nil && !lowerNavigation.isBeingPresented
+        }
+
+        let upperResult = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": upperURL])
+        let upperId = try XCTUnwrap(upperResult["id"] as? String)
+        let upperNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        plugin.webViewController?.capableWebView?.navigationDelegate = nil
+        await waitUntilPluginCondition {
+            upperNavigation.presentingViewController != nil && !upperNavigation.isBeingPresented
+        }
+        return (lowerId, upperId, lowerNavigation, upperNavigation)
+    }
+
+    @MainActor
+    func assertCloseRejectsNotInitialized(plugin: CapgoInAppBrowserPlugin, id: String, failMessage: String) async {
+        do {
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": id, "isAnimated": false])
+            XCTFail(failMessage)
+        } catch {
+            XCTAssertTrue((error as NSError).localizedDescription.contains("not initialized"))
+        }
+    }
 }
