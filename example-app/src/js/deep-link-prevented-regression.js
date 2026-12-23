@@ -250,6 +250,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
       activeRegressionGeneration++;
       if (webViewId) {
         await InAppBrowser.close({ id: webViewId }).catch(() => {});
+        webViewId = null;
       }
       throw error;
     } finally {
@@ -257,6 +258,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
         globalThis.clearTimeout(timeoutId);
       }
       await workPromise.catch(() => {});
+      if (webViewId) {
+        await InAppBrowser.close({ id: webViewId }).catch(() => {});
+        webViewId = null;
+      }
       if (deepLinkListener) {
         await deepLinkListener.remove().catch(() => {});
       }
@@ -266,10 +271,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
   };
 
   window.__capgoRunMaestroDeepLinkPrevented = () => {
-    primeMaestroBanner("Deep link prevented regression running");
     if (regressionRunPromise) {
       return regressionRunPromise;
     }
+    primeMaestroBanner("Deep link prevented regression running");
     regressionRunPromise = runRegression()
       .catch((error) => {
         console.error("Deep link prevented regression failed:", error);
