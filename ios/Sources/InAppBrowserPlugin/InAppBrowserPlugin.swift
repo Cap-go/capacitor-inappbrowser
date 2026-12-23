@@ -795,6 +795,39 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         return true
     }
 
+    private func isNavigationControllerPresented(_ navigationController: UINavigationController) -> Bool {
+        navigationController.presentingViewController != nil || navigationController.view.window != nil
+    }
+
+    private func confirmNavigationControllerPresentation(
+        navigationController: UINavigationController,
+        attempt: Int,
+        maxAttempts: Int,
+        finishPresent: @escaping (Bool) -> Void,
+        didFinishPresent: @escaping () -> Bool
+    ) {
+        guard !didFinishPresent() else {
+            return
+        }
+        if isNavigationControllerPresented(navigationController) {
+            finishPresent(true)
+            return
+        }
+        guard attempt < maxAttempts else {
+            finishPresent(false)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            self.confirmNavigationControllerPresentation(
+                navigationController: navigationController,
+                attempt: attempt + 1,
+                maxAttempts: maxAttempts,
+                finishPresent: finishPresent,
+                didFinishPresent: didFinishPresent
+            )
+        }
+    }
+
     private func presentNavigationControllerSafely(
         _ navigationController: UINavigationController,
         from presenter: UIViewController?,
@@ -838,8 +871,17 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 if didFinishPresent {
                     return
                 }
-                finishPresent(navigationController.presentingViewController != nil)
+                if self.isNavigationControllerPresented(navigationController) {
+                    finishPresent(true)
+                }
             }
+            self.confirmNavigationControllerPresentation(
+                navigationController: navigationController,
+                attempt: 0,
+                maxAttempts: 200,
+                finishPresent: finishPresent,
+                didFinishPresent: { didFinishPresent }
+            )
         }
 
         let shouldDeferToNextRunLoop = webViewId != nil

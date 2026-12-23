@@ -342,7 +342,7 @@ jobs:
           sh ./scripts/run-ios-maestro-multi-open-active-selection.sh
       - name: Upload Maestro multi-open debug on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: maestro-ios-multi-open-debug
           path: maestro-artifacts/maestro-debug
