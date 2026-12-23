@@ -18,7 +18,7 @@ log_file="/tmp/maestro-ios-driver-prewarm.log"
 phase_started_at="$(date +%s)"
 
 set +e
-"$maestro_bin" --udid "$IOS_SIMULATOR_UDID" hierarchy >"$log_file" 2>&1
+"$maestro_bin" --udid "$IOS_SIMULATOR_UDID" hierarchy --no-reinstall-driver >"$log_file" 2>&1
 status=$?
 set -e
 

@@ -255,8 +255,10 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
-      - name: Prepare iOS simulator for Maestro
-        run: bash ./scripts/prepare-ios-maestro-simulator-ci.sh
+      - name: Select iOS simulator for Maestro
+        run: bash ./scripts/select-ios-maestro-simulator-ci.sh
+      - name: Start iOS simulator boot
+        run: bash ./scripts/start-ios-maestro-simulator-boot-ci.sh
       - name: Download iOS Maestro app artifact
         uses: actions/download-artifact@v4
         with:
@@ -302,8 +304,10 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
-      - name: Prepare iOS simulator for Maestro
-        run: bash ./scripts/prepare-ios-maestro-simulator-ci.sh
+      - name: Select iOS simulator for Maestro
+        run: bash ./scripts/select-ios-maestro-simulator-ci.sh
+      - name: Start iOS simulator boot
+        run: bash ./scripts/start-ios-maestro-simulator-boot-ci.sh
       - name: Download iOS Maestro app artifact
         uses: actions/download-artifact@v4
         with:
