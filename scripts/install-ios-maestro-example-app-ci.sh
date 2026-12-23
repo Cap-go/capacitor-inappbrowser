@@ -69,31 +69,8 @@ fi
 grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"
 
-script_dir="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bash "$script_dir/prewarm-maestro-ios-driver-ci.sh" &
-prewarm_pid=$!
-
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
 log_phase "simctl install"
-
-prewarm_wait_sec=120
-prewarm_deadline=$(( $(date +%s) + prewarm_wait_sec ))
-while kill -0 "$prewarm_pid" 2>/dev/null; do
-  if [ "$(date +%s)" -ge "$prewarm_deadline" ]; then
-    echo "[timing] driver prewarm still running ${prewarm_wait_sec}s after install; continuing to Maestro test" >&2
-    break
-  fi
-  sleep 1
-done
-if ! kill -0 "$prewarm_pid" 2>/dev/null; then
-  set +e
-  wait "$prewarm_pid"
-  prewarm_status=$?
-  set -e
-  if [ "$prewarm_status" -ne 0 ]; then
-    echo "[timing] driver prewarm exited $prewarm_status (Maestro test may reinstall driver)" >&2
-  fi
-fi
 
 # Maestro talks to the simulator through simctl and its XCTest driver, so the Simulator.app GUI is
 # not needed on CI. Rendering its window costs CPU on small runners. Set OPEN_SIMULATOR_APP=1 to

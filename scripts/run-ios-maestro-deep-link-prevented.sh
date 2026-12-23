@@ -19,15 +19,9 @@ maestro_cmd() {
   fi
 }
 
-test_args=""
-if [ "${MAESTRO_IOS_DRIVER_PREWARMED:-0}" = "1" ]; then
-  test_args="--no-reinstall-driver"
-fi
-
 run_flow() {
   set +e
-  # shellcheck disable=SC2086
-  maestro_cmd test $test_args -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
+  maestro_cmd test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   return $status
