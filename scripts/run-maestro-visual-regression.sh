@@ -42,18 +42,17 @@ else
 fi
 
 # On iOS, target the simulator chosen by the workflow so Maestro never picks another booted device.
-maestro_reinstall_driver_flag() {
-  if [ "$platform" = "ios" ] && [ "${MAESTRO_IOS_DRIVER_PREWARMED:-0}" = "1" ]; then
-    printf %s '--reinstall-driver=false'
+maestro_cmd() {
+  if [ "$platform" = "ios" ] && [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
+    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
+  else
+    "$maestro_bin" "$@"
   fi
 }
 
-maestro_cmd() {
-  if [ "$platform" = "ios" ] && [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
-    # shellcheck disable=SC2046
-    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" $(maestro_reinstall_driver_flag) "$@"
-  else
-    "$maestro_bin" "$@"
+maestro_test_args() {
+  if [ "$platform" = "ios" ] && [ "${MAESTRO_IOS_DRIVER_PREWARMED:-0}" = "1" ]; then
+    printf %s '--no-reinstall-driver'
   fi
 }
 
@@ -86,7 +85,7 @@ run_flow() {
     debug_args="--debug-output $debug_dir"
   fi
   # shellcheck disable=SC2086
-  maestro_cmd test $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  maestro_cmd test $(maestro_test_args) $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   print_timeline
