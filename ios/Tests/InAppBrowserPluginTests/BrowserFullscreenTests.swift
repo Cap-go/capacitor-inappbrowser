@@ -34,12 +34,12 @@ final class BrowserFullscreenTests: XCTestCase {
         let secondId = try XCTUnwrap(secondResult["id"] as? String)
         second.capableWebView?.navigationDelegate = nil
         let secondNavigation = try XCTUnwrap(plugin.navigationWebViewController)
-        XCTAssertTrue(plugin.presentView(webViewId: secondId, isAnimated: false))
+        XCTAssertTrue(plugin.presentView(webViewId: secondId, isAnimated: false) ?? true)
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             secondNavigation.presentingViewController != nil && !secondNavigation.isBeingPresented
         }, object: nil)], timeout: 5)
 
-        XCTAssertTrue(plugin.presentView(webViewId: firstId, isAnimated: false))
+        XCTAssertTrue(plugin.presentView(webViewId: firstId, isAnimated: false) ?? true)
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             firstNavigation.presentingViewController != nil && !firstNavigation.isBeingPresented
         }, object: nil)], timeout: 5)

@@ -76,12 +76,14 @@ final class StackedWebViewPresentationTests: XCTestCase {
                 upperURL: "https://upper.example.test/"
             )
             _ = try await PluginIntegrationTestSupport.call(plugin.hide, options: ["id": stack.lowerId])
-            XCTAssertNil(plugin.navigationWebViewController)
+            XCTAssertEqual(plugin.navigationWebViewController, stack.lowerNavigation)
             await assertCloseRejectsNotInitialized(
                 plugin: plugin,
                 id: stack.upperId,
                 failMessage: "Upper webview should already be torn down with hide(lower)"
             )
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": stack.lowerId, "isAnimated": false])
+            XCTAssertNil(plugin.navigationWebViewController)
         }
     }
 
@@ -101,7 +103,7 @@ final class StackedWebViewPresentationTests: XCTestCase {
             let navigation = try XCTUnwrap(plugin.navigationWebViewController)
             navigation.loadViewIfNeeded()
 
-            XCTAssertFalse(plugin.presentView(webViewId: webViewId, isAnimated: false))
+            XCTAssertEqual(plugin.presentView(webViewId: webViewId, isAnimated: false), false)
             XCTAssertNil(navigation.presentingViewController)
 
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

@@ -817,7 +817,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         from presenter: UIViewController?,
         animated: Bool,
         completion: ((Bool) -> Void)? = nil
-    ) -> Bool {
+    ) -> Bool? {
         guard let presenter else {
             completion?(false)
             return false
@@ -856,7 +856,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         if presentedSynchronously {
             return presentationSucceeded
         }
-        return true
+        return nil
     }
 
     private func resolveWebViewController(for id: String?) -> WKWebViewController? {
@@ -916,7 +916,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @discardableResult
-    func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool {
+    func presentView(webViewId: String? = nil, isAnimated: Bool = true) -> Bool? {
         let resolvedId = webViewId ?? activeWebViewId
         let navigationController = resolvedId.flatMap { navigationControllers[$0] } ?? self.navigationWebViewController
         guard let navigationController else {
@@ -961,9 +961,27 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                    !navigationController.isBeingDismissed {
                     self.setActiveWebView(id: resolvedId, webView: controller, navigationController: navigationController)
                 }
+                if let call = self.currentPluginCall, let resolvedId {
+                    call.resolve(["id": resolvedId])
+                    if self.currentPluginCall === call {
+                        self.currentPluginCall = nil
+                    }
+                }
             } else {
-                self.rollbackUnpresentedWebView(id: resolvedId)
-                self.currentPluginCall?.reject("Failed to present webview")
+                if let resolvedId,
+                   let controller = self.webViewControllers[resolvedId] {
+                    let url = controller.url?.absoluteString ?? ""
+                    if self.currentPluginCall != nil {
+                        self.rollbackUnpresentedWebView(id: resolvedId)
+                        self.currentPluginCall?.reject("Failed to present webview")
+                    } else {
+                        controller.cleanupWebView()
+                        self.handleWebViewDidClose(id: resolvedId, url: url)
+                    }
+                } else {
+                    self.rollbackUnpresentedWebView(id: resolvedId)
+                    self.currentPluginCall?.reject("Failed to present webview")
+                }
             }
         }
         return presentedNow
@@ -2034,8 +2052,13 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     return
                 }
             } else if !self.isPresentAfterPageLoad {
-                guard self.presentView(webViewId: webViewId, isAnimated: isAnimated) else {
+                switch self.presentView(webViewId: webViewId, isAnimated: isAnimated) {
+                case false:
                     return
+                case nil:
+                    return
+                case true:
+                    break
                 }
             }
             call.resolve(["id": webViewId])
