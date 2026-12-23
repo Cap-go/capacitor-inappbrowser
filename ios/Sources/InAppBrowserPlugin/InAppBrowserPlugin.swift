@@ -952,6 +952,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         dismissActiveKeyboard()
         let presenter = self.bridge?.viewController
+        let openCall = self.currentPluginCall
         let presentedNow = presentNavigationControllerSafely(navigationController, from: presenter, animated: isAnimated) { presented in
             if presented {
                 if let resolvedId,
@@ -961,9 +962,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                    !navigationController.isBeingDismissed {
                     self.setActiveWebView(id: resolvedId, webView: controller, navigationController: navigationController)
                 }
-                if let call = self.currentPluginCall, let resolvedId {
-                    call.resolve(["id": resolvedId])
-                    if self.currentPluginCall === call {
+                if let openCall, let resolvedId {
+                    openCall.resolve(["id": resolvedId])
+                    if self.currentPluginCall === openCall {
                         self.currentPluginCall = nil
                     }
                 }
@@ -971,16 +972,22 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 if let resolvedId,
                    let controller = self.webViewControllers[resolvedId] {
                     let url = controller.url?.absoluteString ?? ""
-                    if self.currentPluginCall != nil {
+                    if let openCall {
                         self.rollbackUnpresentedWebView(id: resolvedId)
-                        self.currentPluginCall?.reject("Failed to present webview")
+                        openCall.reject("Failed to present webview")
+                        if self.currentPluginCall === openCall {
+                            self.currentPluginCall = nil
+                        }
                     } else {
                         controller.cleanupWebView()
                         self.handleWebViewDidClose(id: resolvedId, url: url)
                     }
                 } else {
                     self.rollbackUnpresentedWebView(id: resolvedId)
-                    self.currentPluginCall?.reject("Failed to present webview")
+                    openCall?.reject("Failed to present webview")
+                    if let openCall, self.currentPluginCall === openCall {
+                        self.currentPluginCall = nil
+                    }
                 }
             }
         }

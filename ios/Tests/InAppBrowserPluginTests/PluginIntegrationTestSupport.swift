@@ -65,10 +65,16 @@ extension XCTestCase {
     ) async throws {
         let (host, window, plugin, directory) = try PluginIntegrationTestSupport.makeHostedPlugin()
         defer {
-            window.isHidden = true
             try? FileManager.default.removeItem(at: directory)
         }
         try await body(plugin, host, window, directory)
+        for _ in 0..<16 {
+            if plugin.navigationWebViewController == nil && plugin.webViewController == nil {
+                break
+            }
+            _ = try? await PluginIntegrationTestSupport.call(plugin.close, options: ["isAnimated": false])
+        }
+        window.isHidden = true
     }
 
     @MainActor
