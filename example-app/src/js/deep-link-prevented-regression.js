@@ -1,5 +1,5 @@
 import { InAppBrowser, ToolBarType, BackgroundColor } from "@capgo/capacitor-inappbrowser";
-import { openQaToolsPanel } from "./qa-tools.js";
+import { openQaToolsPanel, setMaestroReadyBanner } from "./qa-tools.js";
 
 const CUSTOM_SCHEME_URL = "capgo-maestro-deeplink://blocked";
 const HTTPS_URL = "https://example.com/";
@@ -242,9 +242,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
   runButton.disabled = false;
   openQaToolsPanel();
   const readyBanner = document.getElementById("maestro-ready-banner");
-  if (readyBanner) {
-    readyBanner.textContent = "Maestro Ready";
-  }
+  setMaestroReadyBanner(readyBanner);
   withMaestroNativeHarness((harness) => {
     if (typeof harness.setReady === "function") {
       harness.setReady(true);

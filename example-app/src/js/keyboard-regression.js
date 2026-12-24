@@ -4,6 +4,7 @@ import {
   syncMaestroNativeRunning,
   syncMaestroNativeStatus,
 } from "./maestro-native-harness.js";
+import { setMaestroReadyBanner } from "./qa-tools.js";
 
 const KEYBOARD_OPEN_THRESHOLD_PX = 120;
 const KEYBOARD_RESTORE_TOLERANCE_PX = 32;
@@ -254,7 +255,7 @@ export function attachKeyboardRegressionHarness() {
     syncMaestroNativeStatus(text, detailText);
 
     if (text === "Not started") {
-      readyBanner.textContent = "Maestro Ready";
+      setMaestroReadyBanner(readyBanner);
       return;
     }
 
@@ -393,7 +394,7 @@ export function attachKeyboardRegressionHarness() {
     syncMaestroNativeRunning(false);
   };
 
-  readyBanner.textContent = "Maestro Ready";
+  setMaestroReadyBanner(readyBanner);
   runButton.disabled = false;
   setStatus("Not started");
 

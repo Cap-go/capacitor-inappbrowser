@@ -20,11 +20,27 @@ esac
 
 flow_path=".maestro/visual-regression-assert.yaml"
 record_flow_path=".maestro/visual-regression-record.yaml"
+deep_link_flow_path=".maestro/deep-link-prevented-${platform}.yaml"
 
+# Suite mode runs the deep link prevented flow and the visual regression flow in ONE Maestro
+# invocation on the device that is already booted, so CI pays the simulator/emulator boot, the
+# app install and the Maestro driver start once instead of once per flow.
+# scripts/run-maestro-ci-suite.sh turns it on. The deep link flow runs first because the
+# Android flow expects the freshly started app; the visual flow relaunches the app itself.
+# Record mode never runs the suite, so a baseline refresh only records the visual flow.
+suite_mode=0
+if [ "$mode" = "assert" ] && [ "${MAESTRO_CI_SUITE:-0}" = "1" ]; then
+  suite_mode=1
+fi
+
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 maestro_bin="${HOME}/.maestro/bin/maestro"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-${platform}-visual-regression.log"
 debug_dir="/tmp/maestro-${platform}-visual-regression-debug"
+if [ "$platform" = "ios" ]; then
+  trap 'sh "$script_dir/stop-ios-maestro-leftovers-ci.sh" >/dev/null 2>&1 || true' EXIT
+fi
 
 if [ ! -x "$maestro_bin" ]; then
   maestro_bin="$(command -v maestro || true)"
@@ -71,6 +87,20 @@ print_timeline() {
   fi
 }
 
+# The current test.yml uploads maestro-artifacts but not the debug dir, so on a failed run keep
+# the screenshots and command logs where the upload finds them.
+keep_debug_output() {
+  if [ "$1" -eq 0 ] || [ ! -d "$debug_dir" ] || [ ! -d maestro-artifacts ]; then
+    return 0
+  fi
+  keep_dir="maestro-artifacts/maestro-debug-${platform}"
+  rm -rf "$keep_dir"
+  mkdir -p "$keep_dir"
+  find "$debug_dir" -maxdepth 6 -type f \( -name '*.png' -o -name 'commands-*.json' -o -name 'maestro.log' \) \
+    -exec cp {} "$keep_dir/" \; 2>/dev/null || true
+  echo "Kept Maestro debug output in $keep_dir"
+}
+
 run_flow() {
   set +e
   debug_args=""
@@ -78,11 +108,32 @@ run_flow() {
     rm -rf "$debug_dir"
     debug_args="--debug-output $debug_dir"
   fi
-  # shellcheck disable=SC2086
-  maestro_cmd test $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  if [ "$suite_mode" = "1" ]; then
+    if [ "$platform" = "android" ]; then
+      # The Android deep link flow does not launch the app itself; start it fresh so a retry
+      # never begins inside the browser a failed attempt left open.
+      sh "$script_dir/start-android-maestro-app.sh" "$app_id" "${app_id}/.MainActivity" || return $?
+    fi
+    suite_config="/tmp/maestro-${platform}-ci-suite-config.yaml"
+    {
+      echo "executionOrder:"
+      echo "  continueOnFailure: true"
+      echo "  flowsOrder:"
+      echo "    - $(basename "$deep_link_flow_path" .yaml)"
+      echo "    - $(basename "$flow_path" .yaml)"
+    } >"$suite_config"
+    echo "Maestro CI suite (${platform}): $deep_link_flow_path then $flow_path in one run"
+    # shellcheck disable=SC2086
+    maestro_cmd test $debug_args --config "$suite_config" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" \
+      "$deep_link_flow_path" "$flow_path" >"$log_file" 2>&1
+  else
+    # shellcheck disable=SC2086
+    maestro_cmd test $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  fi
   status=$?
   cat "$log_file"
   print_timeline
+  keep_debug_output "$status"
   return "$status"
 }
 
