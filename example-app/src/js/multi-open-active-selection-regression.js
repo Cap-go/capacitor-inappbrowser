@@ -116,7 +116,9 @@ export function attachMultiOpenActiveSelectionHarness() {
   };
 
   runButton.addEventListener("click", async () => {
-    readyBanner.textContent = "Maestro Ready";
+    if (Capacitor.getPlatform() !== "ios") {
+      readyBanner.textContent = "Maestro Ready";
+    }
     runButton.disabled = true;
     syncMaestroNativeRunning(true);
     const openedIds = [];

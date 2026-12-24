@@ -24,22 +24,10 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
 
     @MainActor
     private func runIssue824MultiOpenCheck() async {
-        let finish: (Bool, String) -> Void = { [weak self] ok, detail in
-            guard let webView = self?.bridge?.webView else {
-                return
-            }
-            let escaped = detail
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "'", with: "\\'")
-            let script =
-                "window.__capgoMaestroMultiOpenFinish?.({ok:\(ok ? "true" : "false"),detail:'\(escaped)'});"
-            webView.evaluateJavaScript(script, completionHandler: nil)
-        }
-
         let plugin =
             bridge?.plugin(withName: "CapgoInAppBrowser") ?? bridge?.plugin(withName: "InAppBrowser")
         guard let plugin else {
-            finish(false, "InAppBrowser plugin missing")
+            await deliverFinishToHost(ok: false, detail: "InAppBrowser plugin missing")
             return
         }
 
@@ -47,22 +35,54 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
             let idA = try await openWebView(plugin: plugin, url: "https://preserve-active-a.example.test/")
             do {
                 _ = try await openWebView(plugin: plugin, url: "https://preserve-active-b.example.test/")
-                _ = try? await closeWebView(plugin: plugin, id: idA)
-                finish(false, "second visible open unexpectedly succeeded on iOS")
+                await closeAndDismissHost(plugin: plugin, id: idA)
+                openedId = nil
+                await deliverFinishToHost(ok: false, detail: "second visible open unexpectedly succeeded on iOS")
                 return
             } catch {
                 let message = (error as NSError).localizedDescription
+                await closeAndDismissHost(plugin: plugin, id: idA)
+                openedId = nil
                 guard message.contains("Failed to present webview") else {
-                    _ = try? await closeWebView(plugin: plugin, id: idA)
-                    finish(false, message)
+                    await deliverFinishToHost(ok: false, detail: message)
                     return
                 }
-                _ = try? await closeWebView(plugin: plugin, id: idA)
-                finish(true, "Failed to present webview: \(message)")
+                await deliverFinishToHost(ok: true, detail: "Failed to present webview: \(message)")
             }
         } catch {
-            finish(false, (error as NSError).localizedDescription)
+            await deliverFinishToHost(ok: false, detail: (error as NSError).localizedDescription)
         }
+    }
+
+    @MainActor
+    private func closeAndDismissHost(plugin: CAPPlugin, id: String) async {
+        try? await closeWebView(plugin: plugin, id: id)
+        await waitForHostVisibleUnderModals()
+    }
+
+    @MainActor
+    private func waitForHostVisibleUnderModals() async {
+        let host = bridge?.viewController
+        for _ in 0 ..< 80 {
+            if host?.presentedViewController == nil {
+                return
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
+    @MainActor
+    private func deliverFinishToHost(ok: Bool, detail: String) async {
+        await waitForHostVisibleUnderModals()
+        guard let webView = bridge?.webView else {
+            return
+        }
+        let escaped = detail
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+        let script =
+            "window.__capgoMaestroMultiOpenFinish?.({ok:\(ok ? "true" : "false"),detail:'\(escaped)'});"
+        webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
     @MainActor
