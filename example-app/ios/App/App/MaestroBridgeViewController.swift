@@ -36,13 +36,11 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
             do {
                 _ = try await openWebView(plugin: plugin, url: "https://preserve-active-b.example.test/")
                 await closeAndDismissHost(plugin: plugin, id: idA)
-                openedId = nil
                 await deliverFinishToHost(ok: false, detail: "second visible open unexpectedly succeeded on iOS")
                 return
             } catch {
                 let message = (error as NSError).localizedDescription
                 await closeAndDismissHost(plugin: plugin, id: idA)
-                openedId = nil
                 guard message.contains("Failed to present webview") else {
                     await deliverFinishToHost(ok: false, detail: message)
                     return
