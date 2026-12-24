@@ -201,7 +201,12 @@ describe('iOS Maestro installer', () => {
 case "$2" in
   bootstatus)
     for line in 1 2 3 4 5 6 7 8 9 10 11 12; do
-      echo "bootstatus $BOOTSTATUS line $line"
+      message="bootstatus $BOOTSTATUS line $line"
+      if [ "$((line % 2))" -eq 0 ]; then
+        echo "$message" >&2
+      else
+        echo "$message"
+      fi
     done
     if [ "$BOOTSTATUS" = timeout ]; then exec sleep 2; fi
     if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
@@ -232,6 +237,8 @@ esac
         expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
         if (expectedStatus !== 0) {
           expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
+          const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');
+          expect(result.stderr).toContain(logTail);
           expect(result.stderr).toContain(`bootstatus ${bootstatus} line 3\n`);
           expect(result.stderr).toContain(`bootstatus ${bootstatus} line 12\n`);
           expect(result.stderr).not.toContain(`bootstatus ${bootstatus} line 2\n`);
