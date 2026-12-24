@@ -2008,13 +2008,6 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
     }
 
-    override open func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil {
-            resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
-        }
-    }
-
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
