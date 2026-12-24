@@ -8,9 +8,10 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
     private static let openSelector = NSSelectorFromString("openWebView:")
     private static let closeSelector = NSSelectorFromString("close:")
 
-    override func capacitorDidLoad() {
-        super.capacitorDidLoad()
-        bridge?.webView?.configuration.userContentController.add(self, name: Self.handlerName)
+    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let configuration = super.webViewConfiguration(for: instanceConfiguration)
+        configuration.userContentController.add(self, name: Self.handlerName)
+        return configuration
     }
 
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -36,8 +37,10 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
             webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
-        guard let plugin = bridge?.plugin(withName: "CapgoInAppBrowser") else {
-            finish(false, "CapgoInAppBrowser plugin missing")
+        let plugin =
+            bridge?.plugin(withName: "CapgoInAppBrowser") ?? bridge?.plugin(withName: "InAppBrowser")
+        guard let plugin else {
+            finish(false, "InAppBrowser plugin missing")
             return
         }
 
