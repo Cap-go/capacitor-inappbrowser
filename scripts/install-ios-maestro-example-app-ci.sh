@@ -58,29 +58,58 @@ log_phase() {
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
 log_phase "simctl boot"
 
-# Keep the deadline in the installer. A delayed subprocess waiter can observe
-# a late exit before checking its timeout. xcrun execs simctl in the same PID.
-bootstatus_with_deadline() {
-  local timeout="$1" pid status
-  shift
-  {
-    read -r pid || return 1
-    if read -r -t "$timeout" status; then
-      return "$status"
-    fi
-    kill -KILL "$pid" 2>/dev/null || true
-    echo "Simulator bootstatus capped at ${timeout}s; continuing for Maestro."
-  } < <(
-    "$@" >/tmp/maestro-ios-bootstatus.log 2>&1 &
-    pid=$!
-    echo "$pid"
-    # Report every exit status, including 142, separately from the deadline.
-    status=0
-    wait "$pid" 2>/dev/null || status=$?
-    echo "$status"
-  )
-}
-bootstatus_with_deadline 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b || {
+# Keep the timer independent of the waiter. Only a deadline kill confirmed
+# by the raw child status is a cap (an explicit exit 137 is still a failure).
+python3 -c '
+import os, select, signal, subprocess, sys
+
+timeout = int(sys.argv[1])
+reader, writer = os.pipe()
+
+def publish_group():
+    # Report before exec, even if the command immediately stops its waiter.
+    os.setsid()
+    os.write(writer, f"{os.getpid()}\n".encode())
+
+waiter = os.fork()
+if not waiter:
+    os.close(reader)
+    with open("/tmp/maestro-ios-bootstatus.log", "w") as log:
+        code = subprocess.call(sys.argv[2:], stdout=log, stderr=log, preexec_fn=publish_group)
+    os.write(writer, f"{code}\n".encode())
+    os._exit(0)
+
+os.close(writer)
+with os.fdopen(reader, "rb", buffering=0) as report:
+    pid = int(report.readline())
+    expired = not select.select([report], [], [], timeout)[0]
+    status = None if expired else report.readline()
+    capped = False
+    if not status:
+        # A stopped waiter can leave a zombie while descendants are still live.
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True).stdout.strip()
+        try:
+            os.killpg(pid, signal.SIGKILL)
+            capped = expired and bool(state) and not state.startswith(b"Z")
+        except ProcessLookupError:
+            pass  # The entire group already exited.
+        except PermissionError:
+            # macOS returns EPERM for a group containing only a zombie.
+            if not state.startswith(b"Z"):
+                raise
+    if expired:
+        # Resume a stopped waiter to reap the command, including an earlier exit.
+        os.kill(waiter, signal.SIGCONT)
+        status = report.readline()
+os.waitpid(waiter, 0)
+if not status:
+    sys.exit(1)
+code = int(status)
+if capped and code == -signal.SIGKILL:
+    print(f"Simulator bootstatus capped at {timeout}s; continuing for Maestro.")
+else:
+    sys.exit(code if code >= 0 else 128 - code)
+' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b || {
   status=$?
   echo "simctl bootstatus failed with status $status" >&2
   tail -n 10 /tmp/maestro-ios-bootstatus.log >&2 || true

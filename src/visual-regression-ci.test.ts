@@ -186,6 +186,10 @@ describe('iOS Maestro installer', () => {
   for (const [bootstatus, expectedStatus, stallWaiter = false] of [
     ['timeout', 0],
     ['timeout', 0, true],
+    ['closed-channel', 1],
+    ['23', 23, true],
+    ['137', 137, true],
+    ['SIGKILL', 137, true],
     ['23', 23],
     ['142', 142],
     ['SIGALRM', 142],
@@ -209,15 +213,33 @@ case "$2" in
         echo "$message"
       fi
     done
+    if [ "$BOOTSTATUS" = closed-channel ]; then
+      # Terminate the reporter after it has published the command PID.
+      sleep 0.1
+      kill -KILL "$PPID"
+      exit 0
+    fi
     if [ "$STALL_WAITER" = 1 ]; then
       # Deschedule the immediate waiter until bootstatus exits. Closing fd 3
       # resumes it even if the deadline kills the stub.
       waiter=$PPID
-      exec 3> >(cat >/dev/null; kill -CONT "$waiter")
+      exec 3> >(
+        cat >/dev/null
+        if [ "$BOOTSTATUS" != timeout ]; then sleep 0.6; fi
+        kill -CONT "$waiter"
+      )
       kill -STOP "$waiter"
+      # Exit before the deadline, but hold the status until after it.
+      if [ "$BOOTSTATUS" != timeout ]; then sleep 0.8; fi
     fi
-    if [ "$BOOTSTATUS" = timeout ]; then exec sleep 2; fi
+    if [ "$BOOTSTATUS" = timeout ]; then
+      echo $$ > bootstatus.pid
+      sleep 5 3>&- &
+      echo $! > descendant.pid
+      exec sleep 2
+    fi
     if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
+    if [ "$BOOTSTATUS" = SIGKILL ]; then kill -KILL $$; fi
     exit "$BOOTSTATUS" ;;
   install) touch installed ;;
 esac
@@ -244,6 +266,19 @@ esac
         expect(result.status).toBe(expectedStatus);
         expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
         expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
+        expect(result.stderr).not.toContain('Broken pipe');
+        if (bootstatus === 'timeout') {
+          const started = statSync(path.join(workspaceDir, 'bootstatus.pid')).mtimeMs;
+          const elapsed = statSync(path.join(workspaceDir, 'installed')).mtimeMs - started;
+          expect(elapsed).toBeGreaterThanOrEqual(900);
+          expect(elapsed).toBeLessThan(2000);
+          for (const file of ['bootstatus.pid', 'descendant.pid']) {
+            const pid = readFileSync(path.join(workspaceDir, file), 'utf8').trim();
+            const state = spawnSync('ps', ['-o', 'stat=', '-p', pid], { encoding: 'utf8' });
+            // An orphaned descendant may still be awaiting reaping by init.
+            expect(state.stdout.trim()).toMatch(/^(Z.*)?$/);
+          }
+        }
         if (expectedStatus !== 0) {
           expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
           const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');
