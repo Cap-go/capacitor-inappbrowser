@@ -153,6 +153,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private WebViewCallbacks buildCallbacks(String webViewId) {
         return new WebViewCallbacks() {
             @Override
+            public void releaseManagedWebViewRegistration() {
+                unregisterWebView(webViewId);
+            }
+
+            @Override
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
@@ -494,6 +499,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         syncActiveWebViewBackNavigation();
     }
 
+    private void syncCurrentUrlFromActiveWebView() {
+        if (webViewDialog == null) {
+            return;
+        }
+        String url = webViewDialog.getUrl();
+        if (url != null && !url.isEmpty()) {
+            currentUrl = url;
+        }
+    }
+
     private void syncActiveWebViewBackNavigation() {
         for (Map.Entry<String, WebViewDialog> entry : webViewDialogs.entrySet()) {
             entry.getValue().setActiveForBackNavigation(java.util.Objects.equals(entry.getKey(), activeWebViewId));
@@ -503,15 +518,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void unregisterWebView(String id) {
         webViewDialogs.remove(id);
         webViewStack.remove(id);
-        activeWebViewId = webViewStack.peekLast();
-        webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
-        syncActiveWebViewBackNavigation();
-        if (webViewDialog != null) {
-            String url = webViewDialog.getUrl();
-            if (url != null) {
-                currentUrl = url;
-            }
+        if (java.util.Objects.equals(id, activeWebViewId)) {
+            activeWebViewId = webViewStack.peekLast();
+            webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
         }
+        syncCurrentUrlFromActiveWebView();
+        syncActiveWebViewBackNavigation();
     }
 
     private String resolveTargetId(PluginCall call) {
@@ -1620,6 +1632,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     }
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     dialog.setHidden(false);
                     Options options = dialog.getOptions();
@@ -1662,6 +1675,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     }
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     call.resolve();
                 }
@@ -1690,6 +1704,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     dialog.bringToFrontLayer();
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     call.resolve();
                 }
