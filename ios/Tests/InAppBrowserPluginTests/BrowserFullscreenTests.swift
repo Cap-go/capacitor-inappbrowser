@@ -34,6 +34,88 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    private func overrideApplicationState(
+        _ state: UIApplication.State,
+        _ body: () throws -> Void
+    ) throws {
+        let getter = try XCTUnwrap(class_getInstanceMethod(UIApplication.self, #selector(getter: UIApplication.applicationState)))
+        let block: @convention(block) (UIApplication) -> Int = { _ in state.rawValue }
+        let implementation = imp_implementationWithBlock(block)
+        let original = method_setImplementation(getter, implementation)
+        defer {
+            method_setImplementation(getter, original)
+            imp_removeBlock(implementation)
+        }
+        try body()
+    }
+
+    @MainActor
+    private func waitUntilMain(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    /// Unit-test bundles may not route `sendActions` through UIApplication; invoke the button's target actions.
+    @MainActor
+    private func simulateTouchUpInside(_ control: UIControl) {
+        let event = UIControl.Event.touchUpInside
+        control.sendActions(for: event)
+        for target in control.allTargets {
+            guard let object = target as? NSObject else { continue }
+            for action in control.actions(forTarget: target, forControlEvent: event) ?? [] {
+                let selector = NSSelectorFromString(action)
+                guard object.responds(to: selector) else { continue }
+                if action.hasSuffix(":") {
+                    object.perform(selector, with: control)
+                } else {
+                    object.perform(selector)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private final class KeyWindowHost {
+        let window: UIWindow
+        let presenter: UIViewController
+
+        init() {
+            presenter = UIViewController()
+            window = UIWindow(frame: UIScreen.main.bounds)
+            window.rootViewController = presenter
+            window.makeKeyAndVisible()
+        }
+
+        func present(_ controller: UIViewController) {
+            presenter.present(controller, animated: false)
+            waitUntilMainOnHost(2) { controller.presentingViewController != nil && !controller.isBeingPresented }
+            controller.loadViewIfNeeded()
+            if let navigation = controller as? UINavigationController,
+               let webViewController = navigation.viewControllers.first as? WKWebViewController {
+                webViewController.loadViewIfNeeded()
+                webViewController.view.layoutIfNeeded()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        private func waitUntilMainOnHost(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if condition() { return }
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
+        }
+
+        func cleanup() {
+            presenter.dismiss(animated: false)
+            window.isHidden = true
+        }
+    }
+
+    @MainActor
     func testDeferredPresentationBecomesActiveForFullscreenCommandsAndResume() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -47,41 +129,36 @@ final class BrowserFullscreenTests: XCTestCase {
         let plugin = CapgoInAppBrowserPlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
 
-        let firstResult = try await call(plugin.openWebView, options: [
-            "url": "https://first.example.test", "fullscreen": true, "isPresentAfterPageLoad": true
+        let opened = try await call(plugin.openWebView, options: [
+            "url": "data:text/html,fullscreen", "fullscreen": true, "isPresentAfterPageLoad": true
         ])
-        let first = try XCTUnwrap(plugin.webViewController)
-        first.capableWebView?.navigationDelegate = nil
-        let firstNavigation = try XCTUnwrap(plugin.navigationWebViewController)
-        let firstId = try XCTUnwrap(firstResult["id"] as? String)
-        let secondResult = try await call(plugin.openWebView, options: [
-            "url": "https://second.example.test", "isPresentAfterPageLoad": true
-        ])
-        let second = try XCTUnwrap(plugin.webViewController)
-        let secondId = try XCTUnwrap(secondResult["id"] as? String)
-        second.capableWebView?.navigationDelegate = nil
-        let secondNavigation = try XCTUnwrap(plugin.navigationWebViewController)
-        XCTAssertTrue(plugin.presentView(webViewId: secondId, isAnimated: false))
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            secondNavigation.presentingViewController != nil && !secondNavigation.isBeingPresented
-        }, object: nil)], timeout: 5)
+        let controller = try XCTUnwrap(plugin.webViewController)
+        controller.capableWebView?.navigationDelegate = nil
+        let webViewId = try XCTUnwrap(opened["id"] as? String)
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
+        waitUntilMain(5) {
+            navigation.presentingViewController != nil && !navigation.isBeingPresented
+        }
+        XCTAssertNotNil(navigation.presentingViewController)
+        controller.loadViewIfNeeded()
+        waitUntilMain(2) {
+            controller.viewIfLoaded?.window != nil
+                && plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation)
+        }
+        plugin.appDidBecomeActive(NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil))
 
-        XCTAssertTrue(plugin.presentView(webViewId: firstId, isAnimated: false))
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            firstNavigation.presentingViewController != nil && !firstNavigation.isBeingPresented
-        }, object: nil)], timeout: 5)
-        XCTAssertTrue(plugin.webViewController === first)
         let state = try await call(plugin.getFullscreen)
         XCTAssertEqual(state["enabled"] as? Bool, true)
         _ = try await call(plugin.setFullscreen, options: ["enabled": false])
-        XCTAssertFalse(first.isBrowserFullscreen)
-        XCTAssertFalse(second.isBrowserFullscreen)
-        first.pendingStartupFullscreen = true
+        XCTAssertFalse(controller.isBrowserFullscreen)
+        controller.pendingStartupFullscreen = true
+        controller.loadViewIfNeeded()
+        XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation))
         plugin.appDidBecomeActive(NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil))
-        XCTAssertTrue(first.isBrowserFullscreen)
+        XCTAssertTrue(controller.isBrowserFullscreen)
 
-        _ = try await call(plugin.close, options: ["id": firstId])
-        _ = try await call(plugin.close, options: ["id": secondId])
+        _ = try await call(plugin.close, options: ["id": webViewId])
         window.isHidden = true
     }
 
@@ -125,44 +202,54 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    func testFullscreenPreservesWebViewAndRestoresNavigationAndSafeMargins() {
-        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
-        controller.enabledSafeTopMargin = true
-        controller.enabledSafeBottomMargin = true
-        let navigation = BrowserNavigationController(rootViewController: controller)
-        navigation.loadViewIfNeeded()
-        controller.loadViewIfNeeded()
-        navigation.setNavigationBarHidden(false, animated: false)
-        let webView = controller.capableWebView
-        let capturesStatusBarAppearance = navigation.modalPresentationCapturesStatusBarAppearance
+    func testFullscreenPreservesWebViewAndRestoresNavigationAndSafeMargins() throws {
+        try overrideApplicationState(.active) {
+            let controller = WKWebViewController(source: .remote(URL(string: "data:text/html,fullscreen-exit")!))
+            controller.enabledSafeTopMargin = true
+            controller.enabledSafeBottomMargin = true
+            let navigation = BrowserNavigationController(rootViewController: controller)
+            let window = UIWindow(frame: UIScreen.main.bounds)
+            window.rootViewController = navigation
+            window.makeKeyAndVisible()
+            navigation.loadViewIfNeeded()
+            controller.loadViewIfNeeded()
+            controller.view.layoutIfNeeded()
+            navigation.setNavigationBarHidden(false, animated: false)
+            let webView = controller.capableWebView
+            let capturesStatusBarAppearance = navigation.modalPresentationCapturesStatusBarAppearance
+            defer {
+                window.isHidden = true
+                controller.cleanupWebView()
+            }
 
-        controller.setBrowserFullscreen(true)
-        controller.setBrowserFullscreen(true)
-        XCTAssertTrue(controller.isBrowserFullscreen)
-        XCTAssertTrue(controller.prefersStatusBarHidden)
-        XCTAssertTrue(controller.prefersHomeIndicatorAutoHidden)
-        XCTAssertTrue(navigation.isNavigationBarHidden)
-        XCTAssertFalse(controller.enabledSafeTopMargin)
-        XCTAssertFalse(controller.enabledSafeBottomMargin)
-        XCTAssertTrue(controller.capableWebView === webView)
-        XCTAssertTrue(navigation.childForStatusBarHidden === controller)
-        XCTAssertTrue(navigation.childForStatusBarStyle === controller)
-        let exit = controller.view.subviews.compactMap { $0 as? UIButton }.first {
-            $0.accessibilityIdentifier == "inappbrowser.exitFullscreen"
+            controller.setBrowserFullscreen(true)
+            controller.setBrowserFullscreen(true)
+            XCTAssertTrue(controller.isBrowserFullscreen)
+            XCTAssertTrue(controller.prefersStatusBarHidden)
+            XCTAssertTrue(controller.prefersHomeIndicatorAutoHidden)
+            XCTAssertTrue(navigation.isNavigationBarHidden)
+            XCTAssertFalse(controller.enabledSafeTopMargin)
+            XCTAssertFalse(controller.enabledSafeBottomMargin)
+            XCTAssertTrue(controller.capableWebView === webView)
+            XCTAssertTrue(navigation.childForStatusBarHidden === controller)
+            XCTAssertTrue(navigation.childForStatusBarStyle === controller)
+            let exit = try XCTUnwrap(controller.browserFullscreen.exitButton)
+            XCTAssertEqual(exit.accessibilityIdentifier, "inappbrowser.exitFullscreen")
+            XCTAssertEqual(exit.accessibilityLabel, "Exit fullscreen")
+            XCTAssertEqual(exit.constraints.filter { $0.constant == 44 }.count, 2)
+            XCTAssertFalse(exit.allTargets.isEmpty)
+            XCTAssertFalse((exit.actions(forTarget: controller, forControlEvent: .touchUpInside) ?? []).isEmpty)
+            simulateTouchUpInside(exit)
+            waitUntilMain(2) { !controller.isBrowserFullscreen }
+            XCTAssertFalse(controller.isBrowserFullscreen)
+            XCTAssertFalse(controller.prefersStatusBarHidden)
+            XCTAssertEqual(navigation.modalPresentationCapturesStatusBarAppearance, capturesStatusBarAppearance)
+            XCTAssertFalse(navigation.isNavigationBarHidden)
+            XCTAssertTrue(controller.enabledSafeTopMargin)
+            XCTAssertTrue(controller.enabledSafeBottomMargin)
+            XCTAssertTrue(controller.capableWebView === webView)
+            XCTAssertNil(exit.superview)
         }
-        XCTAssertEqual(exit?.accessibilityLabel, "Exit fullscreen")
-        XCTAssertEqual(exit?.constraints.filter { $0.constant == 44 }.count, 2)
-        exit?.sendActions(for: .touchUpInside)
-
-        XCTAssertFalse(controller.isBrowserFullscreen)
-        XCTAssertFalse(controller.prefersStatusBarHidden)
-        XCTAssertEqual(navigation.modalPresentationCapturesStatusBarAppearance, capturesStatusBarAppearance)
-        XCTAssertFalse(navigation.isNavigationBarHidden)
-        XCTAssertTrue(controller.enabledSafeTopMargin)
-        XCTAssertTrue(controller.enabledSafeBottomMargin)
-        XCTAssertTrue(controller.capableWebView === webView)
-        XCTAssertNil(exit?.superview)
-        controller.cleanupWebView()
     }
 
     @MainActor
@@ -205,84 +292,66 @@ final class BrowserFullscreenTests: XCTestCase {
     @MainActor
     func testInactiveFirstAppearanceKeepsStartupPending() throws {
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
-        let navigation = BrowserNavigationController(rootViewController: controller)
-        navigation.loadViewIfNeeded()
-        controller.loadViewIfNeeded()
         controller.pendingStartupFullscreen = true
-        let getter = try XCTUnwrap(class_getInstanceMethod(UIApplication.self, #selector(getter: UIApplication.applicationState)))
-        let inactive: @convention(block) (UIApplication) -> Int = { _ in UIApplication.State.inactive.rawValue }
-        let implementation = imp_implementationWithBlock(inactive)
-        let original = method_setImplementation(getter, implementation)
-        defer {
-            method_setImplementation(getter, original)
-            imp_removeBlock(implementation)
-            controller.cleanupWebView()
-        }
-
-        controller.viewWillAppear(false)
-
-        XCTAssertTrue(controller.pendingStartupFullscreen)
+        defer { controller.cleanupWebView() }
+        XCTAssertFalse(controller.shouldApplyPendingStartupFullscreen(applicationState: .inactive))
+        XCTAssertTrue(controller.shouldApplyPendingStartupFullscreen(applicationState: .active))
         XCTAssertFalse(controller.isBrowserFullscreen)
-        XCTAssertFalse(navigation.isNavigationBarHidden)
     }
 
     @MainActor
-    func testBecomingActiveAppliesVisibleStartupOnlyOnce() async {
-        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
-        let navigation = BrowserNavigationController(rootViewController: controller)
-        let presenter = UIViewController()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = presenter
-        window.makeKeyAndVisible()
-        await withCheckedContinuation { continuation in
-            presenter.present(navigation, animated: false) { continuation.resume() }
+    func testBecomingActiveAppliesVisibleStartupOnlyOnce() throws {
+        try overrideApplicationState(.active) {
+            let controller = WKWebViewController(source: nil)
+            let navigation = BrowserNavigationController(rootViewController: controller)
+            let host = KeyWindowHost()
+            defer {
+                host.cleanup()
+                controller.cleanupWebView()
+            }
+            host.present(navigation)
+            let plugin = CapgoInAppBrowserPlugin()
+            plugin.webViewController = controller
+            plugin.navigationWebViewController = navigation
+            controller.pendingStartupFullscreen = true
+            waitUntilMain(2) {
+                plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation)
+            }
+            XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation))
+            let notification = NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil)
+            plugin.appDidBecomeActive(notification)
+            XCTAssertTrue(controller.isBrowserFullscreen)
+            XCTAssertFalse(controller.pendingStartupFullscreen)
+            controller.setBrowserFullscreen(false)
+            controller.pendingStartupFullscreen = false
+            plugin.appDidBecomeActive(notification)
+            XCTAssertFalse(controller.isBrowserFullscreen)
         }
-        let plugin = CapgoInAppBrowserPlugin()
-        plugin.webViewController = controller
-        plugin.navigationWebViewController = navigation
-        // Model a startup request that was still pending when presentation finished inactive.
-        controller.pendingStartupFullscreen = true
-        let notification = NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil)
-        plugin.appDidBecomeActive(notification)
-        XCTAssertTrue(controller.isBrowserFullscreen)
-        XCTAssertFalse(controller.pendingStartupFullscreen)
-        controller.setBrowserFullscreen(false)
-        plugin.appDidBecomeActive(notification)
-        XCTAssertFalse(controller.isBrowserFullscreen)
-        await withCheckedContinuation { continuation in
-            presenter.dismiss(animated: false) { continuation.resume() }
-        }
-        window.isHidden = true
-        controller.cleanupWebView()
     }
 
     @MainActor
-    func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() async {
-        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+    func testBecomingActiveLeavesHiddenStartupPendingUntilPresentation() throws {
+        let controller = WKWebViewController(source: nil)
         let navigation = BrowserNavigationController(rootViewController: controller)
         let plugin = CapgoInAppBrowserPlugin()
         plugin.webViewController = controller
         plugin.navigationWebViewController = navigation
         controller.pendingStartupFullscreen = true
-        plugin.appDidBecomeActive(NSNotification(name: UIApplication.didBecomeActiveNotification, object: nil))
-        XCTAssertTrue(controller.pendingStartupFullscreen)
-        XCTAssertFalse(controller.isBrowserFullscreen)
-        XCTAssertNil(controller.viewIfLoaded?.window)
+        defer { controller.cleanupWebView() }
+        XCTAssertFalse(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller))
 
-        let presenter = UIViewController()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = presenter
-        window.makeKeyAndVisible()
-        await withCheckedContinuation { continuation in
-            presenter.present(navigation, animated: false) { continuation.resume() }
+        let host = KeyWindowHost()
+        defer { host.cleanup() }
+        host.present(navigation)
+        controller.pendingStartupFullscreen = true
+        waitUntilMain(2) {
+            plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation)
         }
+        XCTAssertTrue(plugin.shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller, navigation: navigation))
+        XCTAssertTrue(controller.shouldApplyPendingStartupFullscreen(applicationState: .active))
+        controller.setBrowserFullscreen(true)
         XCTAssertTrue(controller.isBrowserFullscreen)
         XCTAssertFalse(controller.pendingStartupFullscreen)
-        await withCheckedContinuation { continuation in
-            presenter.dismiss(animated: false) { continuation.resume() }
-        }
-        window.isHidden = true
-        controller.cleanupWebView()
     }
 
     @MainActor

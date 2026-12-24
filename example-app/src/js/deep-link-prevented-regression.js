@@ -120,6 +120,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
   const setStatus = (line, extra = "") => {
     status.textContent = line;
     details.textContent = extra;
+    status.scrollIntoView({ block: "nearest", behavior: "instant" });
     syncMaestroNativeStatus(line, extra);
   };
 

@@ -15,6 +15,7 @@ const sourceFiles = [
   path.join(exampleDir, "src/js/proxy-regression.js"),
   path.join(exampleDir, "src/js/visual-regression.js"),
   path.join(exampleDir, "src/js/deep-link-prevented-regression.js"),
+  path.join(exampleDir, "src/js/download-preview-regression.js"),
   path.join(exampleDir, "src/js/download-lifecycle-regression.js"),
   path.join(exampleDir, "android/app/src/main/java/app/capgo/inappbrowser/MainActivity.java"),
 ];
@@ -40,7 +41,7 @@ async function listYamlFiles(dir) {
   return files;
 }
 
-function collectSelectors(yamlText) {
+function collectSelectors(yamlText, strictRegex = false) {
   const ids = new Set();
   const texts = new Set();
 
@@ -50,7 +51,19 @@ function collectSelectors(yamlText) {
 
   for (const match of yamlText.matchAll(/^\s*(?:visible|text):\s*['"]([^'"]+)['"]\s*$/gm)) {
     const raw = match[1].trim();
-    if (raw.includes("(-") || raw.includes("\\d") || raw.includes("\\.")) {
+    const looksLikeRegex =
+      raw.includes("(-") ||
+      raw.includes("\\d") ||
+      raw.includes("\\.") ||
+      (strictRegex && (raw.includes(".*") || raw.includes("[") || raw.includes("{")));
+    if (looksLikeRegex) {
+      if (strictRegex) {
+        // Regex selector of a failure flow: the literal text before the first regex token must still exist in the sources.
+        const literal = raw.split(/\.\*|\[|\\|\(-/)[0].trim();
+        if (literal.length >= 12) {
+          texts.add(literal);
+        }
+      }
       continue;
     }
     if (raw.includes(" | ")) {

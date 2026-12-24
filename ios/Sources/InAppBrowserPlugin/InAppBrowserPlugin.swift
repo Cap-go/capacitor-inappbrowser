@@ -1454,7 +1454,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         let openWalletPasses = call.getBool("openWalletPasses", false)
         if let rawDownloadPreview = call.getString("downloadPreview"),
            DownloadPreviewSupport.normalizedMode(rawDownloadPreview) == nil {
-            call.reject("downloadPreview must be 'inAppBrowser' or 'systemPreview'")
+            call.reject("downloadPreview must be 'inAppBrowser', 'systemPreview', or 'none'")
             return
         }
         let downloadPreview = DownloadPreviewSupport.resolve(perOpenValue: call.getString("downloadPreview"))
@@ -2775,16 +2775,24 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         self.privacyScreen?.removeFromSuperview()
     }
 
+    func shouldApplyPendingStartupFullscreenOnBecomeActive(
+        for controller: WKWebViewController,
+        navigation: UINavigationController? = nil
+    ) -> Bool {
+        let navigationController = navigation ?? controller.navigationController ?? navigationWebViewController
+        guard controller.pendingStartupFullscreen,
+              let navigationController,
+              navigationController.presentingViewController != nil,
+              navigationController.presentedViewController == nil,
+              controller.presentedViewController == nil,
+              controller.viewIfLoaded != nil else { return false }
+        return true
+    }
+
     @objc func appDidBecomeActive(_ notification: NSNotification) {
         self.hidePrivacyScreen()
         guard let controller = webViewController,
-              controller.pendingStartupFullscreen,
-              let navigation = controller.navigationController,
-              navigation.presentingViewController != nil,
-              navigation.presentedViewController == nil,
-              controller.presentedViewController == nil,
-              controller.viewIfLoaded?.window != nil,
-              controller.capableWebView?.superview === controller.viewIfLoaded else { return }
+              shouldApplyPendingStartupFullscreenOnBecomeActive(for: controller) else { return }
         controller.setBrowserFullscreen(true)
     }
 

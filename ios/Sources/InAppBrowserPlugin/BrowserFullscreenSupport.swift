@@ -70,6 +70,12 @@ extension WKWebViewController {
         }
     }
 
+    func shouldApplyPendingStartupFullscreen(
+        applicationState: UIApplication.State = UIApplication.shared.applicationState
+    ) -> Bool {
+        pendingStartupFullscreen && applicationState == .active
+    }
+
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         setBrowserFullscreen(false)
         stopReloadGesture()
