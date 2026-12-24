@@ -73,6 +73,24 @@ export function attachMultiOpenActiveSelectionHarness() {
 
   const isIssue824Refusal = (error) => describePluginError(error).includes(ISSUE_824_REFUSAL_TEXT);
 
+  const runNativeIosIssue824Check = () =>
+    new Promise((resolve, reject) => {
+      const handler = window.webkit?.messageHandlers?.capgoMaestroMultiOpen;
+      if (!handler) {
+        reject(new Error("capgoMaestroMultiOpen message handler unavailable"));
+        return;
+      }
+      window.__capgoMaestroMultiOpenFinish = (payload) => {
+        delete window.__capgoMaestroMultiOpenFinish;
+        if (payload?.ok) {
+          resolve(payload.detail ?? ISSUE_824_REFUSAL_TEXT);
+          return;
+        }
+        reject(new Error(payload?.detail ?? "native multi-open check failed"));
+      };
+      handler.postMessage("run");
+    });
+
   const setHarnessFailureBanner = (summary, detailText = "") => {
     const headline = `${HARNESS_FAIL_BANNER_PREFIX} ${summary}`.slice(0, 160);
     readyBanner.textContent = headline;
@@ -108,37 +126,24 @@ export function attachMultiOpenActiveSelectionHarness() {
     const platform = Capacitor.getPlatform();
     try {
       if (platform === "ios") {
-        setStatus("Opening webviews A and B in parallel (expected B refusal)", OPEN_URLS[0]);
-        const [firstOutcome, secondOutcome] = await Promise.allSettled([
-          InAppBrowser.openWebView({ url: OPEN_URLS[0] }),
-          InAppBrowser.openWebView({ url: OPEN_URLS[1] }),
-        ]);
-        if (firstOutcome.status !== "fulfilled") {
-          const detail = describePluginError(firstOutcome.reason);
-          setHarnessFailureBanner(`first open failed: ${detail}`, detail);
-          failureBannerSet = true;
-          throw firstOutcome.reason;
-        }
-        openedIds.push(firstOutcome.value.id);
-        setStatus("Open A ok", `id=${firstOutcome.value.id}`);
-        if (secondOutcome.status === "fulfilled") {
-          openedIds.push(secondOutcome.value.id);
-          const detail = `second visible open unexpectedly succeeded on iOS id=${secondOutcome.value.id}`;
-          setHarnessFailureBanner(detail, detail);
-          failureBannerSet = true;
-        } else {
-          const detail = describePluginError(secondOutcome.reason);
-          if (!isIssue824Refusal(secondOutcome.reason)) {
+        setStatus("Running native multi-open #824 refusal check", OPEN_URLS[0]);
+        try {
+          const detail = await runNativeIosIssue824Check();
+          if (!String(detail).includes(ISSUE_824_REFUSAL_TEXT)) {
             setHarnessFailureBanner(detail, detail);
             failureBannerSet = true;
-            throw secondOutcome.reason;
+          } else {
+            harnessDetail = String(detail);
+            harnessSucceeded = true;
+            setStatus(HARNESS_DONE_BANNER, harnessDetail);
+            readyBanner.textContent = HARNESS_DONE_BANNER;
+            console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
           }
-          harnessDetail = `${ISSUE_824_REFUSAL_TEXT}: ${detail}`;
-          harnessSucceeded = true;
-          await closeOpenedIds(openedIds);
-          setStatus(HARNESS_DONE_BANNER, harnessDetail);
-          readyBanner.textContent = HARNESS_DONE_BANNER;
-          console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
+        } catch (error) {
+          const detail = describePluginError(error);
+          setHarnessFailureBanner(detail, detail);
+          failureBannerSet = true;
+          throw error;
         }
       } else {
         setStatus("Opening webview A", OPEN_URLS[0]);
