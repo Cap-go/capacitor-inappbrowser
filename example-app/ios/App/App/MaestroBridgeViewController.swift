@@ -8,10 +8,9 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
     private static let openSelector = NSSelectorFromString("openWebView:")
     private static let closeSelector = NSSelectorFromString("close:")
 
-    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
-        let configuration = super.webViewConfiguration(for: instanceConfiguration)
-        configuration.userContentController.add(self, name: Self.handlerName)
-        return configuration
+    override func capacitorDidLoad() {
+        super.capacitorDidLoad()
+        bridge?.webView?.configuration.userContentController.add(self, name: Self.handlerName)
     }
 
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
