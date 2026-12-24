@@ -187,6 +187,7 @@ describe('iOS Maestro installer', () => {
     ['timeout', 0],
     ['23', 23],
     ['142', 142],
+    ['SIGALRM', 142],
     ['0', 0],
   ] as const) {
     it(`handles simctl bootstatus ${bootstatus}`, () => {
@@ -200,6 +201,7 @@ describe('iOS Maestro installer', () => {
 case "$2" in
   bootstatus)
     if [ "$BOOTSTATUS" = timeout ]; then exec sleep 2; fi
+    if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
     exit "$BOOTSTATUS" ;;
   install) touch installed ;;
 esac
