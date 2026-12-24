@@ -534,6 +534,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     private var isSetupDone = false
     var currentPluginCall: CAPPluginCall?
     private var pendingOpenWebViewCallsById: [String: CAPPluginCall] = [:]
+    private var deferredOpenPresentationPumpActiveIds = Set<String>()
     var isHidden = false
     var invisibilityMode: InvisibilityMode = .aware
     var webViewController: WKWebViewController?
@@ -801,6 +802,31 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private static let navigationPresentationConfirmationTimeout: TimeInterval = 10
 
+    private func beginDeferredOpenPresentationConfirmationPump(for webViewId: String) {
+        guard !deferredOpenPresentationPumpActiveIds.contains(webViewId) else {
+            return
+        }
+        deferredOpenPresentationPumpActiveIds.insert(webViewId)
+        DispatchQueue.main.async {
+            self.pumpDeferredOpenPresentationConfirmation(for: webViewId)
+        }
+    }
+
+    private func pumpDeferredOpenPresentationConfirmation(for webViewId: String) {
+        guard pendingOpenWebViewCallsById[webViewId] != nil else {
+            deferredOpenPresentationPumpActiveIds.remove(webViewId)
+            return
+        }
+        resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+        guard pendingOpenWebViewCallsById[webViewId] != nil else {
+            deferredOpenPresentationPumpActiveIds.remove(webViewId)
+            return
+        }
+        DispatchQueue.main.async {
+            self.pumpDeferredOpenPresentationConfirmation(for: webViewId)
+        }
+    }
+
     /// Resolves a deferred immediate `openWebView` once the presented navigation UI is on-screen.
     /// Backup when modal `present` completion does not run (e.g. main-queue pressure in hosted apps).
     func resolvePendingOpenWebViewPresentationIfNeeded(webViewId: String) {
@@ -817,7 +843,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let navigationOnScreen =
-                self.isNavigationControllerPresented(navigationController)
+                navigationController.presentingViewController != nil
+                || self.isNavigationControllerPresented(navigationController)
                 || navigationController.viewIfLoaded?.window != nil
             let webViewOnScreen = webViewController.viewIfLoaded?.window != nil
             guard navigationOnScreen || webViewOnScreen else {
@@ -881,6 +908,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         registerWebView(id: webViewId, webView: webView, navigationController: navigationController)
         pendingOpenWebViewCallsById[webViewId] = call
+        beginDeferredOpenPresentationConfirmationPump(for: webViewId)
     }
 
     internal func hasDeferredOpenCallForTesting(webViewId: String) -> Bool {
@@ -1029,6 +1057,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let call = pendingOpenWebViewCallsById.removeValue(forKey: id) else {
             return
         }
+        deferredOpenPresentationPumpActiveIds.remove(id)
         if let message {
             if unregisterOnFailure {
                 unregisterWebView(id: id)
@@ -2236,6 +2265,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 )
                 if requiresPresentationConfirmation {
                     self.pendingOpenWebViewCallsById[webViewId] = call
+                    self.beginDeferredOpenPresentationConfirmationPump(for: webViewId)
                 }
                 if !self.presentView(webViewId: webViewId, isAnimated: isAnimated) {
                     self.pendingOpenWebViewCallsById.removeValue(forKey: webViewId)

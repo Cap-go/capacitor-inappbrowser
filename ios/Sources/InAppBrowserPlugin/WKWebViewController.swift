@@ -2008,6 +2008,13 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
     }
 
+    override open func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
+        }
+    }
+
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
@@ -2971,6 +2978,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     override open func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
         if !self.viewWasPresented {
             self.setupViewElements()
             setUpState()
@@ -3012,7 +3020,6 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 view.backgroundColor = color
             }
         }
-        resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
     }
 
     override open func viewDidAppear(_ animated: Bool) {
