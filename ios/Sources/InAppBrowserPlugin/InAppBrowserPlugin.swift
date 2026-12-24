@@ -535,6 +535,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     var currentPluginCall: CAPPluginCall?
     private var pendingOpenWebViewCallsById: [String: CAPPluginCall] = [:]
     private var deferredOpenPresentationPumpActiveIds = Set<String>()
+    private var deferredOpenPresentationPumpIterationsById: [String: Int] = [:]
+    private static let deferredOpenPresentationPumpMaxIterations = 500
     var isHidden = false
     var invisibilityMode: InvisibilityMode = .aware
     var webViewController: WKWebViewController?
@@ -807,19 +809,34 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         deferredOpenPresentationPumpActiveIds.insert(webViewId)
+        deferredOpenPresentationPumpIterationsById[webViewId] = 0
         DispatchQueue.main.async {
             self.pumpDeferredOpenPresentationConfirmation(for: webViewId)
         }
     }
 
+    private func endDeferredOpenPresentationConfirmationPump(for webViewId: String) {
+        deferredOpenPresentationPumpActiveIds.remove(webViewId)
+        deferredOpenPresentationPumpIterationsById.removeValue(forKey: webViewId)
+    }
+
     private func pumpDeferredOpenPresentationConfirmation(for webViewId: String) {
         guard pendingOpenWebViewCallsById[webViewId] != nil else {
-            deferredOpenPresentationPumpActiveIds.remove(webViewId)
+            endDeferredOpenPresentationConfirmationPump(for: webViewId)
+            return
+        }
+        let iterations = (deferredOpenPresentationPumpIterationsById[webViewId] ?? 0) + 1
+        deferredOpenPresentationPumpIterationsById[webViewId] = iterations
+        if iterations > Self.deferredOpenPresentationPumpMaxIterations {
+            endDeferredOpenPresentationConfirmationPump(for: webViewId)
             return
         }
         resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
         guard pendingOpenWebViewCallsById[webViewId] != nil else {
-            deferredOpenPresentationPumpActiveIds.remove(webViewId)
+            endDeferredOpenPresentationConfirmationPump(for: webViewId)
+            return
+        }
+        guard deferredOpenPresentationPumpActiveIds.contains(webViewId) else {
             return
         }
         DispatchQueue.main.async {
@@ -1057,7 +1074,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let call = pendingOpenWebViewCallsById.removeValue(forKey: id) else {
             return
         }
-        deferredOpenPresentationPumpActiveIds.remove(id)
+        endDeferredOpenPresentationConfirmationPump(for: id)
         if let message {
             if unregisterOnFailure {
                 unregisterWebView(id: id)
