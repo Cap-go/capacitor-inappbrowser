@@ -50,12 +50,32 @@ step_end
 
 step_start "xcodebuild test-without-building"
 cd "$ROOT"
-xcodebuild test-without-building \
-  -scheme "$SCHEME" \
-  -destination "$SIMULATOR_DESTINATION" \
-  -only-testing:"$TEST_TARGET" \
-  -derivedDataPath "$DERIVED_DATA" \
-  -clonedSourcePackagesDirPath "$SWIFTPM_CLONES" \
-  CODE_SIGNING_ALLOWED=NO \
-  COMPILER_INDEX_STORE_ENABLE=NO
+XCTESTRUN=""
+if [ -f "$ROOT/build/ios-presentation-xctestrun.txt" ]; then
+  XCTESTRUN="$(tr -d '\r\n' <"$ROOT/build/ios-presentation-xctestrun.txt")"
+fi
+if [ -z "$XCTESTRUN" ] || [ ! -f "$XCTESTRUN" ]; then
+  XCTESTRUN="$(find "$DERIVED_DATA" -path '*/Build/Products/*.xctestrun' -type f 2>/dev/null | head -1)"
+fi
+if [ -n "$XCTESTRUN" ] && [ -f "$XCTESTRUN" ]; then
+  echo "[presentation-test] using xctestrun=$XCTESTRUN"
+  xcodebuild test-without-building \
+    -xctestrun "$XCTESTRUN" \
+    -destination "$SIMULATOR_DESTINATION" \
+    -only-testing:"$TEST_TARGET" \
+    -skipPackageUpdates \
+    CODE_SIGNING_ALLOWED=NO \
+    COMPILER_INDEX_STORE_ENABLE=NO
+else
+  echo "[presentation-test] no xctestrun; falling back to scheme" >&2
+  xcodebuild test-without-building \
+    -scheme "$SCHEME" \
+    -destination "$SIMULATOR_DESTINATION" \
+    -only-testing:"$TEST_TARGET" \
+    -derivedDataPath "$DERIVED_DATA" \
+    -clonedSourcePackagesDirPath "$SWIFTPM_CLONES" \
+    -skipPackageUpdates \
+    CODE_SIGNING_ALLOWED=NO \
+    COMPILER_INDEX_STORE_ENABLE=NO
+fi
 step_end

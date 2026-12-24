@@ -123,6 +123,7 @@ jobs:
           path: |
             build/ios-xctest-derived
             build/swiftpm-clones-presentation
+            build/ios-presentation-xctestrun.txt
           retention-days: 1
           compression-level: 6
       - name: Upload iOS Maestro app artifact
@@ -140,6 +141,15 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
+      - name: Cache SwiftPM clones (presentation test runner)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            build/swiftpm-clones-presentation
+          key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', 'ios/Sources/**', 'ios/Tests/**', '!**/node_modules/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cap9-ios-
       - name: Download iOS presentation test DerivedData
         uses: actions/download-artifact@v4
         with:

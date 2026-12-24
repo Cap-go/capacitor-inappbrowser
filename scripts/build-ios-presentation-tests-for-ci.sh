@@ -31,4 +31,12 @@ xcodebuild build-for-testing \
   -clonedSourcePackagesDirPath "$SWIFTPM_CLONES" \
   CODE_SIGNING_ALLOWED=NO \
   COMPILER_INDEX_STORE_ENABLE=NO
+
+XCTESTRUN="$(find "$DERIVED_DATA" -path '*/Build/Products/*.xctestrun' -type f 2>/dev/null | head -1)"
+if [ -z "$XCTESTRUN" ]; then
+  echo "No .xctestrun found under $DERIVED_DATA" >&2
+  exit 1
+fi
+printf '%s\n' "$XCTESTRUN" >"$ROOT/build/ios-presentation-xctestrun.txt"
+echo "[presentation-build] xctestrun=$XCTESTRUN"
 step_end

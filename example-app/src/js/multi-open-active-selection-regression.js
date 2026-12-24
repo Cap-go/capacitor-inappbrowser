@@ -107,25 +107,31 @@ export function attachMultiOpenActiveSelectionHarness() {
     let failureBannerSet = false;
     const platform = Capacitor.getPlatform();
     try {
-      setStatus("Opening webview A", OPEN_URLS[0]);
-      const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
-      openedIds.push(first.id);
-      setStatus("Open A ok", `id=${first.id}`);
-
       if (platform === "ios") {
-        setStatus("Opening webview B (expected refusal)", OPEN_URLS[1]);
-        try {
-          const second = await InAppBrowser.openWebView({ url: OPEN_URLS[1] });
-          openedIds.push(second.id);
-          const detail = `second visible open unexpectedly succeeded on iOS id=${second.id}`;
+        setStatus("Opening webviews A and B in parallel (expected B refusal)", OPEN_URLS[0]);
+        const [firstOutcome, secondOutcome] = await Promise.allSettled([
+          InAppBrowser.openWebView({ url: OPEN_URLS[0] }),
+          InAppBrowser.openWebView({ url: OPEN_URLS[1] }),
+        ]);
+        if (firstOutcome.status !== "fulfilled") {
+          const detail = describePluginError(firstOutcome.reason);
+          setHarnessFailureBanner(`first open failed: ${detail}`, detail);
+          failureBannerSet = true;
+          throw firstOutcome.reason;
+        }
+        openedIds.push(firstOutcome.value.id);
+        setStatus("Open A ok", `id=${firstOutcome.value.id}`);
+        if (secondOutcome.status === "fulfilled") {
+          openedIds.push(secondOutcome.value.id);
+          const detail = `second visible open unexpectedly succeeded on iOS id=${secondOutcome.value.id}`;
           setHarnessFailureBanner(detail, detail);
           failureBannerSet = true;
-        } catch (error) {
-          const detail = describePluginError(error);
-          if (!isIssue824Refusal(error)) {
+        } else {
+          const detail = describePluginError(secondOutcome.reason);
+          if (!isIssue824Refusal(secondOutcome.reason)) {
             setHarnessFailureBanner(detail, detail);
             failureBannerSet = true;
-            throw error;
+            throw secondOutcome.reason;
           }
           harnessDetail = `${ISSUE_824_REFUSAL_TEXT}: ${detail}`;
           harnessSucceeded = true;
@@ -135,6 +141,10 @@ export function attachMultiOpenActiveSelectionHarness() {
           console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
         }
       } else {
+        setStatus("Opening webview A", OPEN_URLS[0]);
+        const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
+        openedIds.push(first.id);
+        setStatus("Open A ok", `id=${first.id}`);
         for (let index = 1; index < OPEN_URLS.length; index += 1) {
           const label = String.fromCharCode(65 + index);
           setStatus(`Opening webview ${label}`, OPEN_URLS[index]);
