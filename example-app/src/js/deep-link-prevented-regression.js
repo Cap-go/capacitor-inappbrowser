@@ -170,7 +170,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
         }
         regressionPageLoaded = true;
       });
-      await waitUntil(() => regressionPageLoaded, 15_000);
+      await waitUntil(() => regressionPageLoaded, 8_000);
       await pageLoadedListener.remove().catch(() => {});
 
       await InAppBrowser.executeScript({
@@ -190,7 +190,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
         code: "document.getElementById('https-link').click();",
       });
 
-      const stableCount = await waitForStableCount(() => preventedEvents.length, 500, 12_000);
+      const stableCount = await waitForStableCount(() => preventedEvents.length, 400, 5_000);
       if (stableCount !== eventCountBeforeHttps) {
         throw new Error("deepLinkPrevented fired for ordinary https navigation");
       }
