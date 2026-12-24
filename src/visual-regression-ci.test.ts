@@ -183,21 +183,22 @@ describe('visual regression CI wiring (issue #722)', () => {
 });
 
 describe('iOS Maestro installer', () => {
-  for (const [bootstatus, expectedStatus] of [
+  for (const [bootstatus, expectedStatus, stallWaiter = false] of [
     ['timeout', 0],
+    ['timeout', 0, true],
     ['23', 23],
     ['142', 142],
     ['SIGALRM', 142],
     ['0', 0],
   ] as const) {
-    it(`handles simctl bootstatus ${bootstatus}`, () => {
+    it(`handles simctl bootstatus ${bootstatus}${stallWaiter ? ' with a stalled waiter' : ''}`, () => {
       const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
       try {
         mkdirSync(path.join(workspaceDir, 'App.app'));
         writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
         writeFileSync(
           path.join(stubBinDir, 'xcrun'),
-          `#!/bin/sh
+          `#!/bin/bash
 case "$2" in
   bootstatus)
     for line in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -208,6 +209,13 @@ case "$2" in
         echo "$message"
       fi
     done
+    if [ "$STALL_WAITER" = 1 ]; then
+      # Deschedule the immediate waiter until bootstatus exits. Closing fd 3
+      # resumes it even if the deadline kills the stub.
+      waiter=$PPID
+      exec 3> >(cat >/dev/null; kill -CONT "$waiter")
+      kill -STOP "$waiter"
+    fi
     if [ "$BOOTSTATUS" = timeout ]; then exec sleep 2; fi
     if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
     exit "$BOOTSTATUS" ;;
@@ -229,6 +237,7 @@ esac
             PATH: `${stubBinDir}:/usr/bin:/bin`,
             IOS_SIMULATOR_UDID: 'stub',
             BOOTSTATUS: bootstatus,
+            STALL_WAITER: stallWaiter ? '1' : '0',
           },
           encoding: 'utf8',
         });
