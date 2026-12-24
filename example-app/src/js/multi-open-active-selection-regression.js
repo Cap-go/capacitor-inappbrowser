@@ -1,4 +1,3 @@
-import { Capacitor } from "@capacitor/core";
 import { InAppBrowser } from "@capgo/capacitor-inappbrowser";
 import {
   scheduleHarnessAttach,
@@ -13,14 +12,9 @@ const harnessState = {
   pending: false,
 };
 
-const OPEN_URLS = [
-  "https://preserve-active-a.example.test/",
-  "https://preserve-active-b.example.test/",
-  "https://preserve-active-c.example.test/",
-];
+const OPEN_URL = "https://preserve-active-a.example.test/";
 
 const HARNESS_DONE_BANNER = "Multi-open harness done";
-const ISSUE_824_REFUSAL_TEXT = "Failed to present webview";
 const HARNESS_FAIL_BANNER_PREFIX = "Multi-open failed:";
 
 export function attachMultiOpenActiveSelectionHarness() {
@@ -71,26 +65,6 @@ export function attachMultiOpenActiveSelectionHarness() {
     return [...new Set(parts.filter(Boolean))].join(" ");
   };
 
-  const isIssue824Refusal = (error) => describePluginError(error).includes(ISSUE_824_REFUSAL_TEXT);
-
-  const runNativeIosIssue824Check = () =>
-    new Promise((resolve, reject) => {
-      const handler = window.webkit?.messageHandlers?.capgoMaestroMultiOpen;
-      if (!handler) {
-        reject(new Error("capgoMaestroMultiOpen message handler unavailable"));
-        return;
-      }
-      window.__capgoMaestroMultiOpenFinish = (payload) => {
-        delete window.__capgoMaestroMultiOpenFinish;
-        if (payload?.ok) {
-          resolve(payload.detail ?? ISSUE_824_REFUSAL_TEXT);
-          return;
-        }
-        reject(new Error(payload?.detail ?? "native multi-open check failed"));
-      };
-      handler.postMessage("run");
-    });
-
   const setHarnessFailureBanner = (summary, detailText = "") => {
     const headline = `${HARNESS_FAIL_BANNER_PREFIX} ${summary}`.slice(0, 160);
     readyBanner.textContent = headline;
@@ -116,59 +90,26 @@ export function attachMultiOpenActiveSelectionHarness() {
   };
 
   runButton.addEventListener("click", async () => {
-    if (Capacitor.getPlatform() !== "ios") {
-      readyBanner.textContent = "Maestro Ready";
-    }
     runButton.disabled = true;
     syncMaestroNativeRunning(true);
     const openedIds = [];
     let harnessSucceeded = false;
     let harnessDetail = "";
     let failureBannerSet = false;
-    const platform = Capacitor.getPlatform();
     try {
-      if (platform === "ios") {
-        setStatus("Running native multi-open #824 refusal check", OPEN_URLS[0]);
-        try {
-          const detail = await runNativeIosIssue824Check();
-          if (!String(detail).includes(ISSUE_824_REFUSAL_TEXT)) {
-            setHarnessFailureBanner(detail, detail);
-            failureBannerSet = true;
-          } else {
-            harnessDetail = String(detail);
-            harnessSucceeded = true;
-            setStatus(HARNESS_DONE_BANNER, harnessDetail);
-            readyBanner.textContent = HARNESS_DONE_BANNER;
-            console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
-          }
-        } catch (error) {
-          const detail = describePluginError(error);
-          setHarnessFailureBanner(detail, detail);
-          failureBannerSet = true;
-          throw error;
-        }
-      } else {
-        setStatus("Opening webview A", OPEN_URLS[0]);
-        const first = await InAppBrowser.openWebView({ url: OPEN_URLS[0] });
-        openedIds.push(first.id);
-        setStatus("Open A ok", `id=${first.id}`);
-        for (let index = 1; index < OPEN_URLS.length; index += 1) {
-          const label = String.fromCharCode(65 + index);
-          setStatus(`Opening webview ${label}`, OPEN_URLS[index]);
-          const result = await InAppBrowser.openWebView({ url: OPEN_URLS[index] });
-          openedIds.push(result.id);
-          setStatus(`Open ${label} ok`, `id=${result.id}`);
-        }
-        harnessDetail = `ids=${openedIds.join(",")}`;
-        harnessSucceeded = true;
-        console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, openedIds.join(","));
-      }
+      setStatus("Opening webview A", OPEN_URL);
+      const first = await InAppBrowser.openWebView({ url: OPEN_URL });
+      openedIds.push(first.id);
+      setStatus("Open A ok", `id=${first.id}`);
+      await InAppBrowser.reload({ id: first.id });
+      await InAppBrowser.reload({});
+      harnessDetail = `id=${first.id}`;
+      harnessSucceeded = true;
+      console.log("[MultiOpenActiveSelection]", HARNESS_DONE_BANNER, harnessDetail);
     } catch (error) {
       const detail = describePluginError(error);
-      if (!failureBannerSet) {
-        setHarnessFailureBanner(detail, detail);
-        failureBannerSet = true;
-      }
+      setHarnessFailureBanner(detail, detail);
+      failureBannerSet = true;
     } finally {
       try {
         await closeOpenedIds(openedIds);

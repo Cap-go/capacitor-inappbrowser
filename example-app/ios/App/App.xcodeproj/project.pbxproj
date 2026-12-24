@@ -17,7 +17,6 @@
 		8D3A8932B6F740478056E554 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A73692A421A4CDCAC6BA55E /* SceneDelegate.swift */; };
 		551D92134AFB4CC4AC1F3FB0 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A50AB95630E4944BF0EC399 /* App.swift */; };
 		3600F4E6E46843EFAB566969 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 322857A9746C426997CFA6A1 /* CapacitorView.swift */; };
-		7A1B2C3D4E5F6789012345A6 /* MaestroBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B2C3D4E5F6789012345A5 /* MaestroBridgeViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -32,7 +31,6 @@
 		9A73692A421A4CDCAC6BA55E /* SceneDelegate.swift */ = {isa = PBXFileReference; name = "SceneDelegate.swift"; path = "SceneDelegate.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
 		1A50AB95630E4944BF0EC399 /* App.swift */ = {isa = PBXFileReference; name = "App.swift"; path = "App.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
 		322857A9746C426997CFA6A1 /* CapacitorView.swift */ = {isa = PBXFileReference; name = "CapacitorView.swift"; path = "CapacitorView.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
-		7A1B2C3D4E5F6789012345A5 /* MaestroBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaestroBridgeViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -76,7 +74,6 @@
 				9A73692A421A4CDCAC6BA55E /* SceneDelegate.swift */,
 				1A50AB95630E4944BF0EC399 /* App.swift */,
 				322857A9746C426997CFA6A1 /* CapacitorView.swift */,
-				7A1B2C3D4E5F6789012345A5 /* MaestroBridgeViewController.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -165,7 +162,6 @@
 				8D3A8932B6F740478056E554 /* SceneDelegate.swift in Sources */,
 				551D92134AFB4CC4AC1F3FB0 /* App.swift in Sources */,
 				3600F4E6E46843EFAB566969 /* CapacitorView.swift in Sources */,
-				7A1B2C3D4E5F6789012345A6 /* MaestroBridgeViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

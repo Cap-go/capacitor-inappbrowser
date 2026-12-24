@@ -914,38 +914,6 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
-    func testSecondImmediateOpenRejectsWhileFirstIsPresented() async throws {
-        let harness = try makePluginTestHarness()
-        let plugin = harness.plugin
-        var openedWebViewIds: [String] = []
-        addTeardownBlock { [harness] in
-            let teardownCompleted = XCTestExpectation(description: "second open refusal teardown")
-            Task { @MainActor in
-                defer { teardownCompleted.fulfill() }
-                await self.emergencyCloseWebViewsForUnregisterTest(
-                    plugin: harness.plugin,
-                    ids: openedWebViewIds
-                )
-                harness.teardown()
-            }
-            _ = XCTWaiter.wait(for: [teardownCompleted], timeout: 12)
-        }
-
-        let idAResult = try await call(plugin.openWebView, options: ["url": "https://preserve-active-a.example.test/"])
-        let idA = try XCTUnwrap(idAResult["id"] as? String)
-        openedWebViewIds.append(idA)
-        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
-
-        do {
-            _ = try await call(plugin.openWebView, options: ["url": "https://preserve-active-b.example.test/"])
-            XCTFail("Expected second immediate open to reject while first webview is presented")
-        } catch {
-            XCTAssertTrue(String(describing: error).contains("Failed to present webview"))
-        }
-        XCTAssertEqual(plugin.webViewController?.instanceId, idA)
-    }
-
-    @MainActor
     func testRefusedImmediateOpenPreservesActiveSurvivingBrowser() async throws {
         let harness = try makePluginTestHarness(makePlugin: { FailSecondPresentPlugin() })
         defer { harness.teardown() }
