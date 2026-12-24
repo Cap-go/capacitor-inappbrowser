@@ -4,9 +4,7 @@ import WebKit
 /// Example-app bridge that can run the iOS #824 multi-open refusal check natively (Maestro harness).
 final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
     private static let handlerName = "capgoMaestroMultiOpen"
-    /// Must exceed `navigationPresentationConfirmationTimeout` (10s) used for deferred immediate opens.
-    private static let callTimeoutSeconds: TimeInterval = 55
-    private static let overallCheckTimeoutSeconds: TimeInterval = 75
+    private static let callTimeoutSeconds: TimeInterval = 12
     private var teardownWebViewIds: [String] = []
     private static let openSelector = NSSelectorFromString("openWebView:")
     private static let closeSelector = NSSelectorFromString("close:")
@@ -40,48 +38,25 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
         }
 
         do {
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask { @MainActor in
-                    try await self.runIssue824MultiOpenCheckBody(plugin: plugin)
+            let idA = try await openWebView(plugin: plugin, url: "https://preserve-active-a.example.test/")
+            teardownWebViewIds.append(idA)
+            do {
+                _ = try await openWebView(plugin: plugin, url: "https://preserve-active-b.example.test/")
+                await closeAndDismissHost(plugin: plugin, id: idA)
+                await deliverFinishToHost(ok: false, detail: "second visible open unexpectedly succeeded on iOS")
+                return
+            } catch {
+                let message = (error as NSError).localizedDescription
+                await closeAndDismissHost(plugin: plugin, id: idA)
+                guard message.contains("Failed to present webview") else {
+                    await deliverFinishToHost(ok: false, detail: message)
+                    return
                 }
-                group.addTask {
-                    try await Task.sleep(nanoseconds: UInt64(Self.overallCheckTimeoutSeconds * 1_000_000_000))
-                    throw NSError(
-                        domain: "MaestroMultiOpen",
-                        code: 6,
-                        userInfo: [NSLocalizedDescriptionKey: "native multi-open check timed out"]
-                    )
-                }
-                _ = try await group.next()
-                group.cancelAll()
+                await deliverFinishToHost(ok: true, detail: "Failed to present webview: \(message)")
             }
         } catch {
             await emergencyTeardown(plugin: plugin)
             await deliverFinishToHost(ok: false, detail: (error as NSError).localizedDescription)
-        }
-    }
-
-    @MainActor
-    private func runIssue824MultiOpenCheckBody(plugin: CAPPlugin) async throws {
-        let idA = try await openWebView(plugin: plugin, url: "https://preserve-active-a.example.test/")
-        teardownWebViewIds.append(idA)
-        do {
-            _ = try await openWebView(plugin: plugin, url: "https://preserve-active-b.example.test/")
-            await closeAndDismissHost(plugin: plugin, id: idA)
-            throw NSError(
-                domain: "MaestroMultiOpen",
-                code: 7,
-                userInfo: [NSLocalizedDescriptionKey: "second visible open unexpectedly succeeded on iOS"]
-            )
-        } catch let error as NSError where error.domain == "MaestroMultiOpen" && error.code == 7 {
-            throw error
-        } catch {
-            let message = (error as NSError).localizedDescription
-            await closeAndDismissHost(plugin: plugin, id: idA)
-            guard message.contains("Failed to present webview") else {
-                throw error
-            }
-            await deliverFinishToHost(ok: true, detail: "Failed to present webview: \(message)")
         }
     }
 
@@ -138,12 +113,15 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
         let escaped = detail
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "'", with: "\\'")
-        let bannerJs =
+        let failHeadlineEscaped = String("Multi-open failed: \(detail)".prefix(160))
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+        let failBannerJs =
             ok
-                ? "var b=document.getElementById('maestro-ready-banner');if(b)b.textContent='Multi-open harness done';"
-                : ""
+                ? ""
+                : "var b=document.getElementById('maestro-ready-banner');if(b)b.textContent='\(failHeadlineEscaped)';"
         let script =
-            "window.__capgoMaestroMultiOpenFinish?.({ok:\(ok ? "true" : "false"),detail:'\(escaped)'});\(bannerJs)"
+            "window.__capgoMaestroMultiOpenFinish?.({ok:\(ok ? "true" : "false"),detail:'\(escaped)'});\(failBannerJs)"
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
@@ -174,11 +152,7 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
 
     @MainActor
     private func invokeOpen(plugin: CAPPlugin, url: String) async throws -> String {
-        let data = try await invoke(
-            plugin: plugin,
-            selector: Self.openSelector,
-            options: ["url": url, "isAnimated": false]
-        )
+        let data = try await invoke(plugin: plugin, selector: Self.openSelector, options: ["url": url])
         guard let id = data["id"] as? String else {
             throw NSError(
                 domain: "MaestroMultiOpen",

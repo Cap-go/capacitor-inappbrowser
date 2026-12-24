@@ -819,6 +819,44 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private func resolveDeferredOpenAfterNavigationPresent(
+        navigationController: UINavigationController,
+        from presenter: UIViewController,
+        webViewId: String?,
+        animated: Bool
+    ) {
+        guard let webViewId else {
+            return
+        }
+        let resolveIfOnScreen = { [self] in
+            guard self.pendingOpenWebViewCallsById[webViewId] != nil else {
+                return
+            }
+            let registered = self.navigationControllers[webViewId]
+            let presented =
+                presenter.presentedViewController === navigationController
+                || (registered === navigationController && self.isNavigationControllerPresented(navigationController))
+            if presented {
+                self.resolvePendingOpenWebViewCall(id: webViewId)
+            }
+        }
+        resolveIfOnScreen()
+        guard animated, pendingOpenWebViewCallsById[webViewId] != nil,
+              let coordinator = navigationController.transitionCoordinator else {
+            resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+            return
+        }
+        coordinator.animate(
+            alongsideTransition: nil,
+            completion: { [self] context in
+                guard !context.isCancelled else {
+                    return
+                }
+                self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+            }
+        )
+    }
+
     /// Test-only: registers navigation + pending immediate `openWebView` without presenting.
     internal func installDeferredOpenCallForTesting(
         webViewId: String,
@@ -871,14 +909,17 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 completion?(presented)
             }
             top.present(navigationController, animated: animated) {
-                if let webViewId, self.pendingOpenWebViewCallsById[webViewId] != nil {
-                    self.resolvePendingOpenWebViewCall(id: webViewId)
+                if let webViewId {
+                    self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
                 }
                 finishPresent(true)
             }
-            if let webViewId {
-                self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
-            }
+            self.resolveDeferredOpenAfterNavigationPresent(
+                navigationController: navigationController,
+                from: top,
+                webViewId: webViewId,
+                animated: animated
+            )
             DispatchQueue.main.async {
                 if didFinishPresent {
                     return

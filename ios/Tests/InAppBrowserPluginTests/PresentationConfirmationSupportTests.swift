@@ -173,6 +173,30 @@ final class PresentationConfirmationSupportTests: XCTestCase {
     }
 
     @MainActor
+    func testAnimatedModalPresentResolvesDeferredOpenBeforePresentationBackupTimeout() async throws {
+        let (window, host, plugin) = makeHostedNavigationFixture()
+        var resolveCount = 0
+        let (webViewId, _, navigation, _) = makeDeferredOpenFixture(plugin: plugin) {
+            resolveCount += 1
+        }
+
+        navigation.loadViewIfNeeded()
+        host.present(navigation, animated: true)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while resolveCount == 0, ContinuousClock.now < deadline {
+            await drainMainQueuePass()
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        XCTAssertEqual(resolveCount, 1, "Deferred open should resolve from presentation, not the 10s backup timer")
+        XCTAssertFalse(plugin.hasDeferredOpenCallForTesting(webViewId: webViewId))
+
+        navigation.dismiss(animated: false)
+        await drainMainQueuePass()
+        window.isHidden = true
+    }
+
+    @MainActor
     func testViewDidAppearResolvesDeferredOpenWhenNavigationIsPresented() async throws {
         let (window, host, plugin) = makeHostedNavigationFixture()
         var resolveCount = 0
