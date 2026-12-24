@@ -184,8 +184,9 @@ describe('visual regression CI wiring (issue #722)', () => {
 
 describe('iOS Maestro installer', () => {
   for (const [bootstatus, expectedStatus] of [
-    ['alarm', 0],
+    ['timeout', 0],
     ['23', 23],
+    ['142', 142],
     ['0', 0],
   ] as const) {
     it(`handles simctl bootstatus ${bootstatus}`, () => {
@@ -198,7 +199,7 @@ describe('iOS Maestro installer', () => {
           `#!/bin/sh
 case "$2" in
   bootstatus)
-    if [ "$BOOTSTATUS" = alarm ]; then exec sleep 2; fi
+    if [ "$BOOTSTATUS" = timeout ]; then exec sleep 2; fi
     exit "$BOOTSTATUS" ;;
   install) touch installed ;;
 esac
@@ -207,7 +208,7 @@ esac
         );
         // Keep the installer's CI logs inside this test's workspace.
         const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-        // Shorten the real 75s alarm so it must interrupt the two-second bootstatus stub.
+        // Shorten the real 75s deadline so it must interrupt the two-second bootstatus stub.
         const installer = script
           .replace('75 xcrun simctl bootstatus', '1 xcrun simctl bootstatus')
           .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
@@ -223,8 +224,10 @@ esac
         });
         expect(result.status).toBe(expectedStatus);
         expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
-        expect(result.stdout.includes('capped at 75s')).toBe(bootstatus === 'alarm');
-        if (expectedStatus === 23) expect(result.stderr).toContain('simctl bootstatus failed with status 23');
+        expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
+        if (expectedStatus !== 0) {
+          expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
+        }
       } finally {
         rmSync(workspaceDir, { recursive: true, force: true });
       }
