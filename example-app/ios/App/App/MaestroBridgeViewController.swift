@@ -1,18 +1,19 @@
 import Capacitor
-import CapgoCapacitorInappbrowser
 import WebKit
 
 /// Example-app bridge that can run the iOS #824 multi-open refusal check natively (Maestro harness).
-public final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
+final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
     private static let handlerName = "capgoMaestroMultiOpen"
     private static let callTimeoutSeconds: TimeInterval = 12
+    private static let openSelector = NSSelectorFromString("openWebView:")
+    private static let closeSelector = NSSelectorFromString("close:")
 
-    public override func capacitorDidLoad() {
+    override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.webView?.configuration.userContentController.add(self, name: Self.handlerName)
     }
 
-    public func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == Self.handlerName else {
             return
         }
@@ -35,7 +36,7 @@ public final class MaestroBridgeViewController: CAPBridgeViewController, WKScrip
             webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
-        guard let plugin = bridge?.plugin(withName: "CapgoInAppBrowser") as? CapgoInAppBrowserPlugin else {
+        guard let plugin = bridge?.plugin(withName: "CapgoInAppBrowser") else {
             finish(false, "CapgoInAppBrowser plugin missing")
             return
         }
@@ -63,7 +64,7 @@ public final class MaestroBridgeViewController: CAPBridgeViewController, WKScrip
     }
 
     @MainActor
-    private func openWebView(plugin: CapgoInAppBrowserPlugin, url: String) async throws -> String {
+    private func openWebView(plugin: CAPPlugin, url: String) async throws -> String {
         try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask { @MainActor in
                 try await self.invokeOpen(plugin: plugin, url: url)
@@ -83,13 +84,13 @@ public final class MaestroBridgeViewController: CAPBridgeViewController, WKScrip
     }
 
     @MainActor
-    private func closeWebView(plugin: CapgoInAppBrowserPlugin, id: String) async throws {
-        _ = try await invoke(plugin: plugin, method: { plugin.close($0) }, options: ["id": id, "isAnimated": false])
+    private func closeWebView(plugin: CAPPlugin, id: String) async throws {
+        _ = try await invoke(plugin: plugin, selector: Self.closeSelector, options: ["id": id, "isAnimated": false])
     }
 
     @MainActor
-    private func invokeOpen(plugin: CapgoInAppBrowserPlugin, url: String) async throws -> String {
-        let data = try await invoke(plugin: plugin, method: { plugin.openWebView($0) }, options: ["url": url])
+    private func invokeOpen(plugin: CAPPlugin, url: String) async throws -> String {
+        let data = try await invoke(plugin: plugin, selector: Self.openSelector, options: ["url": url])
         guard let id = data["id"] as? String else {
             throw NSError(
                 domain: "MaestroMultiOpen",
@@ -102,8 +103,8 @@ public final class MaestroBridgeViewController: CAPBridgeViewController, WKScrip
 
     @MainActor
     private func invoke(
-        plugin: CapgoInAppBrowserPlugin,
-        method: (CAPPluginCall) -> Void,
+        plugin: CAPPlugin,
+        selector: Selector,
         options: [String: Any]
     ) async throws -> [String: Any] {
         try await withCheckedThrowingContinuation { continuation in
@@ -133,7 +134,17 @@ public final class MaestroBridgeViewController: CAPBridgeViewController, WKScrip
                 )
                 return
             }
-            method(call)
+            guard plugin.responds(to: selector) else {
+                continuation.resume(
+                    throwing: NSError(
+                        domain: "MaestroMultiOpen",
+                        code: 5,
+                        userInfo: [NSLocalizedDescriptionKey: "Plugin does not respond to selector"]
+                    )
+                )
+                return
+            }
+            _ = plugin.perform(selector, with: call)
         }
     }
 }

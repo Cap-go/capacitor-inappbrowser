@@ -1,4 +1,3 @@
-import CapApp_SPM
 import SwiftUI
 import Capacitor
 
