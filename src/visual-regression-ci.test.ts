@@ -7,8 +7,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -216,6 +218,12 @@ esac
 `,
           { mode: 0o755 },
         );
+        // A symlink planted at the old fixed log path must not be followed.
+        const symlinkTarget = path.join(workspaceDir, 'symlink-target');
+        writeFileSync(symlinkTarget, 'untouched');
+        symlinkSync(symlinkTarget, path.join(workspaceDir, 'maestro-ios-bootstatus.log'));
+        const installerTmpDir = path.join(workspaceDir, 'tmp');
+        mkdirSync(installerTmpDir);
         // Keep the installer's CI logs inside this test's workspace.
         const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
         // Shorten the real 75s deadline so it must interrupt the two-second bootstatus stub.
@@ -229,12 +237,19 @@ esac
             PATH: `${stubBinDir}:/usr/bin:/bin`,
             IOS_SIMULATOR_UDID: 'stub',
             BOOTSTATUS: bootstatus,
+            TMPDIR: installerTmpDir,
           },
           encoding: 'utf8',
         });
         expect(result.status).toBe(expectedStatus);
         expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
         expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
+        expect(readFileSync(symlinkTarget, 'utf8')).toBe('untouched');
+        expect(readdirSync(installerTmpDir)).toEqual([]);
+        if (expectedStatus === 0) {
+          // The success summary prints the first and last lines of the log.
+          expect(result.stdout).toContain(`bootstatus ${bootstatus} line 1\nbootstatus ${bootstatus} line 12\n`);
+        }
         if (expectedStatus !== 0) {
           expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
           const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');

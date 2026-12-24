@@ -57,28 +57,31 @@ log_phase() {
 # "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
 log_phase "simctl boot"
+# Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
+bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")"
+trap 'rm -f "$bootstatus_log" || true' EXIT
 # Track the deadline separately because bootstatus can itself exit 142.
 python3 -c '
 import subprocess
 import sys
 
-timeout = int(sys.argv[1])
-with open("/tmp/maestro-ios-bootstatus.log", "w") as log:
+timeout = int(sys.argv[2])
+with open(sys.argv[1], "w") as log:
     try:
-        result = subprocess.run(sys.argv[2:], stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+        result = subprocess.run(sys.argv[3:], stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
     except subprocess.TimeoutExpired:
         print(f"Simulator bootstatus capped at {timeout}s; continuing for Maestro.")
     else:
         code = result.returncode
         sys.exit(code if code >= 0 else 128 - code)
-' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b || {
+' "$bootstatus_log" 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b || {
   status=$?
   echo "simctl bootstatus failed with status $status" >&2
-  tail -n 10 /tmp/maestro-ios-bootstatus.log >&2 || true
+  tail -n 10 "$bootstatus_log" >&2 || true
   exit "$status"
 }
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
-grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
+grep -v '^[[:space:]]*$' "$bootstatus_log" | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"
 
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
