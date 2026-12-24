@@ -805,9 +805,22 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Backup when modal `present` completion does not run (e.g. main-queue pressure in hosted apps).
     func resolvePendingOpenWebViewPresentationIfNeeded(webViewId: String) {
         let resolveIfPresented = {
-            guard self.pendingOpenWebViewCallsById[webViewId] != nil,
-                  let navigationController = self.navigationControllers[webViewId],
-                  self.isNavigationControllerPresented(navigationController) else {
+            guard self.pendingOpenWebViewCallsById[webViewId] != nil else {
+                return
+            }
+            guard let webViewController = self.webViewControllers[webViewId] else {
+                return
+            }
+            let navigationController =
+                self.navigationControllers[webViewId] ?? webViewController.navigationController
+            guard let navigationController else {
+                return
+            }
+            let navigationOnScreen =
+                self.isNavigationControllerPresented(navigationController)
+                || navigationController.viewIfLoaded?.window != nil
+            let webViewOnScreen = webViewController.viewIfLoaded?.window != nil
+            guard navigationOnScreen || webViewOnScreen else {
                 return
             }
             self.resolvePendingOpenWebViewCall(id: webViewId)
@@ -841,12 +854,14 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
         resolveIfOnScreen()
-        guard animated, pendingOpenWebViewCallsById[webViewId] != nil,
-              let coordinator = navigationController.transitionCoordinator else {
-            resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+        resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+        guard animated, pendingOpenWebViewCallsById[webViewId] != nil else {
             return
         }
-        coordinator.animate(
+        let coordinator =
+            navigationController.transitionCoordinator
+            ?? navigationController.presentingViewController?.transitionCoordinator
+        coordinator?.animate(
             alongsideTransition: nil,
             completion: { [self] context in
                 guard !context.isCancelled else {
@@ -909,8 +924,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 completion?(presented)
             }
             top.present(navigationController, animated: animated) {
-                if let webViewId {
-                    self.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: webViewId)
+                if let webViewId, self.pendingOpenWebViewCallsById[webViewId] != nil {
+                    self.resolvePendingOpenWebViewCall(id: webViewId)
                 }
                 finishPresent(true)
             }

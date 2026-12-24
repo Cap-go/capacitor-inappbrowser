@@ -2001,14 +2001,16 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         navigationItem.titleView = stackView
     }
 
+    private func resolvePendingOpenPresentationFromViewLifecycleIfNeeded() {
+        guard !instanceId.isEmpty else {
+            return
+        }
+        capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
+    }
+
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !instanceId.isEmpty,
-           let plugin = capBrowserPlugin,
-           let navigationController,
-           plugin.isNavigationControllerPresented(navigationController) {
-            plugin.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
-        }
+        resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
         syncWebViewSafeAreaLayout()
         updateFullscreenExitButtonPosition()
         refreshWebViewViewportIfNeeded()
@@ -3010,13 +3012,12 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
                 view.backgroundColor = color
             }
         }
+        resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
     }
 
     override open func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if !instanceId.isEmpty {
-            capBrowserPlugin?.resolvePendingOpenWebViewPresentationIfNeeded(webViewId: instanceId)
-        }
+        resolvePendingOpenPresentationFromViewLifecycleIfNeeded()
         refreshWebViewViewportIfNeeded(force: true)
         scheduleWebViewViewportRefresh(force: true, delay: 0.25)
 
