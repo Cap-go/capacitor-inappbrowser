@@ -116,12 +116,16 @@ final class MaestroBridgeViewController: CAPBridgeViewController, WKScriptMessag
         let failHeadlineEscaped = String("Multi-open failed: \(detail)".prefix(160))
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "'", with: "\\'")
+        let successBannerJs =
+            ok
+                ? "var b=document.getElementById('maestro-ready-banner');if(b)b.textContent='Multi-open harness done';"
+                : ""
         let failBannerJs =
             ok
                 ? ""
                 : "var b=document.getElementById('maestro-ready-banner');if(b)b.textContent='\(failHeadlineEscaped)';"
         let script =
-            "window.__capgoMaestroMultiOpenFinish?.({ok:\(ok ? "true" : "false"),detail:'\(escaped)'});\(failBannerJs)"
+            "window.__capgoMaestroMultiOpenFinish?.({ok:\(ok ? "true" : "false"),detail:'\(escaped)'});\(successBannerJs)\(failBannerJs)"
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 

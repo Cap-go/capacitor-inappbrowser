@@ -802,6 +802,24 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         navigationController.presentingViewController != nil || navigationController.view.window != nil
     }
 
+    private func hasAnotherVisiblePresentedInAppBrowser(excluding webViewId: String?) -> Bool {
+        for (id, navigationController) in navigationControllers {
+            if id == webViewId {
+                continue
+            }
+            guard let webViewController = webViewControllers[id],
+                  !webViewController.opensHidden,
+                  !webViewController.isLayeredBehind,
+                  !framedOverlayWebViewIds.contains(id) else {
+                continue
+            }
+            if isNavigationControllerPresented(navigationController) {
+                return true
+            }
+        }
+        return false
+    }
+
     private static let navigationPresentationConfirmationTimeout: TimeInterval = 10
 
     private func beginDeferredOpenPresentationConfirmationPump(for webViewId: String) {
@@ -946,6 +964,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
         let presentBlock = { [self] in
             if !self.shouldPresentNavigationController(navigationController, webViewId: webViewId) {
+                completion?(false)
+                return
+            }
+            if let webViewId,
+               self.hasAnotherVisiblePresentedInAppBrowser(excluding: webViewId) {
                 completion?(false)
                 return
             }
