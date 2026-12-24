@@ -198,7 +198,7 @@ describe('iOS Maestro installer', () => {
           `#!/bin/sh
 case "$2" in
   bootstatus)
-    if [ "$BOOTSTATUS" = alarm ]; then kill -ALRM "$$"; fi
+    if [ "$BOOTSTATUS" = alarm ]; then exec sleep 2; fi
     exit "$BOOTSTATUS" ;;
   install) touch installed ;;
 esac
@@ -207,20 +207,20 @@ esac
         );
         // Keep the installer's CI logs inside this test's workspace.
         const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-        const result = spawnSync(
-          'bash',
-          ['-c', script.replaceAll('/tmp/maestro-ios-', './maestro-ios-'), 'install', 'App.app'],
-          {
-            cwd: workspaceDir,
-            env: {
-              HOME: emptyHome,
-              PATH: `${stubBinDir}:/usr/bin:/bin`,
-              IOS_SIMULATOR_UDID: 'stub',
-              BOOTSTATUS: bootstatus,
-            },
-            encoding: 'utf8',
+        // Shorten the real 75s alarm so it must interrupt the two-second bootstatus stub.
+        const installer = script
+          .replace('75 xcrun simctl bootstatus', '1 xcrun simctl bootstatus')
+          .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+        const result = spawnSync('bash', ['-c', installer, 'install', 'App.app'], {
+          cwd: workspaceDir,
+          env: {
+            HOME: emptyHome,
+            PATH: `${stubBinDir}:/usr/bin:/bin`,
+            IOS_SIMULATOR_UDID: 'stub',
+            BOOTSTATUS: bootstatus,
           },
-        );
+          encoding: 'utf8',
+        });
         expect(result.status).toBe(expectedStatus);
         expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
         expect(result.stdout.includes('capped at 75s')).toBe(bootstatus === 'alarm');
