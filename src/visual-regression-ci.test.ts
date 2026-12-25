@@ -208,7 +208,10 @@ describe('visual regression CI wiring (issue #722)', () => {
     const runWithAndroidEnv = (script: string, args: string[], platform: 'android' | 'ios') => {
       const workspace = createWorkspace();
       try {
-        copyTree(['scripts/run-ios-maestro-deep-link-prevented.sh'], workspace.workspaceDir);
+        copyTree(
+          ['scripts/run-ios-maestro-deep-link-prevented.sh', 'scripts/run-ios-maestro-multi-open-active-selection.sh'],
+          workspace.workspaceDir,
+        );
         provisionMaestro(workspace);
         writeFileSync(baselinePath(workspace.workspaceDir, platform), Buffer.alloc(600, 1));
         const result = spawnSync('sh', [path.join('scripts', script), ...args], {
@@ -238,6 +241,12 @@ describe('visual regression CI wiring (issue #722)', () => {
 
     it('hides the Android SDK from the deep link run', () => {
       const log = runWithAndroidEnv('run-ios-maestro-deep-link-prevented.sh', [], 'ios');
+      expect(log[0]).toStartWith(`maestro --udid ${iosUdid} test `);
+      expect(log).toContain('android-env:');
+    });
+
+    it('hides the Android SDK from the multi-open run', () => {
+      const log = runWithAndroidEnv('run-ios-maestro-multi-open-active-selection.sh', [], 'ios');
       expect(log[0]).toStartWith(`maestro --udid ${iosUdid} test `);
       expect(log).toContain('android-env:');
     });
