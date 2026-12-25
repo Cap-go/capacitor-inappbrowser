@@ -518,7 +518,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    private void syncCurrentUrlFromActiveWebView(boolean activeChanged, boolean urlSourceRemoved) {
+    private void syncCurrentUrlFromActiveWebView(boolean activated, boolean urlSourceRemoved) {
         synchronized (currentUrlLock) {
             if (webViewDialog == null) {
                 if (urlSourceRemoved) {
@@ -531,7 +531,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 setCurrentUrl(url, activeWebViewId);
                 return;
             }
-            if (!activeChanged && !urlSourceRemoved) {
+            // Without a live URL, only an explicit activation or the loss of the URL source may replace currentUrl.
+            if (!activated && !urlSourceRemoved) {
                 return;
             }
             Options options = webViewDialog.getOptions();
@@ -557,17 +558,13 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void unregisterWebView(String id) {
         webViewDialogs.remove(id);
         webViewStack.remove(id);
-        String previousActiveWebViewId = activeWebViewId;
-        WebViewDialog previousWebViewDialog = webViewDialog;
         if (java.util.Objects.equals(id, activeWebViewId)) {
             activeWebViewId = webViewStack.peekLast();
             webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
         }
-        boolean activeChanged =
-            !java.util.Objects.equals(previousActiveWebViewId, activeWebViewId) || previousWebViewDialog != webViewDialog;
         synchronized (currentUrlLock) {
             // Hold the lock so a URL published by another thread is not cleared based on an outdated source.
-            syncCurrentUrlFromActiveWebView(activeChanged, java.util.Objects.equals(id, currentUrlWebViewId));
+            syncCurrentUrlFromActiveWebView(false, java.util.Objects.equals(id, currentUrlWebViewId));
         }
         syncActiveWebViewBackNavigation();
     }

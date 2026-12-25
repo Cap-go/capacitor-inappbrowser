@@ -305,6 +305,71 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void unregisterReadsUrlSourceUnderTheSameLockAsTheUpdate() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String openedUrl = "https://opened.example/page";
+
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
+        register(plugin, "parent", parent, true);
+        register(plugin, "popup", popupWithoutWebView(activity, parent), true);
+
+        AtomicReference<Throwable> unregisterError = new AtomicReference<>();
+        Thread remover = new Thread(() -> {
+            try {
+                unregister(plugin, "parent");
+            } catch (Throwable error) {
+                unregisterError.set(error);
+            }
+        });
+
+        Field lockField = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlLock");
+        lockField.setAccessible(true);
+        synchronized (lockField.get(plugin)) {
+            remover.start();
+            // Once the remover is blocked on the lock, it must not have read the URL source yet.
+            while (remover.getState() != Thread.State.BLOCKED && remover.getState() != Thread.State.TERMINATED) {
+                Thread.yield();
+            }
+            publishCurrentUrl(plugin, openedUrl, null);
+        }
+        remover.join();
+
+        assertNull(unregisterError.get());
+        assertEquals("popup", activeWebViewId(plugin));
+        assertEquals(openedUrl, currentUrl(plugin));
+        assertNull(currentUrlWebViewId(plugin));
+    }
+
+    @Test
+    public void unregisterActiveWebViewKeepsUrlPublishedByCustomTabWhenReplacementHasNoReportedUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String customTabUrl = "https://custom-tab.example/page";
+        String replacementUrl = "https://replacement.example/initial";
+
+        register(plugin, "B", dialogWithTrackedUrl(activity, replacementUrl, null), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        // Same update as open(), which launches a Custom Tab instead of a managed WebView.
+        publishCurrentUrl(plugin, customTabUrl, null);
+
+        unregister(plugin, "A");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(customTabUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(customTabUrl, "session=tab");
+        CookieManager.getInstance().setCookie(replacementUrl, "session=replacement");
+        TestCall call = new TestCall(new JSObject());
+        plugin.clearCookies(call);
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertNull(call.rejection);
+        assertTrue(call.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(customTabUrl));
+        assertEquals("session=replacement", CookieManager.getInstance().getCookie(replacementUrl));
+    }
+
+    @Test
     public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
