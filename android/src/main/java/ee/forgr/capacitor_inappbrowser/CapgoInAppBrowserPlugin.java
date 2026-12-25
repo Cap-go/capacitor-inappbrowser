@@ -154,6 +154,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private WebViewCallbacks buildCallbacks(String webViewId) {
         return new WebViewCallbacks() {
             @Override
+            public void releaseManagedWebViewRegistration() {
+                unregisterWebView(webViewId);
+            }
+
+            @Override
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
@@ -198,12 +203,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
             @Override
             public void releaseManagedInstance() {
-                Runnable unregister = () -> unregisterWebView(webViewId);
-                if (getActivity() != null) {
-                    getActivity().runOnUiThread(unregister);
-                } else {
-                    unregister.run();
-                }
+                // The only caller, WebViewDialog.rollbackUninitializedOpenWebView, already runs on the UI thread.
+                unregisterWebView(webViewId);
             }
 
             @Override
@@ -514,6 +515,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         syncActiveWebViewBackNavigation();
     }
 
+    private void syncCurrentUrlFromActiveWebView() {
+        if (webViewDialog == null) {
+            return;
+        }
+        String url = webViewDialog.getUrl();
+        if (url != null && !url.isEmpty()) {
+            currentUrl = url;
+        }
+    }
+
     private void syncActiveWebViewBackNavigation() {
         for (Map.Entry<String, WebViewDialog> entry : webViewDialogs.entrySet()) {
             entry.getValue().setActiveForBackNavigation(java.util.Objects.equals(entry.getKey(), activeWebViewId));
@@ -525,43 +536,34 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         webViewDialogs.remove(id);
         webViewStack.remove(id);
         webViewActivationOrder.remove(id);
-        if (!removedWasActive) {
-            return;
-        }
-        activeWebViewId = null;
-        webViewDialog = null;
-        while (!webViewActivationOrder.isEmpty()) {
-            String previousId = webViewActivationOrder.peekLast();
-            WebViewDialog previousDialog = webViewDialogs.get(previousId);
-            if (previousDialog != null) {
-                activeWebViewId = previousId;
-                webViewDialog = previousDialog;
-                break;
+        if (removedWasActive) {
+            activeWebViewId = null;
+            webViewDialog = null;
+            while (!webViewActivationOrder.isEmpty()) {
+                String previousId = webViewActivationOrder.peekLast();
+                WebViewDialog previousDialog = webViewDialogs.get(previousId);
+                if (previousDialog != null) {
+                    activeWebViewId = previousId;
+                    webViewDialog = previousDialog;
+                    break;
+                }
+                webViewActivationOrder.pollLast();
             }
-            webViewActivationOrder.pollLast();
-        }
-        if (activeWebViewId == null && !webViewDialogs.isEmpty()) {
-            String fallbackId = webViewStack.peekLast();
-            while (fallbackId != null && !webViewDialogs.containsKey(fallbackId)) {
-                webViewStack.remove(fallbackId);
-                fallbackId = webViewStack.peekLast();
-            }
-            if (fallbackId != null) {
-                WebViewDialog fallbackDialog = webViewDialogs.get(fallbackId);
-                if (fallbackDialog != null) {
+            if (activeWebViewId == null && !webViewDialogs.isEmpty()) {
+                String fallbackId = webViewStack.peekLast();
+                while (fallbackId != null && !webViewDialogs.containsKey(fallbackId)) {
+                    webViewStack.remove(fallbackId);
+                    fallbackId = webViewStack.peekLast();
+                }
+                if (fallbackId != null) {
                     activeWebViewId = fallbackId;
-                    webViewDialog = fallbackDialog;
+                    webViewDialog = webViewDialogs.get(fallbackId);
                     recordWebViewActivation(fallbackId);
                 }
             }
         }
+        syncCurrentUrlFromActiveWebView();
         syncActiveWebViewBackNavigation();
-        if (webViewDialog != null) {
-            String url = webViewDialog.getUrl();
-            if (url != null) {
-                currentUrl = url;
-            }
-        }
     }
 
     private String resolveTargetId(PluginCall call) {
@@ -1670,6 +1672,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     }
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     dialog.setHidden(false);
                     Options options = dialog.getOptions();
@@ -1712,6 +1715,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     }
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     call.resolve();
                 }
@@ -1740,6 +1744,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     dialog.bringToFrontLayer();
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     call.resolve();
                 }
