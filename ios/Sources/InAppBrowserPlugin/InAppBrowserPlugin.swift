@@ -616,12 +616,13 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         completion: (() -> Void)? = nil
     ) {
         performAfterDismissal {
-            guard navigationController.presentingViewController != nil else {
+            // A framed overlay is a child controller, so its presentingViewController is the host's.
+            guard navigationController.parent == nil, navigationController.presentingViewController != nil else {
                 completion?()
                 return
             }
             self.dismissingNavigationController = navigationController
-            self.performAfterPresentation(of: navigationController) {
+            self.performAfterTransition(of: navigationController) {
                 let finish = {
                     self.dismissingNavigationController = nil
                     completion?()
@@ -656,18 +657,18 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private func performAfterPresentation(of navigationController: UINavigationController, _ action: @escaping () -> Void) {
-        if !waitForPresentation(of: navigationController, then: action) {
+    private func performAfterTransition(of navigationController: UINavigationController, _ action: @escaping () -> Void) {
+        if !waitForTransition(of: navigationController, then: action) {
             action()
         }
     }
 
-    /// UIKit can ignore a transition requested while the controller, or one stacked on it, is still animating in.
+    /// UIKit can ignore a transition requested while the controller, or one stacked on it, is still animating.
     /// Returns false, without running the action, when there is nothing to wait for.
-    private func waitForPresentation(of viewController: UIViewController, then action: @escaping () -> Void) -> Bool {
+    private func waitForTransition(of viewController: UIViewController, then action: @escaping () -> Void) -> Bool {
         var current: UIViewController? = viewController
         while let controller = current {
-            if controller.isBeingPresented,
+            if controller.isBeingPresented || controller.isBeingDismissed,
                let coordinator = controller.transitionCoordinator,
                coordinator.animate(alongsideTransition: nil, completion: { _ in DispatchQueue.main.async(execute: action) }) {
                 return true
@@ -711,32 +712,26 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         navigationControllers.values.contains(where: { $0 === viewController })
     }
 
+    /// Lists the webviews that go away with this controller, including those above a modal the plugin does not own.
     private func managedWebViewIdsPresented(from navigationController: UINavigationController) -> [String] {
         var ids: [String] = []
-        var current: UIViewController? = navigationController.presentedViewController
-        while let presented = current {
-            guard let id = navigationControllers.first(where: { $0.value === presented })?.key else {
-                break
+        var current: UIViewController = navigationController
+        // presentedViewController also reports what an ancestor presented, which a framed overlay does not own.
+        while let presented = current.presentedViewController, presented.presentingViewController === current {
+            if let id = navigationControllers.first(where: { $0.value === presented })?.key {
+                ids.append(id)
             }
-            ids.append(id)
-            current = presented.presentedViewController
+            current = presented
         }
         return ids
     }
 
-    private func resolveManagedPresentationAnchor(from presenter: UIViewController) -> UIViewController? {
-        let bridgeRoot = self.bridge?.viewController
-        var anchor = presenter
-        if !isManagedNavigationController(anchor), anchor !== bridgeRoot {
+    private func resolvePresentationAnchor(from presenter: UIViewController) -> UIViewController? {
+        // A popup's parent can be gone by the time a deferred presentation runs.
+        guard presenter === self.bridge?.viewController || presenter.viewIfLoaded?.window != nil else {
             return nil
         }
-        while let child = anchor.presentedViewController {
-            guard isManagedNavigationController(child) else {
-                return nil
-            }
-            anchor = child
-        }
-        return anchor
+        return BlankTargetNavigationSupport.topPresenter(from: presenter)
     }
 
     private func tearDownManagedStackPresented(on navigationController: UINavigationController) {
@@ -856,7 +851,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     bridgeViewController: self.bridge?.viewController
                 )
             }
-            guard dismissingNavigationController != nil || resolveManagedPresentationAnchor(from: presenter) != nil else {
+            guard dismissingNavigationController != nil || resolvePresentationAnchor(from: presenter) != nil else {
                 unregisterWebView(id: popupId)
                 return nil
             }
@@ -910,14 +905,14 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
 
-            guard let anchor = self.resolveManagedPresentationAnchor(from: presenter) else {
-                print("[InAppBrowser] Cannot present webview; another view is already presented")
+            guard let anchor = self.resolvePresentationAnchor(from: presenter) else {
+                print("[InAppBrowser] Cannot present webview; its presenter is no longer on screen")
                 completion?(false)
                 syncResult = false
                 return
             }
             // Start over once the anchor settles, since the stack can change while waiting.
-            if self.waitForPresentation(of: anchor, then: { self.performAfterDismissal(presentBlock) }) {
+            if self.waitForTransition(of: anchor, then: { self.performAfterDismissal(presentBlock) }) {
                 syncResult = nil
                 return
             }
@@ -2910,7 +2905,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
 
             let targetId = call.getString("id") ?? self.activeWebViewId
             if let targetId,
-               let webViewController = self.webViewControllers[targetId],
+               self.webViewControllers[targetId] != nil,
                let navigationController = self.navigationControllers[targetId] {
                 let stackedIds = self.managedWebViewIdsPresented(from: navigationController)
                 let idsToClose = stackedIds + [targetId]

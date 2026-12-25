@@ -14,6 +14,20 @@ enum PluginIntegrationTestSupport {
         }
     }
 
+    struct HostedPlugin {
+        let host: BridgeHost
+        let window: UIWindow
+        let plugin: CapgoInAppBrowserPlugin
+        let directory: URL
+    }
+
+    struct StackedPair {
+        let lowerId: String
+        let upperId: String
+        let lowerNavigation: UINavigationController
+        let upperNavigation: UINavigationController
+    }
+
     @MainActor
     static func call(
         _ method: (CAPPluginCall) -> Void,
@@ -35,7 +49,7 @@ enum PluginIntegrationTestSupport {
     }
 
     @MainActor
-    static func makeHostedPlugin() throws -> (BridgeHost, UIWindow, CapgoInAppBrowserPlugin, URL) {
+    static func makeHostedPlugin() throws -> HostedPlugin {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
@@ -48,7 +62,7 @@ enum PluginIntegrationTestSupport {
 
         let plugin = CapgoInAppBrowserPlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
-        return (host, window, plugin, directory)
+        return HostedPlugin(host: host, window: window, plugin: plugin, directory: directory)
     }
 }
 
@@ -63,18 +77,19 @@ extension XCTestCase {
     func withHostedPlugin(
         _ body: (CapgoInAppBrowserPlugin, PluginIntegrationTestSupport.BridgeHost, UIWindow, URL) async throws -> Void
     ) async throws {
-        let (host, window, plugin, directory) = try PluginIntegrationTestSupport.makeHostedPlugin()
+        let hosted = try PluginIntegrationTestSupport.makeHostedPlugin()
+        let plugin = hosted.plugin
         defer {
-            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: hosted.directory)
         }
-        try await body(plugin, host, window, directory)
+        try await body(plugin, hosted.host, hosted.window, hosted.directory)
         for _ in 0..<16 {
             if plugin.navigationWebViewController == nil && plugin.webViewController == nil {
                 break
             }
             _ = try? await PluginIntegrationTestSupport.call(plugin.close, options: ["isAnimated": false])
         }
-        window.isHidden = true
+        hosted.window.isHidden = true
     }
 
     @MainActor
@@ -82,12 +97,7 @@ extension XCTestCase {
         plugin: CapgoInAppBrowserPlugin,
         lowerURL: String,
         upperURL: String
-    ) async throws -> (
-        lowerId: String,
-        upperId: String,
-        lowerNavigation: UINavigationController,
-        upperNavigation: UINavigationController
-    ) {
+    ) async throws -> PluginIntegrationTestSupport.StackedPair {
         let lowerResult = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": lowerURL])
         let lowerId = try XCTUnwrap(lowerResult["id"] as? String)
         let lowerNavigation = try XCTUnwrap(plugin.navigationWebViewController)
@@ -103,7 +113,12 @@ extension XCTestCase {
         await waitUntilPluginCondition {
             upperNavigation.presentingViewController != nil && !upperNavigation.isBeingPresented
         }
-        return (lowerId, upperId, lowerNavigation, upperNavigation)
+        return PluginIntegrationTestSupport.StackedPair(
+            lowerId: lowerId,
+            upperId: upperId,
+            lowerNavigation: lowerNavigation,
+            upperNavigation: upperNavigation
+        )
     }
 
     @MainActor

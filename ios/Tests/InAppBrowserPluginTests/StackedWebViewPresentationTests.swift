@@ -155,26 +155,96 @@ final class StackedWebViewPresentationTests: XCTestCase {
     }
 
     @MainActor
-    func testOpenWebViewRejectsWhenUnmanagedModalBlocksPresenter() async throws {
+    func testOpenWebViewPresentsOverHostModalAndLeavesItOpen() async throws {
         try await withHostedPlugin { plugin, host, _, _ in
-            let blocker = UIViewController()
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                host.present(blocker, animated: false) { continuation.resume() }
-            }
+            let modal = UIViewController()
+            await present(modal, from: host)
 
-            do {
-                _ = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
-                    "url": "https://blocked.example.test/",
-                ])
-                XCTFail("openWebView should reject when an unmanaged modal blocks presentation")
-            } catch {
-                XCTAssertTrue((error as NSError).localizedDescription.contains("Failed to present webview"))
-            }
-            XCTAssertNil(plugin.navigationWebViewController)
+            let opened = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": "https://over.example.test/"])
+            let webViewId = try XCTUnwrap(opened["id"] as? String)
+            let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+            XCTAssertTrue(navigation.presentingViewController === modal)
 
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                blocker.dismiss(animated: false) { continuation.resume() }
-            }
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": webViewId, "isAnimated": false])
+            XCTAssertNil(navigation.presentingViewController)
+            XCTAssertTrue(host.presentedViewController === modal)
+            await dismiss(modal)
+        }
+    }
+
+    @MainActor
+    func testClosingLowerWebViewUnregistersWebViewAboveHostModal() async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let lower = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": "https://lower.example.test/"])
+            let lowerId = try XCTUnwrap(lower["id"] as? String)
+            let lowerNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+            await waitUntilPluginCondition { !lowerNavigation.isBeingPresented }
+            await present(UIViewController(), from: lowerNavigation)
+            let upper = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": "https://upper.example.test/"])
+            let upperId = try XCTUnwrap(upper["id"] as? String)
+
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": lowerId, "isAnimated": false])
+            XCTAssertNil(host.presentedViewController)
+            await assertCloseRejectsNotInitialized(
+                plugin: plugin,
+                id: upperId,
+                failMessage: "Upper webview should already be closed with the lower one"
+            )
+        }
+    }
+
+    @MainActor
+    func testClosingFramedOverlayKeepsFullScreenWebView() async throws {
+        try await assertFullScreenWebViewSurvives { plugin, overlayId in
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": overlayId, "isAnimated": false])
+        }
+    }
+
+    @MainActor
+    func testSendingFramedOverlayToBackKeepsFullScreenWebView() async throws {
+        try await assertFullScreenWebViewSurvives { plugin, overlayId in
+            _ = try await PluginIntegrationTestSupport.call(plugin.sendToBack, options: ["id": overlayId])
+        }
+    }
+
+    @MainActor
+    private func assertFullScreenWebViewSurvives(
+        _ action: (CapgoInAppBrowserPlugin, String) async throws -> Void
+    ) async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let overlay = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
+                "url": "https://overlay.example.test/",
+                "width": 200,
+                "height": 200,
+            ])
+            let overlayId = try XCTUnwrap(overlay["id"] as? String)
+            XCTAssertTrue(plugin.navigationWebViewController?.parent === host)
+
+            let fullScreen = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": "https://full.example.test/"])
+            let fullScreenId = try XCTUnwrap(fullScreen["id"] as? String)
+            let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+            XCTAssertTrue(host.presentedViewController === navigation)
+
+            try await action(plugin, overlayId)
+            XCTAssertTrue(host.presentedViewController === navigation)
+
+            // Rejects as "not initialized" if the overlay action unregistered it.
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": fullScreenId, "isAnimated": false])
+            XCTAssertNil(host.presentedViewController)
+        }
+    }
+
+    @MainActor
+    private func present(_ modal: UIViewController, from presenter: UIViewController) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            presenter.present(modal, animated: false) { continuation.resume() }
+        }
+    }
+
+    @MainActor
+    private func dismiss(_ modal: UIViewController) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            modal.dismiss(animated: false) { continuation.resume() }
         }
     }
 
@@ -199,27 +269,24 @@ final class StackedWebViewPresentationTests: XCTestCase {
     }
 
     @MainActor
-    func testPresentViewRefusesWhenUnmanagedModalBlocksPresenter() async throws {
+    func testPresentViewShowsHiddenWebViewOverHostModal() async throws {
         try await withHostedPlugin { plugin, host, _, _ in
-            let blocker = UIViewController()
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                host.present(blocker, animated: false) { continuation.resume() }
-            }
+            let modal = UIViewController()
+            await present(modal, from: host)
 
             let opened = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
-                "url": "https://blocked.example.test/",
+                "url": "https://over.example.test/",
                 "hidden": true,
             ])
             let webViewId = try XCTUnwrap(opened["id"] as? String)
             let navigation = try XCTUnwrap(plugin.navigationWebViewController)
-            navigation.loadViewIfNeeded()
 
-            XCTAssertEqual(plugin.presentView(webViewId: webViewId, isAnimated: false), false)
-            XCTAssertNil(navigation.presentingViewController)
+            XCTAssertNotEqual(plugin.presentView(webViewId: webViewId, isAnimated: false), false)
+            await waitUntilPluginCondition { navigation.presentingViewController === modal && !navigation.isBeingPresented }
 
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                blocker.dismiss(animated: false) { continuation.resume() }
-            }
+            _ = try await PluginIntegrationTestSupport.call(plugin.close, options: ["id": webViewId, "isAnimated": false])
+            XCTAssertTrue(host.presentedViewController === modal)
+            await dismiss(modal)
         }
     }
 }
