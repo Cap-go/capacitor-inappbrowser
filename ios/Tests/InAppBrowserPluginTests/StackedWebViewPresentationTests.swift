@@ -84,6 +84,29 @@ final class StackedWebViewPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testOpenDuringAnimatedOpenStacksAfterPresentation() async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let firstOpened = expectation(description: "first open resolves")
+            let firstCall = try XCTUnwrap(CAPPluginCall(
+                callbackId: UUID().uuidString,
+                methodName: "openWebView",
+                options: ["url": "https://first.example.test/"],
+                success: { _, _ in firstOpened.fulfill() },
+                error: { error in XCTFail(error?.message ?? "first open failed") }
+            ))
+
+            plugin.openWebView(firstCall)
+            _ = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": "https://second.example.test/"])
+            await fulfillment(of: [firstOpened], timeout: 5)
+
+            let firstNavigation = try XCTUnwrap(host.presentedViewController)
+            let secondNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+            XCTAssertFalse(firstNavigation === secondNavigation)
+            XCTAssertTrue(firstNavigation.presentedViewController === secondNavigation)
+        }
+    }
+
+    @MainActor
     private func assertOpenReplacesDismissedStack(
         plugin: CapgoInAppBrowserPlugin,
         host: UIViewController,

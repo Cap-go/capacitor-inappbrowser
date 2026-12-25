@@ -654,18 +654,25 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// UIKit ignores a dismissal requested while the controller, or one stacked on it, is still animating in.
     private func performAfterPresentation(of navigationController: UINavigationController, _ action: @escaping () -> Void) {
-        var current: UIViewController? = navigationController
+        if !waitForPresentation(of: navigationController, then: action) {
+            action()
+        }
+    }
+
+    /// UIKit can ignore a transition requested while the controller, or one stacked on it, is still animating in.
+    /// Returns false, without running the action, when there is nothing to wait for.
+    private func waitForPresentation(of viewController: UIViewController, then action: @escaping () -> Void) -> Bool {
+        var current: UIViewController? = viewController
         while let controller = current {
             if controller.isBeingPresented,
                let coordinator = controller.transitionCoordinator,
                coordinator.animate(alongsideTransition: nil, completion: { _ in DispatchQueue.main.async(execute: action) }) {
-                return
+                return true
             }
             current = controller.presentedViewController
         }
-        action()
+        return false
     }
 
     private func unregisterWebView(id: String) {
@@ -888,7 +895,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         var presentedSynchronously = false
         var syncResult: Bool?
 
-        let presentBlock = {
+        func presentBlock() {
             if navigationController.presentingViewController != nil {
                 completion?(true)
                 syncResult = nil
@@ -905,6 +912,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 print("[InAppBrowser] Cannot present webview; another view is already presented")
                 completion?(false)
                 syncResult = false
+                return
+            }
+            // Start over once the anchor settles, since the stack can change while waiting.
+            if self.waitForPresentation(of: anchor, then: { self.performAfterDismissal(presentBlock) }) {
+                syncResult = nil
                 return
             }
             anchor.present(navigationController, animated: animated) {
