@@ -2933,7 +2933,9 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
 
-            guard let webViewController = self.webViewController,
+            // An explicit id must never fall back to closing whichever webview is active.
+            guard call.getString("id") == nil,
+                  let webViewController = self.webViewController,
                   let navigationController = self.navigationWebViewController else {
                 call.reject("WebView is not initialized")
                 return

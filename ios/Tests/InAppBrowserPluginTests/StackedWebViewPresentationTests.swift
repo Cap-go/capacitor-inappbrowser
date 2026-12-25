@@ -214,8 +214,8 @@ final class StackedWebViewPresentationTests: XCTestCase {
         try await withHostedPlugin { plugin, host, _, _ in
             let overlay = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
                 "url": "https://overlay.example.test/",
-                "width": 200,
-                "height": 200,
+                "width": Float(200),
+                "height": Float(200),
             ])
             let overlayId = try XCTUnwrap(overlay["id"] as? String)
             XCTAssertTrue(plugin.navigationWebViewController?.parent === host)
@@ -236,6 +236,8 @@ final class StackedWebViewPresentationTests: XCTestCase {
 
     @MainActor
     private func present(_ modal: UIViewController, from presenter: UIViewController) async {
+        // The default sheet style needs a window scene on Mac Catalyst, which the test window lacks.
+        modal.modalPresentationStyle = .overFullScreen
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             presenter.present(modal, animated: false) { continuation.resume() }
         }
