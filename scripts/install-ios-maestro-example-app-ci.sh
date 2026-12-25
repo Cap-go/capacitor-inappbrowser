@@ -53,10 +53,15 @@ log_phase() {
   timed xcodebuild -version
 ) >/tmp/maestro-ios-warmup.log 2>&1 &
 
-# Boot the simulator. The first boot of a device on a fresh CI VM spends most of its time in
-# "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
-xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
-log_phase "simctl boot"
+# Boot the simulator. An earlier workflow step may already have called
+# start-ios-maestro-simulator-boot-ci.sh so artifact download can overlap boot.
+early_boot_mark="/tmp/maestro-ios-early-boot-${IOS_SIMULATOR_UDID}"
+if [ -f "$early_boot_mark" ]; then
+  log_phase "simctl boot (already started)"
+else
+  bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
+  log_phase "simctl boot"
+fi
 # Check python3 first so that its own startup failure is not reported as a bootstatus failure.
 python3 -c 'import subprocess' || {
   status=$?
