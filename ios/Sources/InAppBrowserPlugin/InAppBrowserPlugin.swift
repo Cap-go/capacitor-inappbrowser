@@ -2601,14 +2601,31 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             let isPresented = navigationController.presentingViewController != nil
             let isPresentationTransitioning =
                 navigationController.isBeingPresented || navigationController.isBeingDismissed
-            if isPresented, self.runAfterTransition(of: navigationController, {
+            var didSettle = false
+            let sendBackOnceSettled = {
+                guard !didSettle else {
+                    return
+                }
+                didSettle = true
                 guard webViewController.isLayeredBehind else {
                     // A later show or bringToFront already replaced this request.
                     call.resolve()
                     return
                 }
-                self.dismissNavigationControllerIfPresented(navigationController, completion: completeSendToBack)
-            }) {
+                if navigationController.isBeingPresented || navigationController.isBeingDismissed {
+                    // The transition stalled, so its dismissal completion may never run either.
+                    navigationController.dismiss(animated: false, completion: nil)
+                    completeSendToBack()
+                } else {
+                    self.dismissNavigationControllerIfPresented(navigationController, completion: completeSendToBack)
+                }
+            }
+            // Reparenting during a transition lets UIKit detach the browser when the transition ends.
+            if isPresented, self.runAfterTransition(of: navigationController, sendBackOnceSettled) {
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + Self.navigationPresentationConfirmationTimeout,
+                    execute: sendBackOnceSettled
+                )
                 return
             }
             if isPresented && !isPresentationTransitioning {

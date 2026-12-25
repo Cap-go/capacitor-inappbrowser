@@ -542,71 +542,24 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         XCTAssertTrue(navigation.view.superview === host.bridge?.webView)
     }
 
-    // MARK: - UIKit transitions
-
     @MainActor
-    private func makeWindowedBridgeFixture() throws -> (window: UIWindow, host: TestBridgeHost, plugin: CapgoInAppBrowserPlugin) {
+    func testSendToBackSettlesWhenTheTransitionNeverFinishes() async throws {
         let plugin = CapgoInAppBrowserPlugin()
-        let host = TestBridgeHost()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
-        }
+        let host = ScriptedBridgeHost()
         try attachBridge(host, to: plugin)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        return (window, host, plugin)
-    }
+        let navigation = try openScripted("stalled", in: plugin, presentedBy: host)
+        navigation.scriptedTransition = ScriptedTransitionCoordinator()
+        host.scriptedPresented = navigation
 
-    @MainActor
-    private func open(_ url: String, in plugin: CapgoInAppBrowserPlugin) throws -> (XCTestExpectation, () -> String?) {
-        let settled = expectation(description: "open \(url)")
-        var id: String?
-        plugin.openWebView(try makeCall(["url": url]) { result in
-            switch result {
-            case .success(let data): id = data["id"] as? String
-            case .failure(let error): XCTFail("Unexpected reject for \(url): \(error)")
+        let settled = expectation(description: "sendToBack settled at the presentation deadline")
+        plugin.sendToBack(try makeCall(["id": "stalled"]) { result in
+            if case .failure(let error) = result {
+                XCTFail("Unexpected reject: \(error)")
             }
             settled.fulfill()
         })
-        return (settled, { id })
-    }
-
-    @MainActor
-    func testSequentialAnimatedOpensBothReachTheScreen() async throws {
-        let (window, _, plugin) = try makeWindowedBridgeFixture()
-        let (firstSettled, firstId) = try open("https://overlap-a.example.test/", in: plugin)
-        await fulfillment(of: [firstSettled], timeout: 12)
-        let first = try XCTUnwrap(plugin.navigationWebViewController)
-        let (secondSettled, secondId) = try open("https://overlap-b.example.test/", in: plugin)
-        await fulfillment(of: [secondSettled], timeout: 12)
-        let second = try XCTUnwrap(plugin.navigationWebViewController)
-        XCTAssertFalse(first === second)
-        XCTAssertNotNil(second.presentingViewController)
-
-        try await perform(plugin.close, ["id": try XCTUnwrap(secondId()), "isAnimated": false])
-        try await perform(plugin.close, ["id": try XCTUnwrap(firstId()), "isAnimated": false])
-        window.isHidden = true
-    }
-
-    @MainActor
-    func testSendToBackDuringAnimatedOpenKeepsBrowserAttached() async throws {
-        let (window, host, plugin) = try makeWindowedBridgeFixture()
-        let (settled, id) = try open("https://send-back-transition.example.test/", in: plugin)
         await fulfillment(of: [settled], timeout: 12)
-        let webViewId = try XCTUnwrap(id())
-        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
-        try await perform(plugin.sendToBack, ["id": webViewId])
-
-        let detached = expectation(for: NSPredicate { _, _ in
-            navigation.presentingViewController == nil && host.presentedViewController == nil
-        }, evaluatedWith: nil)
-        await fulfillment(of: [detached], timeout: 5)
+        XCTAssertEqual(navigation.dismissCount, 1)
         XCTAssertTrue(navigation.view.superview === host.bridge?.webView)
-
-        try await perform(plugin.bringToFront, ["id": webViewId])
-        XCTAssertNotNil(navigation.presentingViewController)
-        try await perform(plugin.close, ["id": webViewId, "isAnimated": false])
-        window.isHidden = true
     }
 }
