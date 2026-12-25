@@ -888,6 +888,32 @@ final class BrowserFullscreenTests: XCTestCase {
     }
 
     @MainActor
+    func testClosingInactiveWebViewPreservesSelectionThatDiffersFromRegistrationOrder() async throws {
+        let harness = try makePluginTestHarness()
+        defer { harness.teardown() }
+        let plugin = harness.plugin
+        var ids: [String] = []
+        for name in ["a", "b", "c"] {
+            let result = try await call(plugin.openWebView, options: [
+                "url": "https://selection-order-\(name).example.test/",
+                "hidden": true,
+            ])
+            ids.append(try XCTUnwrap(result["id"] as? String))
+        }
+        XCTAssertEqual(plugin.webViewController?.instanceId, ids[2])
+
+        _ = try await call(plugin.show, options: ["id": ids[0]])
+        XCTAssertEqual(plugin.webViewController?.instanceId, ids[0])
+        _ = try await call(plugin.close, options: ["id": ids[1]])
+        XCTAssertEqual(plugin.webViewController?.instanceId, ids[0])
+
+        _ = try await call(plugin.close, options: ["id": ids[0], "isAnimated": false])
+        XCTAssertEqual(plugin.webViewController?.instanceId, ids[2])
+        _ = try await call(plugin.close, options: ["id": ids[2]])
+        XCTAssertNil(plugin.webViewController)
+    }
+
+    @MainActor
     func testHttpsImmediateOpenResolvesWhenNavigationIsPresented() async throws {
         let harness = try makePluginTestHarness()
         defer { harness.teardown() }

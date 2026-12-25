@@ -34,7 +34,7 @@ CI runs this flow in the `iOS Maestro multi-open active selection` job via `scri
 
 ### iOS unregister fullscreen XCTest (Mac)
 
-`scripts/run-unregister-active-selection-fullscreen-test.sh` runs two `BrowserFullscreenTests` cases via `xcodebuild` on an iOS Simulator. Pass the mode and device type (for example `./scripts/run-unregister-active-selection-fullscreen-test.sh pr "iPhone Duo"`) to create a simulator when no existing device matches, or set `DEST=id=<udid>`.
+`scripts/run-unregister-active-selection-fullscreen-test.sh` runs three `BrowserFullscreenTests` active selection cases via `xcodebuild` on an iOS Simulator. Pass the mode and device type (for example `./scripts/run-unregister-active-selection-fullscreen-test.sh pr "iPhone Duo"`) to create a simulator when no existing device matches, or set `DEST=id=<udid>`.
 
 ### Run locally
 

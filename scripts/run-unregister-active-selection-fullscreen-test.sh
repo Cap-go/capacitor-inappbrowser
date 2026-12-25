@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run BrowserFullscreenTests unregister / second-open tests via xcodebuild on an iOS Simulator.
+# Run BrowserFullscreenTests active selection tests via xcodebuild on an iOS Simulator.
 #
 # Usage:
 #   ./scripts/run-unregister-active-selection-fullscreen-test.sh [pr|main-plugin] [simulator]
@@ -28,7 +28,8 @@ MODE="${1:-pr}"
 SIM_ARG="${2:-}"
 SCHEME="CapgoCapacitorInappbrowser"
 TEST_FILTER="InappbrowserPluginTests/BrowserFullscreenTests/testUnregisteringNonActiveWebViewPreservesCurrentActiveSelection"
-TEST_FILTER_SECOND="InappbrowserPluginTests/BrowserFullscreenTests/testSecondImmediateOpenRejectsWhileFirstIsPresented"
+TEST_FILTER_SECOND="InappbrowserPluginTests/BrowserFullscreenTests/testRefusedImmediateOpenPreservesActiveSurvivingBrowser"
+TEST_FILTER_THIRD="InappbrowserPluginTests/BrowserFullscreenTests/testClosingInactiveWebViewPreservesSelectionThatDiffersFromRegistrationOrder"
 PLUGIN_BACKUP=""
 EXCLUDED_TEST_BACKUP=""
 EXCLUDED_TEST_FILES=(
@@ -169,6 +170,7 @@ run_xcodebuild_test() {
       -destination "$RESOLVED_DESTINATION" \
       -only-testing:"$TEST_FILTER" \
       -only-testing:"$TEST_FILTER_SECOND" \
+      -only-testing:"$TEST_FILTER_THIRD" \
       CODE_SIGNING_ALLOWED=NO \
       "OTHER_SWIFT_FLAGS=\$(inherited) ${swift_flags}"
   else
@@ -177,6 +179,7 @@ run_xcodebuild_test() {
       -destination "$RESOLVED_DESTINATION" \
       -only-testing:"$TEST_FILTER" \
       -only-testing:"$TEST_FILTER_SECOND" \
+      -only-testing:"$TEST_FILTER_THIRD" \
       CODE_SIGNING_ALLOWED=NO
   fi
 }
