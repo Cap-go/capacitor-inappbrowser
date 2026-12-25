@@ -107,6 +107,36 @@ final class StackedWebViewPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testHideLowerDuringAnimatedStackedOpenRemovesBoth() async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let lower = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: ["url": "https://lower.example.test/"])
+            let lowerId = try XCTUnwrap(lower["id"] as? String)
+            let lowerNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+            await waitUntilPluginCondition { lowerNavigation.presentingViewController != nil && !lowerNavigation.isBeingPresented }
+
+            let upperRejected = expectation(description: "upper open rejects")
+            let upperCall = try XCTUnwrap(CAPPluginCall(
+                callbackId: UUID().uuidString,
+                methodName: "openWebView",
+                options: ["url": "https://upper.example.test/"],
+                success: { _, _ in XCTFail("The upper webview was torn down by hide") },
+                error: { _ in upperRejected.fulfill() }
+            ))
+
+            plugin.openWebView(upperCall)
+            _ = try await PluginIntegrationTestSupport.call(plugin.hide, options: ["id": lowerId])
+            await fulfillment(of: [upperRejected], timeout: 5)
+
+            XCTAssertNil(host.presentedViewController)
+            XCTAssertNil(lowerNavigation.presentedViewController)
+            XCTAssertTrue(plugin.navigationWebViewController === lowerNavigation)
+
+            _ = try await PluginIntegrationTestSupport.call(plugin.show, options: ["id": lowerId])
+            XCTAssertTrue(host.presentedViewController === lowerNavigation)
+        }
+    }
+
+    @MainActor
     private func assertOpenReplacesDismissedStack(
         plugin: CapgoInAppBrowserPlugin,
         host: UIViewController,

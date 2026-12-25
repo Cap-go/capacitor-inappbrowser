@@ -601,11 +601,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             completion?()
             return
         }
-        guard navigationController.presentingViewController != nil else {
-            completion?()
-            return
-        }
-        navigationController.presentingViewController?.dismiss(animated: false, completion: completion)
+        dismissManagedNavigationControllerFromPresenter(navigationController, animated: false, completion: completion)
     }
 
     private func isRegisteredNavigationController(_ navigationController: UINavigationController) -> Bool {
@@ -637,6 +633,12 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 presenter.dismiss(animated: animated, completion: finish)
             }
+        }
+    }
+
+    private func performOnMainAfterDismissal(_ action: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            self.performAfterDismissal(action)
         }
     }
 
@@ -931,9 +933,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             performAfterDismissal(presentBlock)
             presentedSynchronously = true
         } else {
-            DispatchQueue.main.async {
-                self.performAfterDismissal(presentBlock)
-            }
+            performOnMainAfterDismissal(presentBlock)
         }
         if presentedSynchronously {
             return syncResult
@@ -2229,7 +2229,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func setHiddenState(_ hidden: Bool, targetId: String?, call: CAPPluginCall?) {
-        DispatchQueue.main.async {
+        performOnMainAfterDismissal {
             let resolvedId = targetId ?? self.activeWebViewId
             guard let webViewController = self.resolveWebViewController(for: resolvedId),
                   let webView = webViewController.capableWebView else {
@@ -2253,7 +2253,10 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 if let navigationController {
                     self.tearDownManagedStackPresented(on: navigationController)
                 }
-                self.dismissNavigationControllerIfPresented(navigationController)
+                self.dismissNavigationControllerIfPresented(navigationController) {
+                    call?.resolve()
+                }
+                return
             } else {
                 webViewController.toolbarHideInProgress = false
                 if webView.superview !== webViewController.view {
@@ -2329,7 +2332,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func sendToBack(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
+        performOnMainAfterDismissal {
             let targetId = call.getString("id") ?? self.activeWebViewId
             guard let resolvedId = targetId,
                   let webViewController = self.resolveWebViewController(for: resolvedId),
@@ -2354,7 +2357,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func bringToFront(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
+        performOnMainAfterDismissal {
             let isAnimated = call.getBool("isAnimated", true)
             let targetId = call.getString("id") ?? self.activeWebViewId
             guard let resolvedId = targetId,
