@@ -1,3 +1,4 @@
+import Capacitor
 import UIKit
 import WebKit
 import XCTest
@@ -41,6 +42,63 @@ final class StackedWebViewPresentationTests: XCTestCase {
                 failMessage: "Upper webview should already be closed with the lower one"
             )
         }
+    }
+
+    @MainActor
+    func testOpenDuringNativeCloseOfLowerWebViewPresentsAfterDismissal() async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let stack = try await openPresentedStackedPair(
+                plugin: plugin,
+                lowerURL: "https://lower.example.test/",
+                upperURL: "https://upper.example.test/"
+            )
+            let lowerController = try XCTUnwrap(stack.lowerNavigation.viewControllers.first as? WKWebViewController)
+
+            lowerController.webViewDidClose(try XCTUnwrap(lowerController.capableWebView))
+            XCTAssertNotNil(stack.lowerNavigation.presentingViewController, "The animated dismissal should still be running")
+            try await assertOpenReplacesDismissedStack(plugin: plugin, host: host, dismissed: [stack.lowerNavigation, stack.upperNavigation])
+        }
+    }
+
+    @MainActor
+    func testOpenDuringAnimatedPluginCloseOfLowerWebViewPresentsAfterDismissal() async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let stack = try await openPresentedStackedPair(
+                plugin: plugin,
+                lowerURL: "https://lower.example.test/",
+                upperURL: "https://upper.example.test/"
+            )
+            let closed = expectation(description: "close resolves")
+            let closeCall = try XCTUnwrap(CAPPluginCall(
+                callbackId: UUID().uuidString,
+                methodName: "close",
+                options: ["id": stack.lowerId, "isAnimated": true],
+                success: { _, _ in closed.fulfill() },
+                error: { error in XCTFail(error?.message ?? "close failed") }
+            ))
+
+            plugin.close(closeCall)
+            try await assertOpenReplacesDismissedStack(plugin: plugin, host: host, dismissed: [stack.lowerNavigation, stack.upperNavigation])
+            await fulfillment(of: [closed], timeout: 5)
+        }
+    }
+
+    @MainActor
+    private func assertOpenReplacesDismissedStack(
+        plugin: CapgoInAppBrowserPlugin,
+        host: UIViewController,
+        dismissed: [UINavigationController]
+    ) async throws {
+        let result = try await PluginIntegrationTestSupport.call(plugin.openWebView, options: [
+            "url": "https://next.example.test/",
+        ])
+        XCTAssertNotNil(result["id"] as? String)
+        for navigation in dismissed {
+            XCTAssertNil(navigation.presentingViewController)
+        }
+        let nextNavigation = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertFalse(dismissed.contains(nextNavigation))
+        XCTAssertTrue(host.presentedViewController === nextNavigation)
     }
 
     @MainActor

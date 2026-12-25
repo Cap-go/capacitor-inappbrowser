@@ -541,6 +541,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     private var proxySchemeHandlers: [String: ProxySchemeHandler] = [:]
     private var proxyBridges: [String: ProxyBridge] = [:]
     private var webViewStack: [String] = []
+    private var dismissingNavigationController: UINavigationController?
+    private var actionsAfterDismissal: [() -> Void] = []
     private var activeWebViewId: String?
     private var hiddenWebViewContainers: [ObjectIdentifier: UIView] = [:]
     private var closeModalTitle: String?
@@ -610,16 +612,60 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         navigationControllers.values.contains { $0 === navigationController }
     }
 
-    private func dismissManagedNavigationControllerFromPresenter(
+    /// Dismisses the controller and everything stacked on it. Presentations requested before
+    /// UIKit finishes are deferred, since the outgoing controller still occupies its presenter.
+    func dismissManagedNavigationControllerFromPresenter(
         _ navigationController: UINavigationController,
         animated: Bool,
         completion: (() -> Void)? = nil
     ) {
-        guard navigationController.presentingViewController != nil else {
-            completion?()
-            return
+        performAfterDismissal {
+            guard navigationController.presentingViewController != nil else {
+                completion?()
+                return
+            }
+            self.dismissingNavigationController = navigationController
+            self.performAfterPresentation(of: navigationController) {
+                let finish = {
+                    self.dismissingNavigationController = nil
+                    completion?()
+                    self.runActionsAfterDismissal()
+                }
+                guard let presenter = navigationController.presentingViewController else {
+                    finish()
+                    return
+                }
+                presenter.dismiss(animated: animated, completion: finish)
+            }
         }
-        navigationController.presentingViewController?.dismiss(animated: animated, completion: completion)
+    }
+
+    private func performAfterDismissal(_ action: @escaping () -> Void) {
+        if dismissingNavigationController == nil {
+            action()
+        } else {
+            actionsAfterDismissal.append(action)
+        }
+    }
+
+    private func runActionsAfterDismissal() {
+        while dismissingNavigationController == nil, !actionsAfterDismissal.isEmpty {
+            actionsAfterDismissal.removeFirst()()
+        }
+    }
+
+    /// UIKit ignores a dismissal requested while the controller, or one stacked on it, is still animating in.
+    private func performAfterPresentation(of navigationController: UINavigationController, _ action: @escaping () -> Void) {
+        var current: UIViewController? = navigationController
+        while let controller = current {
+            if controller.isBeingPresented,
+               let coordinator = controller.transitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { _ in DispatchQueue.main.async(execute: action) }) {
+                return
+            }
+            current = controller.presentedViewController
+        }
+        action()
     }
 
     private func unregisterWebView(id: String) {
@@ -801,7 +847,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     bridgeViewController: self.bridge?.viewController
                 )
             }
-            guard resolveManagedPresentationAnchor(from: presenter) != nil else {
+            guard dismissingNavigationController != nil || resolveManagedPresentationAnchor(from: presenter) != nil else {
                 unregisterWebView(id: popupId)
                 return nil
             }
@@ -870,10 +916,12 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         if Thread.isMainThread,
            !presenter.isBeingPresented,
            !presenter.isBeingDismissed {
-            presentBlock()
+            performAfterDismissal(presentBlock)
             presentedSynchronously = true
         } else {
-            DispatchQueue.main.async(execute: presentBlock)
+            DispatchQueue.main.async {
+                self.performAfterDismissal(presentBlock)
+            }
         }
         if presentedSynchronously {
             return syncResult
