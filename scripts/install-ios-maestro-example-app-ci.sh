@@ -71,6 +71,11 @@ python3 -c 'import subprocess' || {
 # Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
 bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")"
 trap 'rm -f "$bootstatus_log" || true' EXIT
+fail_bootstatus() {
+  echo "$1" >&2
+  tail -n 10 "$bootstatus_log" >&2 || true
+  exit "$2"
+}
 # Track the deadline separately because bootstatus can itself exit 142. The helper prints the
 # outcome and exits 0, so a nonzero exit is always a failure of the helper itself.
 bootstatus_result="$(python3 -c '
@@ -88,17 +93,16 @@ with open(sys.argv[1], "w") as log:
         print(code if code >= 0 else 128 - code)
 ' "$bootstatus_log" 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b)" || {
   status=$?
-  echo "bootstatus wait helper failed with status $status" >&2
-  exit "$status"
+  fail_bootstatus "bootstatus wait helper failed with status $status" "$status"
 }
+# Accept only the exact outcomes, so that no other output can reach exit as a status.
 case "$bootstatus_result" in
   0) ;;
-  "Simulator bootstatus capped at "*) echo "$bootstatus_result" ;;
-  *)
-    echo "simctl bootstatus failed with status $bootstatus_result" >&2
-    tail -n 10 "$bootstatus_log" >&2 || true
-    exit "$bootstatus_result"
+  "Simulator bootstatus capped at "*"s; continuing for Maestro.") echo "$bootstatus_result" ;;
+  [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5])
+    fail_bootstatus "simctl bootstatus failed with status $bootstatus_result" "$bootstatus_result"
     ;;
+  *) fail_bootstatus "bootstatus wait helper failed with unexpected output: $bootstatus_result" 1 ;;
 esac
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
 grep -v '^[[:space:]]*$' "$bootstatus_log" | sed -n '1p;$p' || true
