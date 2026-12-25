@@ -228,6 +228,7 @@ public class Options {
     private String httpMethod = null;
     private String httpBody = null;
     private boolean popupWindowMode = false;
+    private String openerWebViewId = null;
     private boolean hiddenPopupWindow = false;
 
     public Integer getWidth() {
@@ -862,6 +863,15 @@ public class Options {
 
     public void setHttpBody(String httpBody) {
         this.httpBody = httpBody;
+    }
+
+    /** Id of the WebView that opened this popup, or null when this is not a popup. */
+    public String getOpenerWebViewId() {
+        return openerWebViewId;
+    }
+
+    public void setOpenerWebViewId(String openerWebViewId) {
+        this.openerWebViewId = openerWebViewId;
     }
 
     public boolean isPopupWindowMode() {

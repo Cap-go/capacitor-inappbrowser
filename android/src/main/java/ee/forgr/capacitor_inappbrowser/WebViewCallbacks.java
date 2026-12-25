@@ -6,6 +6,9 @@ public interface WebViewCallbacks {
     /** Drops plugin registration when openWebView fails without a user close. */
     default void releaseManagedWebViewRegistration() {}
 
+    /** Called after a renderer exit dismissed an open WebView, which stays registered. */
+    default void dismissedAfterRendererExit() {}
+
     public void urlChangeEvent(String url);
 
     public void closeEvent(String url);

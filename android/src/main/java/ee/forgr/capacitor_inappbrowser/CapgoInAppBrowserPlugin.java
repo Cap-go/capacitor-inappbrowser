@@ -94,10 +94,20 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private CustomTabsClient customTabsClient;
     private CustomTabsSession currentSession;
     private WebViewDialog webViewDialog = null;
+    // Changed on the main thread only. Its monitor guards every change and every read from another thread, so main thread
+    // reads need no lock. Take currentUrlLock first when both are needed, and never take another lock while holding it.
     private final Map<String, WebViewDialog> webViewDialogs = new HashMap<>();
     private final Deque<String> webViewStack = new ArrayDeque<>();
     private String activeWebViewId = null;
+    // Guards currentUrl, its source state and WebView removal, which plugin calls and UI callbacks update from different threads.
+    private final Object currentUrlLock = new Object();
     private String currentUrl = "";
+    // WebView that supplied currentUrl, or null when it did not come from a managed WebView.
+    private String currentUrlWebViewId = null;
+    // Counts URLs published by plugin calls.
+    private long currentUrlPublications = 0;
+    // Number of the plugin call publication that currentUrl still holds, or 0 after a navigation or sync replaced it.
+    private long currentUrlPublication = 0;
 
     private PermissionRequest currentPermissionRequest;
     private boolean currentPermissionNeedsCamera = false;
@@ -158,10 +168,15 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
 
             @Override
+            public void dismissedAfterRendererExit() {
+                syncCurrentUrlOnRendererExit(webViewId);
+            }
+
+            @Override
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
-                    currentUrl = url;
+                    updateCurrentUrl(url, webViewId);
                 }
             }
 
@@ -461,6 +476,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         Options popupOptions = parentOptions.copyForPopup();
         popupOptions.setCallbacks(buildCallbacks(popupWebViewId));
         popupOptions.setPluginCall(null);
+        popupOptions.setOpenerWebViewId(parentDialog.getInstanceId());
 
         boolean shouldActivatePopup = ActiveWebViewSupport.shouldActivateNewWebView(popupOptions.isHidden(), activeWebViewId != null);
         WebViewDialog popupDialog = createManagedDialog(popupWebViewId, popupOptions, shouldActivatePopup);
@@ -483,29 +499,211 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private void registerWebView(String id, WebViewDialog dialog, boolean makeActive) {
-        webViewDialogs.put(id, dialog);
+        synchronized (webViewDialogs) {
+            webViewDialogs.put(id, dialog);
+        }
         webViewStack.remove(id);
         webViewStack.addLast(id);
         if (makeActive || activeWebViewId == null || webViewDialog == null) {
-            setActiveWebView(id, dialog);
+            setActiveWebView(id, dialog, null);
         } else {
             dialog.setActiveForBackNavigation(false);
         }
     }
 
-    private void setActiveWebView(String id, WebViewDialog dialog) {
+    /** publicationsAtCall is currentUrlPublications when the activating plugin call was made, or null when registering. */
+    private void setActiveWebView(String id, WebViewDialog dialog, Long publicationsAtCall) {
+        boolean activeChanged = !java.util.Objects.equals(activeWebViewId, id) || webViewDialog != dialog;
         activeWebViewId = id;
         webViewDialog = dialog;
+        syncCurrentUrlOnActivation(activeChanged, publicationsAtCall);
         syncActiveWebViewBackNavigation();
     }
 
-    private void syncCurrentUrlFromActiveWebView() {
-        if (webViewDialog == null) {
+    /** Publishes the URL of a plugin call. */
+    private void setCurrentUrl(String url, String sourceWebViewId) {
+        synchronized (currentUrlLock) {
+            currentUrlPublications++;
+            updateCurrentUrl(url, sourceWebViewId);
+            currentUrlPublication = currentUrlPublications;
+        }
+    }
+
+    private long getCurrentUrlPublications() {
+        synchronized (currentUrlLock) {
+            return currentUrlPublications;
+        }
+    }
+
+    /**
+     * Publishes only while the dialog is registered and not dismissed, so a late call cannot outlive the removal of its
+     * WebView and a navigation that cannot run does not count.
+     */
+    private void setCurrentUrlIfRegistered(String url, WebViewDialog dialog) {
+        synchronized (currentUrlLock) {
+            String id = dialog.getInstanceId();
+            if (registeredDialog(id) == dialog && !dialog.isDismissed()) {
+                setCurrentUrl(url, id);
+            }
+        }
+    }
+
+    private void updateCurrentUrl(String url, String sourceWebViewId) {
+        synchronized (currentUrlLock) {
+            currentUrl = url;
+            currentUrlWebViewId = sourceWebViewId;
+            currentUrlPublication = 0;
+        }
+    }
+
+    private String getCurrentUrl() {
+        synchronized (currentUrlLock) {
+            return currentUrl;
+        }
+    }
+
+    private boolean syncCurrentUrlFromLiveUrl() {
+        String url = liveUrl(webViewDialog);
+        if (url.isEmpty()) {
+            return false;
+        }
+        updateCurrentUrl(url, activeWebViewId);
+        return true;
+    }
+
+    /**
+     * Falls back to the initial URL of the active WebView. A popup without its own URL shares the origin and cookies of its
+     * opener, so it uses the URL of its opener instead, or none if that is gone. Returns false if the active WebView was
+     * dismissed or has neither an initial URL nor a known opener.
+     */
+    private boolean syncCurrentUrlFromFallback() {
+        String url = initialUrl(webViewDialog);
+        if (!url.isEmpty()) {
+            updateCurrentUrl(url, activeWebViewId);
+            return true;
+        }
+        String openerId = webViewDialog.isDismissed() ? null : openerId(webViewDialog);
+        if (openerId == null) {
+            return false;
+        }
+        while (openerId != null) {
+            WebViewDialog opener = webViewDialogs.get(openerId);
+            if (opener == null) {
+                break;
+            }
+            boolean suppliedCurrentUrl = openerId.equals(currentUrlWebViewId) && !currentUrl.isEmpty();
+            if (opener.isDismissed()) {
+                // Its page is gone. Keep the last URL it reported, but not one that a plugin call only requested.
+                if (suppliedCurrentUrl && currentUrlPublication == 0) {
+                    return true;
+                }
+                if (opener.hasShownPage()) {
+                    break;
+                }
+                // It stayed blank, so it shared the origin and cookies of its own opener.
+                openerId = openerId(opener);
+                continue;
+            }
+            url = liveUrl(opener);
+            if (url.isEmpty()) {
+                if (suppliedCurrentUrl) {
+                    return true;
+                }
+                url = initialUrl(opener);
+            }
+            if (!url.isEmpty()) {
+                updateCurrentUrl(url, openerId);
+                return true;
+            }
+            // The opener can be a popup without its own URL too.
+            openerId = openerId(opener);
+        }
+        updateCurrentUrl("", activeWebViewId);
+        return true;
+    }
+
+    private static String openerId(WebViewDialog dialog) {
+        Options options = dialog.getOptions();
+        return options != null ? options.getOpenerWebViewId() : null;
+    }
+
+    private static String liveUrl(WebViewDialog dialog) {
+        return usableUrl(dialog.getUrl());
+    }
+
+    /** Initial URL of the WebView, or empty if it was dismissed. */
+    private static String initialUrl(WebViewDialog dialog) {
+        Options options = dialog.getOptions();
+        return options != null && !dialog.isDismissed() ? usableUrl(options.getUrl()) : "";
+    }
+
+    /** Treats the about:blank placeholder that popups use until they report a URL as empty. */
+    static String usableUrl(String url) {
+        return url == null || "about:blank".equalsIgnoreCase(url) ? "" : url;
+    }
+
+    /** Like currentUrlPublication, but 0 for a WebView that was dismissed since, because its URL can no longer load. */
+    private long usablePublication() {
+        WebViewDialog source = webViewDialogs.get(currentUrlWebViewId);
+        return source != null && source.isDismissed() ? 0 : currentUrlPublication;
+    }
+
+    private void syncCurrentUrlOnActivation(boolean activeChanged, Long publicationsAtCall) {
+        synchronized (currentUrlLock) {
+            boolean registering = publicationsAtCall == null;
+            long publication = usablePublication();
+            // Keep a URL that a plugin call published after the activating call was made, while it is still current.
+            if (!registering && publication > publicationsAtCall) {
+                return;
+            }
+            if (webViewDialog == null || syncCurrentUrlFromLiveUrl() || !activeChanged) {
+                return;
+            }
+            // openWebView() publishes its URL before registering, so a plugin call publication that is still current is its
+            // own or a newer one. A navigation of the previous WebView does not count.
+            // Other activations only replace the URL of a registered WebView, not one from a Custom Tab or pending open.
+            boolean keepCurrentUrl = registering ? publication > 0 : !webViewDialogs.containsKey(currentUrlWebViewId);
+            if (keepCurrentUrl && !currentUrl.isEmpty()) {
+                return;
+            }
+            syncCurrentUrlFromFallback();
+        }
+    }
+
+    /** Returns currentUrl to the active WebView if the exited one supplied it, since a URL requested there can no longer load. */
+    private void syncCurrentUrlOnRendererExit(String exitedId) {
+        synchronized (currentUrlLock) {
+            if (webViewDialog == null || !exitedId.equals(currentUrlWebViewId) || syncCurrentUrlFromLiveUrl()) {
+                return;
+            }
+            // Without a fallback, keep the URL until the exited WebView is closed. An active popup without its own URL shares
+            // the origin and cookies of its opener, and no closeEvent told the app that the exited WebView is gone. A URL that
+            // was only requested from the opener is dropped, because the popup never shared its origin.
+            syncCurrentUrlFromFallback();
+        }
+    }
+
+    /** Must be called with currentUrlLock held. */
+    private void syncCurrentUrlOnRemoval(String removedId, boolean activeRemoved) {
+        if (!java.util.Objects.equals(removedId, currentUrlWebViewId)) {
+            // Follow the live URL of the active WebView if currentUrl belongs to a registered WebView.
+            // A Custom Tab URL (null source) gives way only when the active WebView was removed, and a pending open never does.
+            boolean replaceable = currentUrlWebViewId == null ? activeRemoved : webViewDialogs.containsKey(currentUrlWebViewId);
+            if (webViewDialog == null || !replaceable || syncCurrentUrlFromLiveUrl()) {
+                return;
+            }
+            // A new active WebView without a live URL replaces a navigation of another WebView, but not a plugin call publication.
+            boolean replacesNavigation =
+                activeRemoved && currentUrlWebViewId != null && !currentUrlWebViewId.equals(activeWebViewId) && usablePublication() == 0;
+            if (replacesNavigation) {
+                syncCurrentUrlFromFallback();
+            }
             return;
         }
-        String url = webViewDialog.getUrl();
-        if (url != null && !url.isEmpty()) {
-            currentUrl = url;
+        if (webViewDialog == null) {
+            updateCurrentUrl("", null);
+        } else if (!syncCurrentUrlFromLiveUrl() && !syncCurrentUrlFromFallback()) {
+            updateCurrentUrl("", activeWebViewId);
         }
     }
 
@@ -515,14 +713,34 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    private void unregisterWebView(String id) {
-        webViewDialogs.remove(id);
-        webViewStack.remove(id);
-        if (java.util.Objects.equals(id, activeWebViewId)) {
-            activeWebViewId = webViewStack.peekLast();
-            webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
+    /** Latest WebView that was not dismissed. Falls back to a dismissed one, so close() without an id can still release it. */
+    private String nextActiveWebViewId() {
+        Iterator<String> ids = webViewStack.descendingIterator();
+        while (ids.hasNext()) {
+            String id = ids.next();
+            WebViewDialog dialog = webViewDialogs.get(id);
+            if (dialog != null && !dialog.isDismissed()) {
+                return id;
+            }
         }
-        syncCurrentUrlFromActiveWebView();
+        return webViewStack.peekLast();
+    }
+
+    private void unregisterWebView(String id) {
+        // Hold the lock across the removal and the URL update, so another thread cannot publish a URL in between
+        // or for the removed WebView.
+        synchronized (currentUrlLock) {
+            synchronized (webViewDialogs) {
+                webViewDialogs.remove(id);
+            }
+            webViewStack.remove(id);
+            boolean activeRemoved = java.util.Objects.equals(id, activeWebViewId);
+            if (activeRemoved) {
+                activeWebViewId = nextActiveWebViewId();
+                webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
+            }
+            syncCurrentUrlOnRemoval(id, activeRemoved);
+        }
         syncActiveWebViewBackNavigation();
     }
 
@@ -531,12 +749,24 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         return id != null ? id : activeWebViewId;
     }
 
-    private WebViewDialog resolveDialog(String id) {
-        if (id != null) {
+    private WebViewDialog registeredDialog(String id) {
+        synchronized (webViewDialogs) {
             return webViewDialogs.get(id);
         }
+    }
+
+    private Map<String, WebViewDialog> registeredDialogsSnapshot() {
+        synchronized (webViewDialogs) {
+            return new HashMap<>(webViewDialogs);
+        }
+    }
+
+    private WebViewDialog resolveDialog(String id) {
+        if (id != null) {
+            return registeredDialog(id);
+        }
         if (activeWebViewId != null) {
-            WebViewDialog dialog = webViewDialogs.get(activeWebViewId);
+            WebViewDialog dialog = registeredDialog(activeWebViewId);
             if (dialog != null) {
                 return dialog;
             }
@@ -777,7 +1007,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     @PluginMethod
     public void setUrl(PluginCall call) {
         String url = call.getString("url");
-        if (url == null || TextUtils.isEmpty(url)) {
+        if (url == null || TextUtils.isEmpty(url.trim())) {
             call.reject("Invalid URL");
             return;
         }
@@ -795,7 +1025,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
         final String resolvedUrl = resolution.url;
-        currentUrl = resolvedUrl;
+        setCurrentUrlIfRegistered(resolvedUrl, webViewDialog);
         final String localUrl = getBridge() != null ? getBridge().getLocalUrl() : null;
         this.getActivity().runOnUiThread(
             new Runnable() {
@@ -845,7 +1075,6 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             call.reject("Bundled assets require openWebView()");
             return;
         }
-        currentUrl = url;
         awaitCustomTabsClientIfNeeded();
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder(getCustomTabsSession());
 
@@ -947,6 +1176,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
         }
 
+        // Publish only after a launch succeeded, so a failed open() leaves currentUrl unchanged.
+        setCurrentUrl(url, null);
         call.resolve();
     }
 
@@ -1008,7 +1239,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     @PluginMethod
     public void clearCookies(PluginCall call) {
-        String url = call.getString("url", currentUrl);
+        String url = call.getString("url", getCurrentUrl());
         if (url == null || TextUtils.isEmpty(url)) {
             call.reject("Invalid URL");
             return;
@@ -1052,14 +1283,14 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         ArrayList<WebViewDialog> targetDialogs = new ArrayList<>();
 
         if (targetId != null) {
-            WebViewDialog dialog = webViewDialogs.get(targetId);
+            WebViewDialog dialog = registeredDialog(targetId);
             if (dialog == null) {
                 call.reject("WebView is not initialized");
                 return;
             }
             targetDialogs.add(dialog);
-        } else if (!webViewDialogs.isEmpty()) {
-            targetDialogs.addAll(webViewDialogs.values());
+        } else {
+            targetDialogs.addAll(registeredDialogsSnapshot().values());
         }
 
         this.getActivity().runOnUiThread(
@@ -1109,7 +1340,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     @PluginMethod
     public void openWebView(PluginCall call) {
         String url = call.getString("url");
-        if (url == null || TextUtils.isEmpty(url)) {
+        if (url == null || TextUtils.isEmpty(url.trim())) {
             call.reject("Invalid URL");
             return;
         }
@@ -1119,7 +1350,6 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             call.reject("Invalid bundled asset path");
             return;
         }
-        currentUrl = options.getUrl();
         options.setHeaders(call.getObject("headers"));
         options.setCustomUserAgent(call.getString("customUserAgent"));
         options.setCredentials(call.getObject("credentials"));
@@ -1466,6 +1696,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             options.setHttpBody(httpBody);
         }
 
+        // Publish after all validation, so a rejected call leaves currentUrl unchanged, but before queuing the registration.
+        setCurrentUrl(options.getUrl(), webViewId);
         this.getActivity().runOnUiThread(
             new Runnable() {
                 @Override
@@ -1614,6 +1846,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     @PluginMethod
     public void show(PluginCall call) {
+        final long publicationsAtCall = getCurrentUrlPublications();
         String targetId = resolveTargetId(call);
         WebViewDialog targetDialog = resolveDialog(targetId);
         if (targetDialog == null) {
@@ -1631,8 +1864,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         return;
                     }
                     if (dialog.getInstanceId() != null) {
-                        setActiveWebView(dialog.getInstanceId(), dialog);
-                        syncCurrentUrlFromActiveWebView();
+                        setActiveWebView(dialog.getInstanceId(), dialog, publicationsAtCall);
                     }
                     dialog.setHidden(false);
                     Options options = dialog.getOptions();
@@ -1652,6 +1884,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     @PluginMethod
     public void sendToBack(PluginCall call) {
+        final long publicationsAtCall = getCurrentUrlPublications();
         String targetId = resolveTargetId(call);
         WebViewDialog targetDialog = resolveDialog(targetId);
         if (targetDialog == null) {
@@ -1674,8 +1907,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         return;
                     }
                     if (dialog.getInstanceId() != null) {
-                        setActiveWebView(dialog.getInstanceId(), dialog);
-                        syncCurrentUrlFromActiveWebView();
+                        setActiveWebView(dialog.getInstanceId(), dialog, publicationsAtCall);
                     }
                     call.resolve();
                 }
@@ -1685,6 +1917,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     @PluginMethod
     public void bringToFront(PluginCall call) {
+        final long publicationsAtCall = getCurrentUrlPublications();
         String targetId = resolveTargetId(call);
         WebViewDialog targetDialog = resolveDialog(targetId);
         if (targetDialog == null) {
@@ -1703,8 +1936,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     }
                     dialog.bringToFrontLayer();
                     if (dialog.getInstanceId() != null) {
-                        setActiveWebView(dialog.getInstanceId(), dialog);
-                        syncCurrentUrlFromActiveWebView();
+                        setActiveWebView(dialog.getInstanceId(), dialog, publicationsAtCall);
                     }
                     call.resolve();
                 }
@@ -1949,7 +2181,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private void handleProxyRequestInternal(String webviewId, String requestId, JSObject decision, PluginCall call) {
-        WebViewDialog dialog = ProxyResponseRouting.resolveTargetDialog(webviewId, requestId, webViewDialogs);
+        WebViewDialog dialog = ProxyResponseRouting.resolveTargetDialog(webviewId, requestId, registeredDialogsSnapshot());
         if (dialog == null) {
             if (webviewId == null || webviewId.isBlank()) {
                 call.reject("webviewId is required when the proxy request cannot be mapped to a unique WebView");
@@ -2119,7 +2351,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 // Ignore, dialog may already be dismissed
             }
         }
-        webViewDialogs.clear();
+        synchronized (webViewDialogs) {
+            webViewDialogs.clear();
+        }
         webViewStack.clear();
         activeWebViewId = null;
         webViewDialog = null;
