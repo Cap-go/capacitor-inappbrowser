@@ -1,4 +1,5 @@
 import { InAppBrowser, ToolBarType, BackgroundColor } from "@capgo/capacitor-inappbrowser";
+import { createBrowserPageLoadedGate } from "./deep-link-prevented-regression-support.js";
 import { openQaToolsPanel } from "./qa-tools.js";
 
 const CUSTOM_SCHEME_URL = "capgo-maestro-deeplink://blocked";
@@ -9,6 +10,7 @@ const EVENT_OK_STATUS = "Event OK: capgo-maestro-deeplink://blocked";
 let harnessAttached = false;
 let harnessAttachPending = false;
 let activeRegressionGeneration = 0;
+let regressionRunPromise = null;
 
 async function waitUntil(predicate, timeoutMs, intervalMs = 50) {
   const deadline = Date.now() + timeoutMs;
@@ -121,6 +123,15 @@ export function attachDeepLinkPreventedRegressionHarness() {
     status.textContent = line;
     details.textContent = extra;
     syncMaestroNativeStatus(line, extra);
+    const readyBanner = document.getElementById("maestro-ready-banner");
+    if (
+      readyBanner &&
+      (line === EVENT_OK_STATUS ||
+        line === "Deep link prevented regression running" ||
+        line.startsWith("Deep link prevented regression failed"))
+    ) {
+      readyBanner.textContent = line;
+    }
   };
 
   const runRegression = async () => {
@@ -143,31 +154,48 @@ export function attachDeepLinkPreventedRegressionHarness() {
     });
 
     const work = async () => {
+      if (!isActiveRun()) {
+        return;
+      }
+
       deepLinkListener = await InAppBrowser.addListener("deepLinkPrevented", (event) => {
         preventedEvents.push(event);
       });
 
-      const { id } = await InAppBrowser.openWebView({
-        url: buildDeepLinkPreventedTestUrl(),
-        title: "Deep Link Prevented Test",
-        toolbarType: ToolBarType.NAVIGATION,
-        backgroundColor: BackgroundColor.WHITE,
-        visibleTitle: true,
-        showReloadButton: false,
-        enabledSafeBottomMargin: true,
-        preventDeeplink: true,
-      });
-      webViewId = id;
+      if (!isActiveRun()) {
+        return;
+      }
 
-      let regressionPageLoaded = false;
+      const pageLoadedGate = createBrowserPageLoadedGate();
       const pageLoadedListener = await InAppBrowser.addListener("browserPageLoaded", (event) => {
-        if (event.id && webViewId && event.id !== webViewId) {
+        pageLoadedGate.noteBrowserPageLoaded(event);
+      });
+
+      try {
+        if (!isActiveRun()) {
           return;
         }
-        regressionPageLoaded = true;
-      });
-      await waitUntil(() => regressionPageLoaded, 15_000);
-      await pageLoadedListener.remove().catch(() => {});
+        pageLoadedGate.beginOpenWebView();
+        const { id } = await InAppBrowser.openWebView({
+          url: buildDeepLinkPreventedTestUrl(),
+          title: "Deep Link Prevented Test",
+          toolbarType: ToolBarType.NAVIGATION,
+          backgroundColor: BackgroundColor.WHITE,
+          visibleTitle: true,
+          showReloadButton: false,
+          enabledSafeBottomMargin: true,
+          preventDeeplink: true,
+        });
+        webViewId = id;
+        pageLoadedGate.finishOpenWebView(id);
+        await waitUntil(() => pageLoadedGate.isPageLoaded() || !isActiveRun(), 15_000);
+      } finally {
+        await pageLoadedListener.remove().catch(() => {});
+      }
+
+      if (!isActiveRun()) {
+        return;
+      }
 
       await InAppBrowser.executeScript({
         id: webViewId,
@@ -175,9 +203,15 @@ export function attachDeepLinkPreventedRegressionHarness() {
       });
 
       await waitUntil(
-        () => preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL),
+        () =>
+          !isActiveRun() ||
+          preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL),
         15_000,
       );
+
+      if (!isActiveRun()) {
+        return;
+      }
 
       const eventCountBeforeHttps = preventedEvents.length;
 
@@ -205,38 +239,68 @@ export function attachDeepLinkPreventedRegressionHarness() {
       setStatus(EVENT_OK_STATUS, successDetails);
     };
 
+    const closeOpenWebView = async () => {
+      if (!webViewId) {
+        return;
+      }
+      const id = webViewId;
+      try {
+        await InAppBrowser.close({ id });
+        webViewId = null;
+      } catch {
+        // keep webViewId so finally can retry close after a rejected native cleanup
+      }
+    };
+
+    const workPromise = work();
     try {
-      await Promise.race([work(), timeoutPromise]);
+      await Promise.race([workPromise, timeoutPromise]);
     } catch (error) {
       if (isActiveRun()) {
         const message = error instanceof Error ? error.message : String(error);
         setStatus("Deep link prevented regression failed", message);
       }
-      if (webViewId) {
-        await InAppBrowser.close({ id: webViewId }).catch(() => {});
-      }
+      activeRegressionGeneration++;
+      await closeOpenWebView();
       throw error;
     } finally {
       if (timeoutId !== null) {
         globalThis.clearTimeout(timeoutId);
       }
+      await workPromise.catch(() => {});
+      await closeOpenWebView();
       if (deepLinkListener) {
         await deepLinkListener.remove().catch(() => {});
       }
-      if (isActiveRun()) {
-        runButton.disabled = false;
-        syncMaestroNativeRunning(false);
-      }
+      runButton.disabled = false;
+      syncMaestroNativeRunning(false);
     }
   };
 
   window.__capgoRunMaestroDeepLinkPrevented = () => {
-    runRegression().catch((error) => {
-      console.error("Deep link prevented regression failed:", error);
-    });
+    if (regressionRunPromise) {
+      return regressionRunPromise;
+    }
+    primeMaestroBanner("Deep link prevented regression running");
+    regressionRunPromise = runRegression()
+      .catch((error) => {
+        console.error("Deep link prevented regression failed:", error);
+      })
+      .finally(() => {
+        regressionRunPromise = null;
+      });
+    return regressionRunPromise;
+  };
+
+  const primeMaestroBanner = (line) => {
+    const readyBanner = document.getElementById("maestro-ready-banner");
+    if (readyBanner) {
+      readyBanner.textContent = line;
+    }
   };
 
   runButton.addEventListener("click", () => {
+    primeMaestroBanner("Deep link prevented regression running");
     window.__capgoRunMaestroDeepLinkPrevented();
   });
   runButton.disabled = false;
