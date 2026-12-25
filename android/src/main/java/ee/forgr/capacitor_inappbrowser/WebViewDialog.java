@@ -803,6 +803,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return _webView;
     }
 
+    /** True once dismissed. After a renderer exit the dialog stays registered in this state, without a WebView. */
+    boolean isDismissed() {
+        return isDismissing;
+    }
+
     private View getBrowserContentView() {
         if (browserContentView == null) {
             browserContentView = findViewById(R.id.coordinator_layout);

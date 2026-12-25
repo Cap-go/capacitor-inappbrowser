@@ -1225,6 +1225,63 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void closeActiveWebViewSkipsWebViewDismissedAfterRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://b.example/initial", "https://b.example/page");
+        register(plugin, "C", dialogWithTrackedUrl(activity, "https://c.example/page"), true);
+        register(plugin, "B", crashed, true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        exitRenderer(crashed);
+        assertEquals("https://a.example/page", currentUrl(plugin));
+
+        close(plugin, "A");
+        assertEquals("https://c.example/page", currentUrl(plugin));
+        assertEquals("C", activeWebViewId(plugin));
+    }
+
+    @Test
+    public void closeActiveWebViewClearsItsUrlWhenOnlyDismissedWebViewRemains() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String crashedUrl = "https://b.example/initial";
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, crashedUrl, "https://b.example/page");
+        register(plugin, "B", crashed, true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        exitRenderer(crashed);
+
+        close(plugin, "A");
+        assertEquals("", currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(crashedUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        assertEquals("Invalid URL", clear.rejection);
+        assertEquals("session=secret", CookieManager.getInstance().getCookie(crashedUrl));
+
+        // The dismissed WebView stays registered, so close() without an id still releases it.
+        TestCall closeRemaining = new TestCall(new JSObject());
+        plugin.close(closeRemaining);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(closeRemaining.resolved);
+        assertNull(activeWebViewId(plugin));
+        assertNull(plugin.getDialog("B"));
+    }
+
+    @Test
+    public void showOfWebViewDismissedAfterRendererExitKeepsUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://b.example/initial", "https://b.example/page");
+        register(plugin, "B", crashed, true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        exitRenderer(crashed);
+
+        show(plugin, "B");
+        assertEquals("https://a.example/page", currentUrl(plugin));
+    }
+
+    @Test
     public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -1336,6 +1393,16 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);
         buildCallbacks.setAccessible(true);
         ((WebViewCallbacks) buildCallbacks.invoke(plugin, id)).urlChangeEvent(url);
+    }
+
+    /** Runs the renderer exit callback of the real WebView client, which dismisses the dialog without unregistering it. */
+    private static void exitRenderer(WebViewDialog dialog) throws Exception {
+        Method setWebViewClient = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setWebViewClient.setAccessible(true);
+        setWebViewClient.invoke(dialog);
+        WebView webView = dialog.getManagedWebView();
+        assertTrue(webView.getWebViewClient().onRenderProcessGone(webView, null));
+        assertNull(dialog.getManagedWebView());
     }
 
     /** Runs plugin calls off the main thread, so their UI updates stay queued until the main looper runs. */

@@ -558,8 +558,14 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         return true;
     }
 
-    /** Initial URL of the active WebView, or empty for the about:blank placeholder popups use until they report a URL. */
+    /**
+     * Initial URL of the active WebView, or empty if it was dismissed or for the about:blank placeholder popups use until
+     * they report a URL.
+     */
     private String activeWebViewInitialUrl() {
+        if (webViewDialog.isDismissed()) {
+            return "";
+        }
         Options options = webViewDialog.getOptions();
         String url = options != null ? options.getUrl() : null;
         return url == null || "about:blank".equalsIgnoreCase(url) ? "" : url;
@@ -614,6 +620,19 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
+    /** Latest WebView that was not dismissed. Falls back to a dismissed one, so close() without an id can still release it. */
+    private String nextActiveWebViewId() {
+        Iterator<String> ids = webViewStack.descendingIterator();
+        while (ids.hasNext()) {
+            String id = ids.next();
+            WebViewDialog dialog = webViewDialogs.get(id);
+            if (dialog != null && !dialog.isDismissed()) {
+                return id;
+            }
+        }
+        return webViewStack.peekLast();
+    }
+
     private void unregisterWebView(String id) {
         // Hold the lock across the removal and the URL update, so another thread cannot publish a URL in between
         // or for the removed WebView.
@@ -622,7 +641,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             webViewStack.remove(id);
             boolean activeRemoved = java.util.Objects.equals(id, activeWebViewId);
             if (activeRemoved) {
-                activeWebViewId = webViewStack.peekLast();
+                activeWebViewId = nextActiveWebViewId();
                 webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
             }
             syncCurrentUrlOnRemoval(id, activeRemoved);
