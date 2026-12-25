@@ -712,7 +712,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private ActivityResultLauncher<Intent> cameraCaptureLauncher;
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private boolean openWebViewResolved;
-    private boolean isDismissing = false;
+    // Written on the main thread, but isDismissed() is also read from plugin calls.
+    private volatile boolean isDismissing = false;
     private AlertDialog backCloseConfirmDialog;
     private PermissionRequest pendingCameraLaunchPermissionRequest;
 

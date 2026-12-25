@@ -525,11 +525,14 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    /** Publishes only while the dialog is registered, so a late call cannot outlive the removal of its WebView. */
+    /**
+     * Publishes only while the dialog is registered and not dismissed, so a late call cannot outlive the removal of its
+     * WebView and a navigation that cannot run does not count.
+     */
     private void setCurrentUrlIfRegistered(String url, WebViewDialog dialog) {
         synchronized (currentUrlLock) {
             String id = dialog.getInstanceId();
-            if (webViewDialogs.get(id) == dialog) {
+            if (webViewDialogs.get(id) == dialog && !dialog.isDismissed()) {
                 setCurrentUrl(url, id);
             }
         }
@@ -574,8 +577,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void syncCurrentUrlOnActivation(boolean activeChanged, Long publicationsAtCall) {
         synchronized (currentUrlLock) {
             boolean registering = publicationsAtCall == null;
+            // A URL published for a WebView that was dismissed since can no longer load, so it does not count.
+            WebViewDialog source = webViewDialogs.get(currentUrlWebViewId);
+            long publication = source != null && source.isDismissed() ? 0 : currentUrlPublication;
             // Keep a URL that a plugin call published after the activating call was made, while it is still current.
-            if (!registering && currentUrlPublication > publicationsAtCall) {
+            if (!registering && publication > publicationsAtCall) {
                 return;
             }
             if (webViewDialog == null || syncCurrentUrlFromLiveUrl() || !activeChanged) {
@@ -588,7 +594,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             // openWebView() publishes its URL before registering, so a plugin call publication that is still current is its
             // own or a newer one. A navigation of the previous WebView does not count.
             // Other activations only replace the URL of a registered WebView, not one from a Custom Tab or pending open.
-            boolean keepCurrentUrl = registering ? currentUrlPublication > 0 : !webViewDialogs.containsKey(currentUrlWebViewId);
+            boolean keepCurrentUrl = registering ? publication > 0 : !webViewDialogs.containsKey(currentUrlWebViewId);
             if (keepCurrentUrl && !currentUrl.isEmpty()) {
                 return;
             }
@@ -1233,7 +1239,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     @PluginMethod
     public void openWebView(PluginCall call) {
         String url = call.getString("url");
-        if (url == null || TextUtils.isEmpty(url)) {
+        if (url == null || TextUtils.isEmpty(url.trim())) {
             call.reject("Invalid URL");
             return;
         }

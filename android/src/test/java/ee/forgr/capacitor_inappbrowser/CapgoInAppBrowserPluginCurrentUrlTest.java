@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -1282,6 +1283,99 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void queuedShowFollowsLiveUrlAfterSetUrlOfDismissedWebView() throws Exception {
+        assertQueuedActivationIgnoresSetUrlOfDismissedWebView(TestPlugin::show);
+    }
+
+    @Test
+    public void queuedSendToBackFollowsLiveUrlAfterSetUrlOfDismissedWebView() throws Exception {
+        assertQueuedActivationIgnoresSetUrlOfDismissedWebView(TestPlugin::sendToBack);
+    }
+
+    @Test
+    public void queuedBringToFrontFollowsLiveUrlAfterSetUrlOfDismissedWebView() throws Exception {
+        assertQueuedActivationIgnoresSetUrlOfDismissedWebView(TestPlugin::bringToFront);
+    }
+
+    @Test
+    public void queuedShowFollowsLiveUrlWhenRendererExitsAfterNewerSetUrl() throws Exception {
+        assertQueuedActivationIgnoresSetUrlBeforeRendererExit(TestPlugin::show);
+    }
+
+    @Test
+    public void queuedSendToBackFollowsLiveUrlWhenRendererExitsAfterNewerSetUrl() throws Exception {
+        assertQueuedActivationIgnoresSetUrlBeforeRendererExit(TestPlugin::sendToBack);
+    }
+
+    @Test
+    public void queuedBringToFrontFollowsLiveUrlWhenRendererExitsAfterNewerSetUrl() throws Exception {
+        assertQueuedActivationIgnoresSetUrlBeforeRendererExit(TestPlugin::bringToFront);
+    }
+
+    @Test
+    public void setUrlOfDismissedWebViewKeepsUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://c.example/page");
+        register(plugin, "C", crashed, true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        exitRenderer(crashed);
+
+        plugin.setUrl(setUrlCall("C", "https://c.example/requested"));
+        assertEquals("https://a.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedOpenWebViewRegistrationReplacesSetUrlOfWebViewDismissedSince() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String queuedUrl = "https://queued.example/initial";
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://c.example/page");
+        register(plugin, "C", crashed, true);
+
+        AtomicReference<String> queuedId = new AtomicReference<>();
+        runOnPluginThread(() -> {
+            plugin.openWebView(callWithUrl(queuedUrl));
+            queuedId.set(currentUrlWebViewIdUnchecked(plugin));
+            plugin.setUrl(setUrlCall("C", "https://c.example/requested"));
+        });
+        assertEquals("https://c.example/requested", currentUrl(plugin));
+        exitRenderer(crashed);
+
+        // Stands in for the queued registration, which needs a Capacitor bridge to create its dialog.
+        register(plugin, queuedId.get(), dialogWithTrackedUrl(activity, queuedUrl, null), true);
+        assertEquals(queuedUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void blankOpenWebViewKeepsClearCookiesTargetAfterQueuedClose() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String survivorUrl = "https://b.example/page";
+        register(plugin, "B", dialogWithTrackedUrl(activity, survivorUrl), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        TestCall close = callWithId("A");
+        TestCall openWebView = callWithUrl("   ");
+        runOnPluginThread(() -> {
+            plugin.close(close);
+            plugin.openWebView(openWebView);
+        });
+        // Runs only the queued close, before any registration that openWebView queued.
+        ShadowLooper.shadowMainLooper().runOneTask();
+        assertTrue(close.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(survivorUrl, currentUrl(plugin));
+        assertEquals("Invalid URL", openWebView.rejection);
+
+        CookieManager.getInstance().setCookie(survivorUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        assertNull(clear.rejection);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(survivorUrl));
+    }
+
+    @Test
     public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -1340,6 +1434,56 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertTrue(bringToFront.resolved);
         assertEquals("A", activeWebViewId(plugin));
         assertEquals("https://a.example/page", currentUrl(plugin));
+    }
+
+    private static void assertQueuedActivationIgnoresSetUrlOfDismissedWebView(BiConsumer<TestPlugin, PluginCall> activation)
+        throws Exception {
+        assertQueuedActivationFollowsLiveUrl(activation, true);
+    }
+
+    private static void assertQueuedActivationIgnoresSetUrlBeforeRendererExit(BiConsumer<TestPlugin, PluginCall> activation)
+        throws Exception {
+        assertQueuedActivationFollowsLiveUrl(activation, false);
+    }
+
+    /** Queues the activation of B, then calls setUrl() for C, whose renderer exits before that call or right after it. */
+    private static void assertQueuedActivationFollowsLiveUrl(BiConsumer<TestPlugin, PluginCall> activation, boolean exitBeforeSetUrl)
+        throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String liveUrl = "https://b.example/page";
+        String requestedUrl = "https://c.example/requested";
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://c.example/page");
+        register(plugin, "C", crashed, true);
+        register(plugin, "B", layerDialog(activity, liveUrl), true);
+        register(plugin, "A", layerDialog(activity, "https://a.example/page"), true);
+        if (exitBeforeSetUrl) {
+            exitRenderer(crashed);
+        }
+
+        TestCall activate = callWithId("B");
+        TestCall setUrl = setUrlCall("C", requestedUrl);
+        runOnPluginThread(() -> {
+            activation.accept(plugin, activate);
+            plugin.setUrl(setUrl);
+        });
+        if (!exitBeforeSetUrl) {
+            assertEquals(requestedUrl, currentUrl(plugin));
+            exitRenderer(crashed);
+        }
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(activate.resolved);
+        assertTrue(setUrl.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(liveUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(liveUrl, "session=live");
+        CookieManager.getInstance().setCookie(requestedUrl, "session=requested");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        assertNull(clear.rejection);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(liveUrl));
+        assertEquals("session=requested", CookieManager.getInstance().getCookie(requestedUrl));
     }
 
     private static WebViewDialog popupWithoutWebView(AppCompatActivity activity, WebViewDialog parent) {
