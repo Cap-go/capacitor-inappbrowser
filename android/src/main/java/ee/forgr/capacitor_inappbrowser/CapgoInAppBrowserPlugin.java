@@ -2157,7 +2157,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     @Override
     protected void handleOnDestroy() {
-        for (WebViewDialog dialog : webViewDialogs.values()) {
+        // Dismissing a browser whose open is still pending unregisters it.
+        for (WebViewDialog dialog : new ArrayList<>(webViewDialogs.values())) {
             try {
                 dialog.dismiss();
             } catch (Exception e) {

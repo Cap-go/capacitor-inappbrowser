@@ -4571,7 +4571,17 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             Insets navigationBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
             Insets systemGestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures());
             Insets mandatoryGestures = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
-            publishSafeAreaCssFromInsetTypes(bars, cutout, navigationBars, systemGestures, mandatoryGestures, isAndroid15Plus, 0, true);
+            publishSafeAreaCssFromInsetTypes(
+                bars,
+                cutout,
+                navigationBars,
+                systemGestures,
+                mandatoryGestures,
+                isAndroid15Plus,
+                0,
+                false,
+                true
+            );
             return;
         }
         Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -4750,7 +4760,17 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             container.setPadding(bars.left, padTop, bars.right, padBottom);
         }
 
-        publishSafeAreaCssFromInsetTypes(bars, Insets.NONE, navigationBars, systemGestures, mandatoryGestures, isEdgeToEdge, padTop, false);
+        publishSafeAreaCssFromInsetTypes(
+            bars,
+            Insets.NONE,
+            navigationBars,
+            systemGestures,
+            mandatoryGestures,
+            isEdgeToEdge,
+            padTop,
+            appBarHandlesTopInset,
+            false
+        );
     }
 
     private void publishSafeAreaCssFromInsetTypes(
@@ -4761,6 +4781,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         Insets mandatoryGestures,
         boolean isEdgeToEdge,
         int containerTopPaddingForCss,
+        boolean appBarHandlesTopInset,
         boolean nativeFullscreenCss
     ) {
         if (_webView == null || _options == null) {
@@ -4782,6 +4803,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             resolveStatusBarTopFallback()
         );
         int fallbackBottomInset = applyBottomInset ? getSystemNavigationBarHeight() : 0;
+        // A window with its own size may touch no system bar, so its zero insets are real.
+        boolean trustsZeroInsets = _options.getHeight() != null;
         int systemBarsTopForFallback = SafeAreaInsetsSupport.systemBarsTopForBottomInsetFallback(bars.top, displayCutout.top);
         int safeBottomInset = SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(
             systemBarsTopForFallback,
@@ -4808,10 +4831,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             bars.right,
             navigationBars.left,
             navigationBars.right,
-            getSystemNavigationBarHeight()
+            trustsZeroInsets ? 0 : getSystemNavigationBarHeight()
         );
         Insets edgeInsets = Insets.max(bars, displayCutout);
-        int safeTopInset = Math.max(statusBarTop, edgeInsets.top);
+        int safeTopInset = Math.max(trustsZeroInsets ? 0 : statusBarTop, edgeInsets.top);
         // In back-layer mode the host activity owns the system bar insets, as for the container padding.
         boolean ownsEdgeToEdgeInsets = isEdgeToEdge && !backLayerActive;
         int cssTop = SafeAreaInsetsSupport.cssTopInset(
@@ -4819,7 +4842,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             containerTopPaddingForCss,
             safeTopInset,
             nativeFullscreenCss,
-            ownsEdgeToEdgeInsets
+            // A visible toolbar already keeps the page below the status bar.
+            ownsEdgeToEdgeInsets && !appBarHandlesTopInset
         );
         int cssBottom = SafeAreaInsetsSupport.cssBottomInsetForPublish(
             SafeAreaInsetsSupport.cssBottomInset(

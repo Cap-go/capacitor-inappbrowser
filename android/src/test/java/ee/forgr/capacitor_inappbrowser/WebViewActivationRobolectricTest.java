@@ -4,8 +4,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 import androidx.appcompat.app.AppCompatActivity;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -109,6 +115,37 @@ public class WebViewActivationRobolectricTest {
         WebViewDialog only = createDialog(plugin, "only");
         registerWebView(plugin, only, true);
         unregisterWebView(plugin, "only");
+        assertNull(readActiveWebViewId(plugin));
+    }
+
+    @Test
+    public void destroyRejectsEveryPendingOpen() throws Exception {
+        TestPlugin plugin = new TestPlugin();
+        Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);
+        buildCallbacks.setAccessible(true);
+        Field optionsField = WebViewDialog.class.getDeclaredField("_options");
+        optionsField.setAccessible(true);
+        List<String> rejected = new ArrayList<>();
+        for (String id : new String[] { "first", "second", "third" }) {
+            WebViewDialog dialog = createDialog(plugin, id);
+            Options options = (Options) optionsField.get(dialog);
+            options.setPresentAfterPageLoad(true);
+            options.setCallbacks((WebViewCallbacks) buildCallbacks.invoke(plugin, id));
+            options.setPluginCall(
+                new PluginCall(null, "InAppBrowser", id, "openWebView", new JSObject()) {
+                    @Override
+                    public void reject(String message) {
+                        rejected.add(id);
+                    }
+                }
+            );
+            registerWebView(plugin, dialog, true);
+        }
+
+        plugin.handleOnDestroy();
+
+        Collections.sort(rejected);
+        assertEquals(Arrays.asList("first", "second", "third"), rejected);
         assertNull(readActiveWebViewId(plugin));
     }
 }

@@ -576,6 +576,98 @@ public class WebViewFullscreenRobolectricTest {
         return published.getInt(f.dialog);
     }
 
+    private static void showHostStatusBar(ComponentActivity activity) {
+        Window hostWindow = activity.getWindow();
+        WindowCompat.getInsetsController(hostWindow, hostWindow.getDecorView()).show(WindowInsetsCompat.Type.statusBars());
+        ViewCompat.dispatchApplyWindowInsets(
+            hostWindow.getDecorView(),
+            new WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+                .setVisible(WindowInsetsCompat.Type.statusBars(), true)
+                .build()
+        );
+    }
+
+    private static int publishedSafeArea(WebViewDialog dialog, String edge) throws Exception {
+        Field published = WebViewDialog.class.getDeclaredField("injectedSafeArea" + edge);
+        published.setAccessible(true);
+        return published.getInt(dialog);
+    }
+
+    private static void applyInsets(WebViewDialog dialog, WindowInsetsCompat insets) throws Exception {
+        Method applyInsets = WebViewDialog.class.getDeclaredMethod(
+            "applyWindowInsetsToWebView",
+            WindowInsetsCompat.class,
+            boolean.class,
+            View.class
+        );
+        applyInsets.setAccessible(true);
+        applyInsets.invoke(
+            dialog,
+            insets,
+            SystemUiChromeSupport.requiresEdgeToEdgeChrome(Build.VERSION.SDK_INT),
+            dialog.findViewById(R.id.tool_bar)
+        );
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void visibleToolbarAlreadyClearsTheCssTopInset() throws Exception {
+        for (String toolbarType : new String[] { "", "blank" }) {
+            ComponentActivity activity = Robolectric.buildActivity(ComponentActivity.class).setup().get();
+            showHostStatusBar(activity);
+            Options options = new Options();
+            options.setUrl("https://example.com");
+            options.setToolbarType(toolbarType);
+            options.setEnabledSafeTopMargin(false);
+            options.setEnabledSafeMargin(false);
+            WebViewDialog dialog = browserLayoutDialog(activity, options, false);
+            applyInsets(
+                dialog,
+                new WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                    .build()
+            );
+            boolean blank = toolbarType.equals("blank");
+            if (!blank) {
+                assertEquals(24, dialog.findViewById(R.id.app_bar_layout).getPaddingTop());
+            }
+            assertEquals("toolbar type '" + toolbarType + "'", blank ? 24 : 0, publishedSafeArea(dialog, "Top"));
+            assertEquals(48, publishedSafeArea(dialog, "Bottom"));
+        }
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void sizedWindowPublishesOnlyTheCssInsetsItReceives() throws Exception {
+        for (boolean sized : new boolean[] { true, false }) {
+            Fixture f = new Fixture(false, false);
+            showHostStatusBar(f.activity);
+            f.options.setEnabledSafeTopMargin(false);
+            f.options.setEnabledSafeMargin(false);
+            if (sized) {
+                f.options.setWidth(200);
+                f.options.setHeight(200);
+            }
+            ShadowLooper.idleMainLooper();
+            applyInsets(f.dialog, new WindowInsetsCompat.Builder().build());
+            for (String edge : new String[] { "Top", "Bottom" }) {
+                // A full-size window that reports nothing still falls back to the system bar heights.
+                assertEquals(edge + " when sized: " + sized, !sized, publishedSafeArea(f.dialog, edge) > 0);
+            }
+            applyInsets(
+                f.dialog,
+                new WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                    .build()
+            );
+            assertEquals(24, publishedSafeArea(f.dialog, "Top"));
+            assertEquals(48, publishedSafeArea(f.dialog, "Bottom"));
+        }
+    }
+
     @Test
     @Config(sdk = 35)
     public void backLayerLeavesCssInsetsToTheHostWindow() throws Exception {
