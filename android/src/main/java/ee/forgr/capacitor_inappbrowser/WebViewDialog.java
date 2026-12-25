@@ -714,6 +714,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private boolean openWebViewResolved;
     // Written on the main thread, but isDismissed() is also read from plugin calls.
     private volatile boolean isDismissing = false;
+    private boolean hasShownPage = false;
     private AlertDialog backCloseConfirmDialog;
     private PermissionRequest pendingCameraLaunchPermissionRequest;
 
@@ -807,6 +808,15 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     /** True once dismissed. After a renderer exit the dialog stays registered in this state, without a WebView. */
     boolean isDismissed() {
         return isDismissing;
+    }
+
+    /** Whether the WebView of a dismissed dialog ever left the about:blank placeholder that popups start with. */
+    boolean hasShownPage() {
+        return hasShownPage;
+    }
+
+    private void recordShownPage(String url) {
+        hasShownPage |= !CapgoInAppBrowserPlugin.usableUrl(url).isEmpty();
     }
 
     private View getBrowserContentView() {
@@ -7701,6 +7711,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (view == null || _webView == null) {
                         return;
                     }
+                    recordShownPage(url);
                     applyTrustedBundledFileCrossOriginSettings(url);
                     if (BlockedHostSupport.shouldTrackUrlChangeEvent(url)) {
                         syncBundledAssetLoaderForHistoryUrl(view, url, isReload);
@@ -7959,6 +7970,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (_webView != null) {
             try {
                 isDismissing = true;
+                recordShownPage(getUrl());
 
                 // Stop loading first to prevent any ongoing operations
                 _webView.stopLoading();

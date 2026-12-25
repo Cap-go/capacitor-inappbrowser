@@ -597,7 +597,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 if (suppliedCurrentUrl && currentUrlPublication == 0) {
                     return true;
                 }
-                break;
+                if (opener.hasShownPage()) {
+                    break;
+                }
+                // It stayed blank, so it shared the origin and cookies of its own opener.
+                openerId = openerId(opener);
+                continue;
             }
             url = liveUrl(opener);
             if (url.isEmpty()) {
@@ -633,7 +638,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     /** Treats the about:blank placeholder that popups use until they report a URL as empty. */
-    private static String usableUrl(String url) {
+    static String usableUrl(String url) {
         return url == null || "about:blank".equalsIgnoreCase(url) ? "" : url;
     }
 

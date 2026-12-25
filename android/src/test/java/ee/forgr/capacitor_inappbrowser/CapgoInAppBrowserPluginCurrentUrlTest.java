@@ -1838,6 +1838,77 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void rendererExitOfBlankOpenerAndItsOpenerKeepsReportedUrlForNestedPopup() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "parent", parent, true);
+        connectCallbacks(plugin, parent);
+        reportNavigation(plugin, "parent", parentUrl);
+        WebViewDialog popup = plugin.getDialog(openPopup(plugin, parent));
+        String nestedId = openPopup(plugin, popup);
+
+        exitRenderer(popup);
+        exitRenderer(parent);
+        assertEquals(nestedId, activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, "https://other.example/page");
+
+        close(plugin, "parent");
+        assertClearCookiesRejectsAndKeeps(plugin, parentUrl);
+    }
+
+    @Test
+    public void rendererExitOfBlankOpenerReplacesItsUnloadedSetUrlWithPageOfItsOpener() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
+        register(plugin, "parent", parent, true);
+        String popupId = openPopup(plugin, parent);
+        WebViewDialog popup = plugin.getDialog(popupId);
+        String nestedId = openPopup(plugin, popup);
+        // Off the main thread, so the URL is published but not loaded before the renderer exits.
+        runOnPluginThread(() -> plugin.setUrl(setUrlCall(popupId, "https://requested.example/page")));
+        assertEquals("https://requested.example/page", currentUrl(plugin));
+
+        exitRenderer(popup);
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals(nestedId, activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, "https://parent.example/page", "https://requested.example/page");
+    }
+
+    @Test
+    public void showNestedBlankPopupDoesNotSkipExitedOpenerThatReturnedToBlank() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
+        register(plugin, "parent", parent, true);
+        WebViewDialog popup = plugin.getDialog(openPopup(plugin, parent));
+        WebView popupWebView = popup.getManagedWebView();
+        popupWebView.getWebViewClient().doUpdateVisitedHistory(popupWebView, "https://elsewhere.example/page", false);
+        String nestedId = openPopup(plugin, popup);
+        assertEquals("about:blank", popup.getUrl());
+        register(plugin, "X", dialogWithTrackedUrl(activity, "https://unrelated.example/page"), true);
+        exitRenderer(popup);
+
+        show(plugin, nestedId);
+        assertClearCookiesRejectsAndKeeps(plugin, "https://parent.example/page");
+    }
+
+    @Test
+    public void blankPopupKeepsReportedUrlOfOpenOpenerWithoutLiveUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://initial.example/page", null);
+        register(plugin, "parent", parent, true);
+        reportNavigation(plugin, "parent", "https://reported.example/page");
+
+        String popupId = openPopup(plugin, parent);
+        assertEquals(popupId, activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, "https://reported.example/page", "https://initial.example/page");
+    }
+
+    @Test
     public void destroyClearsRegistryUnderTheSameLockAsReadsFromOtherThreads() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
