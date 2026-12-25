@@ -554,6 +554,52 @@ public class WebViewFullscreenRobolectricTest {
         assertTrue(f.dialog.isShowing());
     }
 
+    private static int publishedSafeAreaBottom(boolean fullscreen, boolean enabledSafeBottomMargin) throws Exception {
+        Fixture f = new Fixture(fullscreen, false);
+        f.options.setEnabledSafeMargin(enabledSafeBottomMargin);
+        ShadowLooper.idleMainLooper();
+        assertEquals(fullscreen, f.dialog.isFullscreen());
+        WindowInsetsCompat insets = new WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+            .build();
+        Method applyInsets = WebViewDialog.class.getDeclaredMethod(
+            "applyWindowInsetsToWebView",
+            WindowInsetsCompat.class,
+            boolean.class,
+            View.class
+        );
+        applyInsets.setAccessible(true);
+        applyInsets.invoke(f.dialog, insets, SystemUiChromeSupport.requiresEdgeToEdgeChrome(Build.VERSION.SDK_INT), f.toolbar);
+        Field published = WebViewDialog.class.getDeclaredField("injectedSafeAreaBottom");
+        published.setAccessible(true);
+        return published.getInt(f.dialog);
+    }
+
+    @Test
+    @Config(sdk = { 28, 29, 33, 34 })
+    public void windowAboveNavigationBarPublishesNoCssBottomInset() throws Exception {
+        assertEquals(0, publishedSafeAreaBottom(false, false));
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void edgeToEdgeWindowPublishesCssBottomInset() throws Exception {
+        assertEquals(48, publishedSafeAreaBottom(false, false));
+    }
+
+    @Test
+    @Config(sdk = { 29, 34, 35 })
+    public void nativeFullscreenPublishesCssBottomInset() throws Exception {
+        assertEquals(48, publishedSafeAreaBottom(true, false));
+    }
+
+    @Test
+    @Config(sdk = { 29, 34, 35 })
+    public void safeBottomMarginPublishesCssBottomInset() throws Exception {
+        assertEquals(48, publishedSafeAreaBottom(false, true));
+    }
+
     @Test
     @Config(sdk = { 34, 35 })
     public void fullscreenInsetsKeepContentAboveKeyboardAndRestoreBaseline() throws Exception {

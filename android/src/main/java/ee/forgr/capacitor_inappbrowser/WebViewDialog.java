@@ -4820,7 +4820,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             isEdgeToEdge
         );
         int cssBottom = SafeAreaInsetsSupport.cssBottomInsetForPublish(
-            SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset),
+            SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset, nativeFullscreenCss, isEdgeToEdge),
             displayCutout.bottom,
             nativeFullscreenCss
         );

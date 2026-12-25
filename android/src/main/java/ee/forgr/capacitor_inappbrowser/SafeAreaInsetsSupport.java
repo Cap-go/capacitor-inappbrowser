@@ -185,11 +185,21 @@ final class SafeAreaInsetsSupport {
 
     /**
      * CSS custom-property inset for the bottom safe area. Container padding still follows
-     * enabledSafeBottomMargin; the CSS variables always carry the physical inset for env() fallbacks
-     * (#814).
+     * enabledSafeBottomMargin; the CSS variables carry the physical inset for env() fallbacks
+     * (#814). With the margin off, a window that is not edge-to-edge already keeps the page above the
+     * navigation bar (Android 11-14 fits system windows, older versions pad the container), so it
+     * publishes no inset. Native fullscreen clears that, so it always publishes the physical inset.
      */
-    static int cssBottomInset(boolean enabledSafeBottomMargin, int safeBottomInset) {
+    static int cssBottomInset(boolean enabledSafeBottomMargin, int safeBottomInset, boolean nativeFullscreenCss, boolean isEdgeToEdge) {
+        if (!enabledSafeBottomMargin && !nativeFullscreenCss && !isEdgeToEdge) {
+            return 0;
+        }
+
         return Math.max(0, safeBottomInset);
+    }
+
+    static int cssBottomInset(boolean enabledSafeBottomMargin, int safeBottomInset) {
+        return cssBottomInset(enabledSafeBottomMargin, safeBottomInset, false, true);
     }
 
     /**
