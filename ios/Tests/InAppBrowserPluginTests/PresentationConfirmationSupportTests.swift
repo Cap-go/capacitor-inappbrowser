@@ -157,6 +157,22 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         host.view.layoutIfNeeded()
     }
 
+    /// Breaks the plugin and WebView retain cycle so no browser outlives its test.
+    @MainActor
+    private func retire(_ webView: WKWebViewController, navigation: UINavigationController, in plugin: CapgoInAppBrowserPlugin) {
+        if navigation.presentingViewController != nil {
+            navigation.dismiss(animated: false)
+        }
+        if navigation.parent != nil {
+            navigation.willMove(toParent: nil)
+            navigation.viewIfLoaded?.removeFromSuperview()
+            navigation.removeFromParent()
+        }
+        webView.cleanupWebView()
+        plugin.handleWebViewDidClose(id: webView.instanceId, url: "")
+        webView.capBrowserPlugin = nil
+    }
+
     @MainActor
     private func makeHostedNavigationFixture() -> (window: UIWindow, host: UIViewController, plugin: CapgoInAppBrowserPlugin) {
         let plugin = CapgoInAppBrowserPlugin()
@@ -168,6 +184,10 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.loadViewIfNeeded()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         return (window, host, plugin)
     }
 
@@ -181,6 +201,7 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         webView.instanceId = webViewId
         webView.capBrowserPlugin = plugin
         let navigation = UINavigationController(rootViewController: webView)
+        var isRetiring = false
         guard let call = CAPPluginCall(
             callbackId: "deferred-open-test",
             methodName: "openWebView",
@@ -189,7 +210,10 @@ final class PresentationConfirmationSupportTests: XCTestCase {
                 resolveCount()
             },
             error: { error in
-                XCTFail("Unexpected reject: \(error?.message ?? "unknown")")
+                // Retiring a browser whose open is still pending rejects that open.
+                if !isRetiring {
+                    XCTFail("Unexpected reject: \(error?.message ?? "unknown")")
+                }
             }
         ) else {
             XCTFail("CAPPluginCall init failed")
@@ -201,6 +225,10 @@ final class PresentationConfirmationSupportTests: XCTestCase {
             navigationController: navigation,
             call: call
         )
+        addTeardownBlock { @MainActor in
+            isRetiring = true
+            self.retire(webView, navigation: navigation, in: plugin)
+        }
         return (webViewId, webView, navigation, call)
     }
 
@@ -335,6 +363,32 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         window.isHidden = true
     }
 
+    @MainActor
+    func testRetiredFixtureReleasesItsBrowser() async throws {
+        weak var releasedWebView: WKWebViewController?
+        weak var releasedPlugin: CapgoInAppBrowserPlugin?
+        try autoreleasepool {
+            let plugin = CapgoInAppBrowserPlugin()
+            let webView = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+            webView.instanceId = "released"
+            webView.capBrowserPlugin = plugin
+            let navigation = UINavigationController(rootViewController: webView)
+            plugin.installDeferredOpenCallForTesting(
+                webViewId: "released",
+                webView: webView,
+                navigationController: navigation,
+                call: try makeCall()
+            )
+            releasedWebView = webView
+            releasedPlugin = plugin
+            retire(webView, navigation: navigation, in: plugin)
+        }
+        await drainMainQueuePass()
+        await drainMainQueuePass()
+        XCTAssertNil(releasedWebView)
+        XCTAssertNil(releasedPlugin)
+    }
+
     // MARK: - Presentation ownership
 
     @MainActor
@@ -385,6 +439,7 @@ final class PresentationConfirmationSupportTests: XCTestCase {
             navigationController: navigation,
             call: try makeCall(settled: settled)
         )
+        addTeardownBlock { @MainActor in self.retire(webView, navigation: navigation, in: plugin) }
         return navigation
     }
 
@@ -561,5 +616,85 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         await fulfillment(of: [settled], timeout: 12)
         XCTAssertEqual(navigation.dismissCount, 1)
         XCTAssertTrue(navigation.view.superview === host.bridge?.webView)
+    }
+
+    // MARK: - UIKit transitions
+
+    @MainActor
+    private func connectedWindowScene() async throws -> UIWindowScene {
+        func current() -> UIWindowScene? {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        }
+        if let scene = current() {
+            return scene
+        }
+        // The host app may still be connecting its scene when the first test starts.
+        let connected = expectation(forNotification: UIScene.willConnectNotification, object: nil)
+        await fulfillment(of: [connected], timeout: 5)
+        return try XCTUnwrap(current(), "UIKit transitions need a window scene; run these tests inside PresentationTestHost")
+    }
+
+    @MainActor
+    private func makeWindowedBridgeFixture() async throws -> (window: UIWindow, host: TestBridgeHost, plugin: CapgoInAppBrowserPlugin) {
+        let scene = try await connectedWindowScene()
+        let plugin = CapgoInAppBrowserPlugin()
+        let host = TestBridgeHost()
+        let window = UIWindow(windowScene: scene)
+        try attachBridge(host, to: plugin)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        return (window, host, plugin)
+    }
+
+    @MainActor
+    private func open(_ url: String, in plugin: CapgoInAppBrowserPlugin) throws -> (XCTestExpectation, () -> String?) {
+        let settled = expectation(description: "open \(url)")
+        var id: String?
+        plugin.openWebView(try makeCall(["url": url]) { result in
+            switch result {
+            case .success(let data): id = data["id"] as? String
+            case .failure(let error): XCTFail("Unexpected reject for \(url): \(error)")
+            }
+            settled.fulfill()
+        })
+        return (settled, { id })
+    }
+
+    @MainActor
+    func testSequentialAnimatedOpensBothReachTheScreen() async throws {
+        let (window, _, plugin) = try await makeWindowedBridgeFixture()
+        let (firstSettled, firstId) = try open("https://overlap-a.example.test/", in: plugin)
+        await fulfillment(of: [firstSettled], timeout: 12)
+        let first = try XCTUnwrap(plugin.navigationWebViewController)
+        let (secondSettled, secondId) = try open("https://overlap-b.example.test/", in: plugin)
+        await fulfillment(of: [secondSettled], timeout: 12)
+        let second = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertFalse(first === second)
+        XCTAssertNotNil(second.presentingViewController)
+
+        try await perform(plugin.close, ["id": try XCTUnwrap(secondId()), "isAnimated": false])
+        try await perform(plugin.close, ["id": try XCTUnwrap(firstId()), "isAnimated": false])
+        window.isHidden = true
+    }
+
+    @MainActor
+    func testSendToBackDuringAnimatedOpenKeepsBrowserAttached() async throws {
+        let (window, host, plugin) = try await makeWindowedBridgeFixture()
+        let (settled, id) = try open("https://send-back-transition.example.test/", in: plugin)
+        await fulfillment(of: [settled], timeout: 12)
+        let webViewId = try XCTUnwrap(id())
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        try await perform(plugin.sendToBack, ["id": webViewId])
+
+        let detached = expectation(for: NSPredicate { _, _ in
+            navigation.presentingViewController == nil && host.presentedViewController == nil
+        }, evaluatedWith: nil)
+        await fulfillment(of: [detached], timeout: 5)
+        XCTAssertTrue(navigation.view.superview === host.bridge?.webView)
+
+        try await perform(plugin.bringToFront, ["id": webViewId])
+        XCTAssertNotNil(navigation.presentingViewController)
+        try await perform(plugin.close, ["id": webViewId, "isAnimated": false])
+        window.isHidden = true
     }
 }

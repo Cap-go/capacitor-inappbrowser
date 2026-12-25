@@ -913,6 +913,7 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertNil(plugin.webViewController)
     }
 
+#if !CAPGO_MAIN_PLUGIN_COMPARE
     @MainActor
     func testHttpsImmediateOpenResolvesWhenNavigationIsPresented() async throws {
         let harness = try makePluginTestHarness()
@@ -938,6 +939,7 @@ final class BrowserFullscreenTests: XCTestCase {
         let navigation = try XCTUnwrap(plugin.navigationWebViewController)
         XCTAssertTrue(plugin.isNavigationControllerPresented(navigation))
     }
+#endif
 
     @MainActor
     func testRefusedImmediateOpenPreservesActiveSurvivingBrowser() async throws {
