@@ -292,4 +292,46 @@ esac
       rmSync(workspaceDir, { recursive: true, force: true });
     }
   });
+
+  for (const failure of ['log open', 'xcrun launch'] as const) {
+    it(`reports a wait helper ${failure} failure without blaming bootstatus`, () => {
+      const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
+      try {
+        mkdirSync(path.join(workspaceDir, 'App.app'));
+        writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+        writeFileSync(path.join(stubBinDir, 'xcrun'), '#!/bin/sh\ntouch "called-$2"\n', { mode: 0o755 });
+        if (failure === 'log open') {
+          writeFileSync(path.join(stubBinDir, 'mktemp'), '#!/bin/sh\necho ./missing-dir/bootstatus.log\n', {
+            mode: 0o755,
+          });
+        }
+        const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
+        const launched = '75 xcrun simctl bootstatus';
+        expect(script).toContain(launched);
+        // A path without a fallback in PATH keeps the real xcrun out of this test.
+        const installer = script
+          .replace(launched, failure === 'xcrun launch' ? '75 ./missing-xcrun simctl bootstatus' : launched)
+          .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+        const result = spawnSync('bash', ['-c', installer, 'install', 'App.app'], {
+          cwd: workspaceDir,
+          env: {
+            HOME: emptyHome,
+            PATH: `${stubBinDir}:/usr/bin:/bin`,
+            IOS_SIMULATOR_UDID: 'stub',
+            TMPDIR: workspaceDir,
+          },
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).not.toContain('simctl bootstatus failed');
+        expect(result.stderr).toContain('bootstatus wait helper failed with status 1');
+        expect(result.stderr).toContain('FileNotFoundError');
+        expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
+        expect(existsSync(path.join(workspaceDir, 'called-bootstatus'))).toBe(false);
+        expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
+      } finally {
+        rmSync(workspaceDir, { recursive: true, force: true });
+      }
+    });
+  }
 });
