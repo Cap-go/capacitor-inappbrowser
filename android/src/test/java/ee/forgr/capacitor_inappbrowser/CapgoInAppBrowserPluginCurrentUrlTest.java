@@ -21,8 +21,11 @@ import com.getcapacitor.PluginConfig;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -839,6 +842,35 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void setUrlFindsItsWebViewWhileAnotherIsBeingRegistered() throws Exception {
+        assertCallSucceedsDuringRegistryChange(false, setUrlCall("target", "https://target.example/requested"), TestPlugin::setUrl);
+    }
+
+    @Test
+    public void setUrlFindsItsWebViewWhileAnotherIsBeingRemoved() throws Exception {
+        assertCallSucceedsDuringRegistryChange(true, setUrlCall("target", "https://target.example/requested"), TestPlugin::setUrl);
+    }
+
+    @Test
+    public void clearCookiesFindsItsWebViewWhileAnotherIsBeingRegistered() throws Exception {
+        assertCallSucceedsDuringRegistryChange(false, setUrlCall("target", "https://target.example/page"), TestPlugin::clearCookies);
+    }
+
+    @Test
+    public void clearCookiesOfAllWebViewsFindsThemWhileAnotherIsBeingRegistered() throws Exception {
+        assertCallSucceedsDuringRegistryChange(false, callWithUrl("https://target.example/page"), TestPlugin::clearCookies);
+    }
+
+    @Test
+    public void handleProxyRequestFindsItsWebViewWhileAnotherIsBeingRegistered() throws Exception {
+        JSObject data = new JSObject();
+        data.put("webviewId", "target");
+        data.put("requestId", "request");
+        data.put("decision", new JSObject());
+        assertCallSucceedsDuringRegistryChange(false, new TestCall(data), TestPlugin::handleProxyRequest);
+    }
+
+    @Test
     public void closeUnrelatedWebViewRestoresLiveUrlWhenActiveSetUrlDidNotNavigate() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -1442,6 +1474,36 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void rendererExitOfParentKeepsItsUrlForActivePopupWithoutUrlUntilParentCloses() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "parent", parent, true);
+        connectCallbacks(plugin, parent);
+        reportNavigation(plugin, "parent", parentUrl);
+        register(plugin, "popup", popupWithoutWebView(activity, parent), true);
+
+        // The popup shares the origin of its opener, and the parent stays registered because no closeEvent was sent.
+        exitRenderer(parent);
+        assertEquals("popup", activeWebViewId(plugin));
+        assertEquals(parentUrl, currentUrl(plugin));
+        CookieManager.getInstance().setCookie(parentUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNull(clear.rejection);
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(parentUrl));
+
+        close(plugin, "parent");
+        assertEquals("", currentUrl(plugin));
+        TestCall clearAfterClose = new TestCall(new JSObject());
+        plugin.clearCookies(clearAfterClose);
+        assertEquals("Invalid URL", clearAfterClose.rejection);
+    }
+
+    @Test
     public void rendererExitOfActiveWebViewKeepsItsUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -1658,6 +1720,58 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertNull(clear.rejection);
         assertEquals("session=del", CookieManager.getInstance().getCookie(liveUrl));
         assertEquals("session=requested", CookieManager.getInstance().getCookie(requestedUrl));
+    }
+
+    /** Makes the call from another thread while the registry is in the middle of adding or removing an unrelated WebView. */
+    private static void assertCallSucceedsDuringRegistryChange(boolean removal, TestCall call, BiConsumer<TestPlugin, PluginCall> method)
+        throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        PausingRegistry registry = new PausingRegistry("other");
+        Field registryField = CapgoInAppBrowserPlugin.class.getDeclaredField("webViewDialogs");
+        registryField.setAccessible(true);
+        registryField.set(plugin, registry);
+        register(plugin, "target", dialogWithTrackedUrl(activity, "https://target.example/page"), true);
+        WebViewDialog other = dialogWithTrackedUrl(activity, "https://other.example/page");
+        if (removal) {
+            registry.addWithoutPause("other", other);
+        }
+
+        AtomicReference<Throwable> threadError = new AtomicReference<>();
+        Thread change = new Thread(() -> {
+            try {
+                if (removal) {
+                    unregister(plugin, "other");
+                } else {
+                    register(plugin, "other", other, false);
+                }
+            } catch (Throwable error) {
+                threadError.set(error);
+            }
+        });
+        Thread pluginThread = new Thread(() -> {
+            try {
+                method.accept(plugin, call);
+            } catch (Throwable error) {
+                threadError.set(error);
+            }
+        });
+        change.setDaemon(true);
+        pluginThread.setDaemon(true);
+        change.start();
+        awaitWithinLimit(registry.resizing);
+        pluginThread.start();
+        // The change stays unfinished until the call waits for it or is done without it.
+        awaitBlockedOrTerminated(pluginThread);
+        registry.finishResize.countDown();
+        joinWithinLimit(pluginThread);
+        joinWithinLimit(change);
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertNull(threadError.get());
+        assertEquals(removal ? null : other, plugin.getDialog("other"));
+        assertNull(call.rejection);
+        assertTrue(call.resolved);
     }
 
     /** Runs the queued activation of B, then exits the renderer of C before or after the load that setUrl() queued. */
@@ -1909,8 +2023,9 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     /**
-     * Pauses while adding one key. Until that finishes, lookups miss existing entries, the way a HashMap behaves while it
-     * moves its entries to a larger table. The real resize has no point where a test can pause it.
+     * Pauses while adding or removing one key. Until that finishes, reads miss existing entries, the way a HashMap behaves
+     * while it moves its entries to a larger table. The real map has no point where a test can pause it. A HashMap also gives
+     * no guarantee for reads during a removal, so those get the same worst case.
      */
     private static class PausingRegistry extends HashMap<String, WebViewDialog> {
 
@@ -1937,8 +2052,35 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         }
 
         @Override
+        public WebViewDialog remove(Object key) {
+            if (!pausedKey.equals(key)) {
+                return super.remove(key);
+            }
+            entriesMoving = true;
+            resizing.countDown();
+            awaitWithinLimit(finishResize);
+            WebViewDialog removed = super.remove(key);
+            entriesMoving = false;
+            return removed;
+        }
+
+        void addWithoutPause(String key, WebViewDialog dialog) {
+            super.put(key, dialog);
+        }
+
+        @Override
         public WebViewDialog get(Object key) {
             return entriesMoving ? null : super.get(key);
+        }
+
+        @Override
+        public Collection<WebViewDialog> values() {
+            return entriesMoving ? Collections.emptyList() : super.values();
+        }
+
+        @Override
+        public Set<Map.Entry<String, WebViewDialog>> entrySet() {
+            return entriesMoving ? Collections.emptySet() : super.entrySet();
         }
     }
 
