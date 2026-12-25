@@ -577,6 +577,38 @@ public class WebViewFullscreenRobolectricTest {
     }
 
     @Test
+    @Config(sdk = 35)
+    public void backLayerLeavesCssInsetsToTheHostWindow() throws Exception {
+        Fixture f = new Fixture(false, false);
+        f.options.setEnabledSafeTopMargin(false);
+        f.options.setEnabledSafeMargin(false);
+        ShadowLooper.idleMainLooper();
+        WindowInsetsCompat insets = new WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+            .build();
+        Method applyInsets = WebViewDialog.class.getDeclaredMethod(
+            "applyWindowInsetsToWebView",
+            WindowInsetsCompat.class,
+            boolean.class,
+            View.class
+        );
+        applyInsets.setAccessible(true);
+        Field backLayer = WebViewDialog.class.getDeclaredField("backLayerActive");
+        backLayer.setAccessible(true);
+        for (boolean active : new boolean[] { false, true, false }) {
+            backLayer.setBoolean(f.dialog, active);
+            applyInsets.invoke(f.dialog, insets, true, f.toolbar);
+            for (String edge : new String[] { "Top", "Bottom" }) {
+                Field published = WebViewDialog.class.getDeclaredField("injectedSafeArea" + edge);
+                published.setAccessible(true);
+                int physicalInset = edge.equals("Top") ? 24 : 48;
+                assertEquals(edge + " in back layer: " + active, active ? 0 : physicalInset, published.getInt(f.dialog));
+            }
+        }
+    }
+
+    @Test
     @Config(sdk = { 28, 29, 33, 34 })
     public void windowAboveNavigationBarPublishesNoCssBottomInset() throws Exception {
         assertEquals(0, publishedSafeAreaBottom(false, false));

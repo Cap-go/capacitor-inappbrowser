@@ -4812,15 +4812,22 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         );
         Insets edgeInsets = Insets.max(bars, displayCutout);
         int safeTopInset = Math.max(statusBarTop, edgeInsets.top);
+        // In back-layer mode the host activity owns the system bar insets, as for the container padding.
+        boolean ownsEdgeToEdgeInsets = isEdgeToEdge && !backLayerActive;
         int cssTop = SafeAreaInsetsSupport.cssTopInset(
             _options.getEnabledSafeTopMargin(),
             containerTopPaddingForCss,
             safeTopInset,
             nativeFullscreenCss,
-            isEdgeToEdge
+            ownsEdgeToEdgeInsets
         );
         int cssBottom = SafeAreaInsetsSupport.cssBottomInsetForPublish(
-            SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), cssBottomInset, nativeFullscreenCss, isEdgeToEdge),
+            SafeAreaInsetsSupport.cssBottomInset(
+                _options.getEnabledSafeMargin(),
+                cssBottomInset,
+                nativeFullscreenCss,
+                ownsEdgeToEdgeInsets
+            ),
             displayCutout.bottom,
             nativeFullscreenCss
         );
