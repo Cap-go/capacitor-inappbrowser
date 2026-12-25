@@ -206,6 +206,54 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void unregisterInactiveParentClearsItsUrlWhileActivePopupHasNoReportedUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/initial", parentUrl);
+        register(plugin, "parent", parent, true);
+        register(plugin, "other", dialogWithTrackedUrl(activity, "https://other.example/page"), false);
+        register(plugin, "popup", popupWithoutWebView(activity, parent), true);
+
+        // Removing a WebView that did not supply currentUrl keeps the parent URL.
+        unregister(plugin, "other");
+        assertEquals("popup", activeWebViewId(plugin));
+        assertEquals(parentUrl, currentUrl(plugin));
+
+        unregister(plugin, "parent");
+        assertEquals("popup", activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(parentUrl, "session=secret");
+        TestCall call = new TestCall(new JSObject());
+        plugin.clearCookies(call);
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertEquals("Invalid URL", call.rejection);
+        assertEquals("session=secret", CookieManager.getInstance().getCookie(parentUrl));
+    }
+
+    @Test
+    public void unregisterNestedPopupKeepsUrlOfStillRegisteredParent() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
+        register(plugin, "parent", parent, true);
+        register(plugin, "popup", popupWithoutWebView(activity, parent), true);
+        register(plugin, "nested", popupWithoutWebView(activity, parent), true);
+
+        unregister(plugin, "nested");
+        assertEquals("popup", activeWebViewId(plugin));
+        assertEquals("https://parent.example/page", currentUrl(plugin));
+
+        unregister(plugin, "parent");
+        assertEquals("popup", activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+    }
+
+    @Test
     public void sendToBackAndBringToFrontSyncCurrentUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);

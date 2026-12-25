@@ -98,6 +98,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private final Deque<String> webViewStack = new ArrayDeque<>();
     private String activeWebViewId = null;
     private String currentUrl = "";
+    // WebView that supplied currentUrl, or null when it did not come from a managed WebView.
+    private String currentUrlWebViewId = null;
 
     private PermissionRequest currentPermissionRequest;
     private boolean currentPermissionNeedsCamera = false;
@@ -161,7 +163,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
-                    currentUrl = url;
+                    setCurrentUrl(url, webViewId);
                 }
             }
 
@@ -501,29 +503,34 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         syncActiveWebViewBackNavigation();
     }
 
-    private void syncCurrentUrlFromActiveWebView(boolean activeChanged, boolean previousActiveRemoved) {
+    private void setCurrentUrl(String url, String sourceWebViewId) {
+        currentUrl = url;
+        currentUrlWebViewId = sourceWebViewId;
+    }
+
+    private void syncCurrentUrlFromActiveWebView(boolean activeChanged, boolean urlSourceRemoved) {
         if (webViewDialog == null) {
             return;
         }
         String url = webViewDialog.getUrl();
         if (url != null && !url.isEmpty()) {
-            currentUrl = url;
+            setCurrentUrl(url, activeWebViewId);
             return;
         }
-        if (!activeChanged) {
+        if (!activeChanged && !urlSourceRemoved) {
             return;
         }
         Options options = webViewDialog.getOptions();
         String initialUrl = options != null ? options.getUrl() : null;
         if ("about:blank".equalsIgnoreCase(initialUrl)) {
             // Popups use about:blank as a placeholder until their WebView reports a URL.
-            // Keep the previous URL unless the WebView it came from was just removed.
-            if (!previousActiveRemoved) {
+            // Keep the previous URL unless the WebView that supplied it was just removed.
+            if (!urlSourceRemoved) {
                 return;
             }
             initialUrl = "";
         }
-        currentUrl = initialUrl != null ? initialUrl : "";
+        setCurrentUrl(initialUrl != null ? initialUrl : "", activeWebViewId);
     }
 
     private void syncActiveWebViewBackNavigation() {
@@ -543,7 +550,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         boolean activeChanged =
             !java.util.Objects.equals(previousActiveWebViewId, activeWebViewId) || previousWebViewDialog != webViewDialog;
-        syncCurrentUrlFromActiveWebView(activeChanged, activeChanged);
+        syncCurrentUrlFromActiveWebView(activeChanged, java.util.Objects.equals(id, currentUrlWebViewId));
         syncActiveWebViewBackNavigation();
     }
 
@@ -816,7 +823,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
         final String resolvedUrl = resolution.url;
-        currentUrl = resolvedUrl;
+        setCurrentUrl(resolvedUrl, webViewDialog.getInstanceId());
         final String localUrl = getBridge() != null ? getBridge().getLocalUrl() : null;
         this.getActivity().runOnUiThread(
             new Runnable() {
@@ -866,7 +873,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             call.reject("Bundled assets require openWebView()");
             return;
         }
-        currentUrl = url;
+        setCurrentUrl(url, null);
         awaitCustomTabsClientIfNeeded();
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder(getCustomTabsSession());
 
@@ -1140,7 +1147,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             call.reject("Invalid bundled asset path");
             return;
         }
-        currentUrl = options.getUrl();
+        setCurrentUrl(options.getUrl(), webViewId);
         options.setHeaders(call.getObject("headers"));
         options.setCustomUserAgent(call.getString("customUserAgent"));
         options.setCredentials(call.getObject("credentials"));
