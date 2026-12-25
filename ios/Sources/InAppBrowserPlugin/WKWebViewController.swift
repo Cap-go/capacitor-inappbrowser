@@ -3850,7 +3850,7 @@ fileprivate extension WKWebViewController {
             }
             cleanupWebView()
             self.capBrowserPlugin?.handleWebViewDidClose(id: instanceId, url: currentUrl)
-            dismiss(animated: true, completion: nil)
+            dismissAfterClose()
         }
     }
 
@@ -3892,7 +3892,18 @@ fileprivate extension WKWebViewController {
         let currentUrl = webView?.url?.absoluteString ?? ""
         cleanupWebView()
         capBrowserPlugin?.handleWebViewDidClose(id: instanceId, url: currentUrl)
-        dismiss(animated: true, completion: nil)
+        dismissAfterClose()
+    }
+
+    private func dismissAfterClose() {
+        guard let capBrowserPlugin,
+              let navigationController,
+              navigationController.presentingViewController != nil else {
+            dismiss(animated: true, completion: nil)
+            return
+        }
+        // dismiss() on self would only remove a webview stacked above this one.
+        capBrowserPlugin.dismissManagedNavigationControllerFromPresenter(navigationController, animated: true)
     }
 
     func setUpNavigationBarAppearance() {
