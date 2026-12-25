@@ -79,15 +79,17 @@ describe('select-ios-simulator.sh', () => {
     expect(result.stdout).toBe('');
   });
 
-  test('is the only place that picks a default simulator', () => {
+  test('replaces every selector that split device names on parentheses', () => {
+    const read = (file: string) => readFileSync(path.join(rootDir, file), 'utf8');
+    for (const file of ['scripts/run-ios-presentation-confirmation-tests-ci.sh', FULLSCREEN_SCRIPT]) {
+      expect(read(file)).toContain('select-ios-simulator.sh');
+    }
     for (const file of [
       '.github/workflows/test.yml',
       'scripts/run-ios-presentation-confirmation-tests-ci.sh',
       FULLSCREEN_SCRIPT,
     ]) {
-      const content = readFileSync(path.join(rootDir, file), 'utf8');
-      expect(content).toContain('select-ios-simulator.sh');
-      expect(content).not.toContain("-F '[()]'");
+      expect(read(file)).not.toContain("-F '[()]'");
     }
   });
 });

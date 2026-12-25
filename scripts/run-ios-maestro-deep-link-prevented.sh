@@ -7,29 +7,42 @@ flow_path=".maestro/deep-link-prevented-ios.yaml"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-ios-deep-link.log"
 
-if [ ! -x "$maestro_bin" ]; then
-  maestro_bin="$(command -v maestro || true)"
-fi
-if [ -z "$maestro_bin" ] || [ ! -x "$maestro_bin" ]; then
-  echo "Maestro CLI is not available"
-  exit 1
-fi
+# Maestro lists Android devices before every run, even with --udid. Without the SDK variables its
+# avdmanager and emulator lookups fail at once instead of starting those tools during an iOS run.
+maestro_cmd() {
+  if [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
+    env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u ANDROID_SDK_HOME -u ANDROID_SDK -u ANDROID \
+      "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
+  else
+    "$maestro_bin" "$@"
+  fi
+}
 
-maestro_args=""
-if [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
-  maestro_args="--udid $IOS_SIMULATOR_UDID"
-fi
+run_flow() {
+  set +e
+  maestro_cmd test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
+  status=$?
+  cat "$log_file"
+  return $status
+}
 
-flow_started_at="$(date +%s)"
 set +e
-# shellcheck disable=SC2086
-"$maestro_bin" $maestro_args test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
-status=$?
+run_flow
+first_status=$?
 set -e
-cat "$log_file"
-echo "[timing] maestro flow wall: $(($(date +%s) - flow_started_at))s"
-if grep -q ' COMPLETED$' "$log_file" 2>/dev/null; then
-  echo "[timing] Maestro steps (last lines with COMPLETED/FAILED):"
-  grep -E ' (COMPLETED|FAILED)$' "$log_file" | tail -n 12 || true
+
+if [ "$first_status" -eq 0 ]; then
+  exit 0
 fi
-exit "$status"
+
+if ! grep -q 'IOSDriverTimeoutException' "$log_file"; then
+  exit "$first_status"
+fi
+
+echo "Maestro iOS deep link run failed with IOSDriverTimeoutException. Retrying once..."
+sleep 5
+set +e
+run_flow
+retry_status=$?
+set -e
+exit "$retry_status"
