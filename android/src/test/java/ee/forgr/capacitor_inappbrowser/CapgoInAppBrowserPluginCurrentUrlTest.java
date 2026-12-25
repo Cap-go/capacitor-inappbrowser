@@ -1147,6 +1147,84 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void queuedOpenWebViewRegistrationReplacesNavigationOfPreviousWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String queuedUrl = "https://queued.example/initial";
+        String navigatedUrl = "https://a.example/navigated";
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        TestCall openWebView = callWithUrl(queuedUrl);
+        runOnPluginThread(() -> plugin.openWebView(openWebView));
+        assertNull(openWebView.rejection);
+        assertEquals(queuedUrl, currentUrl(plugin));
+        String queuedId = currentUrlWebViewId(plugin);
+
+        reportNavigation(plugin, "A", navigatedUrl);
+        assertEquals(navigatedUrl, currentUrl(plugin));
+
+        // Stands in for the queued registration, which needs a Capacitor bridge to create its dialog.
+        register(plugin, queuedId, dialogWithTrackedUrl(activity, queuedUrl, null), true);
+        assertEquals(queuedId, activeWebViewId(plugin));
+        assertEquals(queuedUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(queuedUrl, "session=queued");
+        CookieManager.getInstance().setCookie(navigatedUrl, "session=previous");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(queuedUrl));
+        assertEquals("session=previous", CookieManager.getInstance().getCookie(navigatedUrl));
+    }
+
+    @Test
+    public void queuedOpenWebViewRegistrationKeepsNewerRealSetUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        TestCall openWebView = callWithUrl("https://queued.example/initial");
+        AtomicReference<String> queuedId = new AtomicReference<>();
+        runOnPluginThread(() -> {
+            plugin.openWebView(openWebView);
+            queuedId.set(currentUrlWebViewIdUnchecked(plugin));
+            plugin.setUrl(setUrlCall("A", "https://a.example/newer"));
+        });
+        assertNull(openWebView.rejection);
+        register(plugin, queuedId.get(), dialogWithTrackedUrl(activity, "https://queued.example/initial", null), true);
+
+        assertEquals(queuedId.get(), activeWebViewId(plugin));
+        assertEquals("https://a.example/newer", currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedShowUsesInitialUrlAfterNavigationReplacedSetUrlOfActivatedWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/initial", null), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        TestCall activate = callWithId("B");
+        runOnPluginThread(() -> {
+            plugin.show(activate);
+            plugin.setUrl(setUrlCall("B", "https://b.example/newer"));
+        });
+        assertEquals("https://b.example/newer", currentUrl(plugin));
+        reportNavigation(plugin, "A", "https://a.example/navigated");
+        assertEquals("https://a.example/navigated", currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+
+        // The navigation replaced the setUrl() publication, so show() falls back to the initial URL of B
+        // until B reports its own navigation.
+        assertTrue(activate.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/initial", currentUrl(plugin));
+
+        reportNavigation(plugin, "B", "https://b.example/newer");
+        assertEquals("https://b.example/newer", currentUrl(plugin));
+    }
+
+    @Test
     public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -1361,6 +1439,14 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlWebViewId");
         field.setAccessible(true);
         return (String) field.get(plugin);
+    }
+
+    private static String currentUrlWebViewIdUnchecked(TestPlugin plugin) {
+        try {
+            return currentUrlWebViewId(plugin);
+        } catch (Exception error) {
+            throw new AssertionError(error);
+        }
     }
 
     private static String currentUrl(TestPlugin plugin) throws Exception {

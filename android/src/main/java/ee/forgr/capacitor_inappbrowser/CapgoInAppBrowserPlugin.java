@@ -102,8 +102,6 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private String currentUrl = "";
     // WebView that supplied currentUrl, or null when it did not come from a managed WebView.
     private String currentUrlWebViewId = null;
-    // True when a plugin call or navigation published currentUrl, false when it was synced from the active WebView.
-    private boolean currentUrlPublished = false;
     // Counts URLs published by plugin calls.
     private long currentUrlPublications = 0;
     // Number of the plugin call publication that currentUrl still holds, or 0 after a navigation or sync replaced it.
@@ -171,7 +169,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
-                    updateCurrentUrl(url, webViewId, true);
+                    updateCurrentUrl(url, webViewId);
                 }
             }
 
@@ -516,7 +514,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void setCurrentUrl(String url, String sourceWebViewId) {
         synchronized (currentUrlLock) {
             currentUrlPublications++;
-            updateCurrentUrl(url, sourceWebViewId, true);
+            updateCurrentUrl(url, sourceWebViewId);
             currentUrlPublication = currentUrlPublications;
         }
     }
@@ -537,11 +535,10 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    private void updateCurrentUrl(String url, String sourceWebViewId, boolean published) {
+    private void updateCurrentUrl(String url, String sourceWebViewId) {
         synchronized (currentUrlLock) {
             currentUrl = url;
             currentUrlWebViewId = sourceWebViewId;
-            currentUrlPublished = published;
             currentUrlPublication = 0;
         }
     }
@@ -557,7 +554,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         if (url == null || url.isEmpty()) {
             return false;
         }
-        updateCurrentUrl(url, activeWebViewId, false);
+        updateCurrentUrl(url, activeWebViewId);
         return true;
     }
 
@@ -582,13 +579,14 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             if (initialUrl.isEmpty()) {
                 return;
             }
-            // openWebView() publishes its URL before registering, so a published URL is its own or a newer one.
+            // openWebView() publishes its URL before registering, so a plugin call publication that is still current is its
+            // own or a newer one. A navigation of the previous WebView does not count.
             // Other activations only replace the URL of a registered WebView, not one from a Custom Tab or pending open.
-            boolean keepCurrentUrl = registering ? currentUrlPublished : !webViewDialogs.containsKey(currentUrlWebViewId);
+            boolean keepCurrentUrl = registering ? currentUrlPublication > 0 : !webViewDialogs.containsKey(currentUrlWebViewId);
             if (keepCurrentUrl && !currentUrl.isEmpty()) {
                 return;
             }
-            updateCurrentUrl(initialUrl, activeWebViewId, false);
+            updateCurrentUrl(initialUrl, activeWebViewId);
         }
     }
 
@@ -604,9 +602,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
         if (webViewDialog == null) {
-            updateCurrentUrl("", null, false);
+            updateCurrentUrl("", null);
         } else if (!syncCurrentUrlFromLiveUrl()) {
-            updateCurrentUrl(activeWebViewInitialUrl(), activeWebViewId, false);
+            updateCurrentUrl(activeWebViewInitialUrl(), activeWebViewId);
         }
     }
 
