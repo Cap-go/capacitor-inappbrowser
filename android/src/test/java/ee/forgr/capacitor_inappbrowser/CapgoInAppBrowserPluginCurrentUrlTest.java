@@ -21,7 +21,9 @@ import com.getcapacitor.PluginConfig;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -776,6 +778,64 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertNull(setUrlError.get());
         assertEquals(activeUrl, currentUrl(plugin));
         assertEquals("active", currentUrlWebViewId(plugin));
+    }
+
+    @Test
+    public void setUrlPublishesWhileAnotherWebViewIsBeingRegistered() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String requestedUrl = "https://target.example/requested";
+        PausingRegistry registry = new PausingRegistry("new");
+        Field registryField = CapgoInAppBrowserPlugin.class.getDeclaredField("webViewDialogs");
+        registryField.setAccessible(true);
+        registryField.set(plugin, registry);
+        register(plugin, "target", dialogWithTrackedUrl(activity, "https://target.example/page"), true);
+        register(plugin, "active", dialogWithTrackedUrl(activity, "https://active.example/page"), true);
+        WebViewDialog newDialog = dialogWithTrackedUrl(activity, "https://new.example/page");
+
+        AtomicReference<Throwable> threadError = new AtomicReference<>();
+        Thread registration = new Thread(() -> {
+            try {
+                register(plugin, "new", newDialog, false);
+            } catch (Throwable error) {
+                threadError.set(error);
+            }
+        });
+        registration.setDaemon(true);
+        // setUrl() asks for the bridge after it resolved its target, but before it checks the registration.
+        plugin.onNextGetBridge = () -> {
+            registration.start();
+            awaitWithinLimit(registry.resizing);
+        };
+        TestCall setUrl = setUrlCall("target", requestedUrl);
+        Thread pluginThread = new Thread(() -> {
+            try {
+                plugin.setUrl(setUrl);
+            } catch (Throwable error) {
+                threadError.set(error);
+            }
+        });
+        pluginThread.setDaemon(true);
+        pluginThread.start();
+        // The registration stays in the middle of its map change until setUrl() waits for it or is done without it.
+        awaitWithinLimit(registry.resizing);
+        awaitBlockedOrTerminated(pluginThread);
+        registry.finishResize.countDown();
+        joinWithinLimit(pluginThread);
+        joinWithinLimit(registration);
+
+        assertNull(threadError.get());
+        assertEquals(newDialog, plugin.getDialog("new"));
+        assertEquals("active", activeWebViewId(plugin));
+        assertEquals(requestedUrl, currentUrl(plugin));
+
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(setUrl.resolved);
+        CookieManager.getInstance().setCookie(requestedUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        assertNull(clear.rejection);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(requestedUrl));
     }
 
     @Test
@@ -1695,6 +1755,14 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         }
     }
 
+    private static void awaitWithinLimit(CountDownLatch latch) {
+        try {
+            assertTrue("Latch was not released in time", latch.await(THREAD_LIMIT_SECONDS, TimeUnit.SECONDS));
+        } catch (InterruptedException error) {
+            throw new AssertionError(error);
+        }
+    }
+
     private static void joinWithinLimit(Thread thread) throws InterruptedException {
         thread.join(TimeUnit.SECONDS.toMillis(THREAD_LIMIT_SECONDS));
         assertFalse("Thread did not finish in time, state: " + thread.getState(), thread.isAlive());
@@ -1838,6 +1906,40 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("activeWebViewId");
         field.setAccessible(true);
         return (String) field.get(plugin);
+    }
+
+    /**
+     * Pauses while adding one key. Until that finishes, lookups miss existing entries, the way a HashMap behaves while it
+     * moves its entries to a larger table. The real resize has no point where a test can pause it.
+     */
+    private static class PausingRegistry extends HashMap<String, WebViewDialog> {
+
+        private final String pausedKey;
+        private final CountDownLatch resizing = new CountDownLatch(1);
+        private final CountDownLatch finishResize = new CountDownLatch(1);
+        private volatile boolean entriesMoving;
+
+        PausingRegistry(String pausedKey) {
+            this.pausedKey = pausedKey;
+        }
+
+        @Override
+        public WebViewDialog put(String key, WebViewDialog dialog) {
+            if (!pausedKey.equals(key)) {
+                return super.put(key, dialog);
+            }
+            entriesMoving = true;
+            resizing.countDown();
+            awaitWithinLimit(finishResize);
+            WebViewDialog previous = super.put(key, dialog);
+            entriesMoving = false;
+            return previous;
+        }
+
+        @Override
+        public WebViewDialog get(Object key) {
+            return entriesMoving ? null : super.get(key);
+        }
     }
 
     private static class UrlTrackingWebView extends WebView {

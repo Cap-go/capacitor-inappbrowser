@@ -496,7 +496,10 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private void registerWebView(String id, WebViewDialog dialog, boolean makeActive) {
-        webViewDialogs.put(id, dialog);
+        // setUrl() looks up its WebView from the plugin thread. Nothing else is locked in here, so this cannot deadlock.
+        synchronized (webViewDialogs) {
+            webViewDialogs.put(id, dialog);
+        }
         webViewStack.remove(id);
         webViewStack.addLast(id);
         if (makeActive || activeWebViewId == null || webViewDialog == null) {
@@ -537,7 +540,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void setCurrentUrlIfRegistered(String url, WebViewDialog dialog) {
         synchronized (currentUrlLock) {
             String id = dialog.getInstanceId();
-            if (webViewDialogs.get(id) == dialog && !dialog.isDismissed()) {
+            WebViewDialog registered;
+            // Removals hold currentUrlLock, but registerWebView() only holds this lock while it changes the map.
+            synchronized (webViewDialogs) {
+                registered = webViewDialogs.get(id);
+            }
+            if (registered == dialog && !dialog.isDismissed()) {
                 setCurrentUrl(url, id);
             }
         }
