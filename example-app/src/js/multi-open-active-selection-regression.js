@@ -14,6 +14,7 @@ const harnessState = {
 
 const OPEN_URL = "https://preserve-active-a.example.test/";
 
+const HARNESS_RUNNING_BANNER = "Multi-open harness running";
 const HARNESS_DONE_BANNER = "Multi-open harness done";
 const HARNESS_FAIL_BANNER_PREFIX = "Multi-open failed:";
 
@@ -92,6 +93,7 @@ export function attachMultiOpenActiveSelectionHarness() {
   runButton.addEventListener("click", async () => {
     runButton.disabled = true;
     syncMaestroNativeRunning(true);
+    readyBanner.textContent = HARNESS_RUNNING_BANNER;
     const openedIds = [];
     let harnessSucceeded = false;
     let harnessDetail = "";
