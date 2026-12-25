@@ -13,6 +13,9 @@ const closedIds: string[] = [];
 let rejectedCloseId = '';
 
 mock.module('@capgo/capacitor-inappbrowser', () => ({
+  // Older Bun versions share this mock with the other harness tests, which import these too.
+  ToolBarType: {},
+  BackgroundColor: {},
   InAppBrowser: {
     openWebView: () => openResults.shift()?.(),
     sendToBack: () => Promise.resolve(),
