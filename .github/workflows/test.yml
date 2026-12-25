@@ -417,3 +417,12 @@ jobs:
         run: |
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=true
           sh ./scripts/run-ios-maestro-deep-link-prevented.sh
+      - name: Upload deep link Maestro debug output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: maestro-ios-deep-link-debug
+          path: ~/.maestro/tests
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 5
