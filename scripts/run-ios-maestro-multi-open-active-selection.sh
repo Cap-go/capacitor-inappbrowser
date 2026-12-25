@@ -26,7 +26,12 @@ if grep -q ' COMPLETED$' "$log_file" 2>/dev/null; then
 fi
 set +e
 if [ "$status" -ne 0 ]; then
-  latest_debug="$(ls -td "${HOME}/.maestro/tests/"* 2>/dev/null | head -n 1 || true)"
+  if [ -n "${XDG_STATE_HOME:-}" ]; then
+    maestro_tests_root="${XDG_STATE_HOME}/maestro/tests"
+  else
+    maestro_tests_root="${HOME}/.maestro/tests"
+  fi
+  latest_debug="$(ls -td "${maestro_tests_root}/"* 2>/dev/null | head -n 1 || true)"
   if [ -n "$latest_debug" ]; then
     mkdir -p maestro-artifacts/maestro-debug
     cp -R "$latest_debug" maestro-artifacts/maestro-debug/

@@ -5,10 +5,10 @@ set -eu
 label="${1:?screenshot label}"
 dest_file="${2:?destination .png path}"
 
-if [ -n "${MAESTRO_TEST_OUTPUT_DIR:-}" ]; then
-  search_root="${MAESTRO_TEST_OUTPUT_DIR}"
-elif [ -n "${3:-}" ]; then
+if [ -n "${3:-}" ]; then
   search_root="$3"
+elif [ -n "${MAESTRO_TEST_OUTPUT_DIR:-}" ]; then
+  search_root="${MAESTRO_TEST_OUTPUT_DIR}"
 else
   if [ -n "${XDG_STATE_HOME:-}" ]; then
     maestro_tests_root="${XDG_STATE_HOME}/maestro/tests"

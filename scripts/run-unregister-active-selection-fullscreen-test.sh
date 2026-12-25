@@ -39,7 +39,16 @@ EXCLUDED_TEST_FILES=(
 CREATED_SIM_UDID=""
 RESOLVED_DESTINATION=""
 
+# Caps a command at the repository limit so a hung fetch or simulator still reaches the cleanup trap.
+# macOS has no `timeout`; the alarm survives exec and ends the command with SIGALRM.
+COMMAND_TIMEOUT_SECONDS="${COMMAND_TIMEOUT_SECONDS:-600}"
+run_with_deadline() {
+  perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$COMMAND_TIMEOUT_SECONDS" "$@"
+}
+
 restore_workspace() {
+  # One failed step must not skip the rest of the restoration.
+  set +e
   if [[ -n "$CREATED_SIM_UDID" ]]; then
     xcrun simctl shutdown "$CREATED_SIM_UDID" 2>/dev/null || true
     xcrun simctl delete "$CREATED_SIM_UDID" 2>/dev/null || true
@@ -47,9 +56,12 @@ restore_workspace() {
   fi
   if [[ -n "$PLUGIN_BACKUP" && -d "$PLUGIN_BACKUP" ]]; then
     rm -rf "$PLUGIN_DIR"
-    mkdir -p "$ROOT/ios/Sources"
-    cp -a "$PLUGIN_BACKUP" "$PLUGIN_DIR"
-    PLUGIN_BACKUP=""
+    if mv "$PLUGIN_BACKUP" "$PLUGIN_DIR"; then
+      rmdir "$(dirname "$PLUGIN_BACKUP")"
+      PLUGIN_BACKUP=""
+    else
+      echo "Could not restore $PLUGIN_DIR; the PR sources are in $PLUGIN_BACKUP" >&2
+    fi
   fi
   if [[ -n "$EXCLUDED_TEST_BACKUP" && -d "$EXCLUDED_TEST_BACKUP" ]]; then
     for file in "${EXCLUDED_TEST_FILES[@]}"; do
@@ -66,16 +78,6 @@ trap restore_workspace EXIT
 
 list_device_type_names() {
   xcrun simctl list devicetypes | sed -E 's/^[[:space:]]+(.+) \([^)]+\)$/\1/'
-}
-
-latest_ios_runtime_identifier() {
-  xcrun simctl list runtimes available | awk '/iOS/ {
-    for (i = 1; i <= NF; i++) {
-      if ($i ~ /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-/) {
-        identifier=$i
-      }
-    }
-  } END { print identifier }'
 }
 
 existing_simulator_udid_for_name() {
@@ -113,7 +115,7 @@ resolve_destination() {
   fi
 
   if [[ -n "$SIM_ARG" ]]; then
-    local devicetype runtime udid sim_name existing_udid
+    local devicetype udid sim_name existing_udid
     existing_udid="$(existing_simulator_udid_for_name "$SIM_ARG" || true)"
     if [[ -n "$existing_udid" ]]; then
       xcrun simctl boot "$existing_udid" 2>/dev/null || true
@@ -126,13 +128,9 @@ resolve_destination() {
       list_device_type_names | sed 's/^/  /' >&2
       exit 2
     fi
-    runtime="$(latest_ios_runtime_identifier)"
-    if [[ -z "$runtime" ]]; then
-      echo "No available iOS simulator runtime from xcrun simctl list runtimes." >&2
-      exit 2
-    fi
     sim_name="capgo-iab-$(echo "$SIM_ARG" | tr ' ' '-' | tr '[:upper:]' '[:lower:]')-$$"
-    udid="$(xcrun simctl create "$sim_name" "$devicetype" "$runtime")"
+    # Without a runtime, simctl picks the newest one that is compatible with the device type.
+    udid="$(xcrun simctl create "$sim_name" "$devicetype")"
     CREATED_SIM_UDID="$udid"
     xcrun simctl boot "$udid" 2>/dev/null || true
     echo "Created simulator $sim_name ($udid) for device type $SIM_ARG" >&2
@@ -141,15 +139,8 @@ resolve_destination() {
   fi
 
   local udid
-  udid="$(
-    xcrun simctl list devices available | awk -F '[()]' '/^[[:space:]]+iPhone/ {
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
-      print $2
-      exit
-    }'
-  )"
-  if [[ -z "$udid" ]]; then
-    echo "No available iPhone simulator. Pass DEST=id=<udid> or a device type name." >&2
+  if ! udid="$(sh "$ROOT/scripts/select-ios-simulator.sh")"; then
+    echo "Pass DEST=id=<udid> or a device type name." >&2
     exit 2
   fi
   RESOLVED_DESTINATION="platform=iOS Simulator,id=${udid}"
@@ -165,7 +156,7 @@ run_xcodebuild_test() {
   cd "$ROOT"
   echo "=== xcodebuild test (mode=$MODE, destination=$RESOLVED_DESTINATION) ==="
   if [[ -n "$swift_flags" ]]; then
-    xcodebuild test \
+    run_with_deadline xcodebuild test \
       -scheme "$SCHEME" \
       -destination "$RESOLVED_DESTINATION" \
       -only-testing:"$TEST_FILTER" \
@@ -174,7 +165,7 @@ run_xcodebuild_test() {
       CODE_SIGNING_ALLOWED=NO \
       "OTHER_SWIFT_FLAGS=\$(inherited) ${swift_flags}"
   else
-    xcodebuild test \
+    run_with_deadline xcodebuild test \
       -scheme "$SCHEME" \
       -destination "$RESOLVED_DESTINATION" \
       -only-testing:"$TEST_FILTER" \
@@ -185,13 +176,13 @@ run_xcodebuild_test() {
 }
 
 if [[ "$MODE" == "main-plugin" ]]; then
-  git -C "$ROOT" fetch origin main
-  plugin_backup_staging="$(mktemp -d)"
-  cp -a "$PLUGIN_DIR" "$plugin_backup_staging/InAppBrowserPlugin"
-  PLUGIN_BACKUP="$plugin_backup_staging/InAppBrowserPlugin"
-  rm -rf "$PLUGIN_DIR"
+  run_with_deadline git -C "$ROOT" fetch origin main
+  # Same filesystem as the checkout, so moving there and back is a rename and needs no disk space.
+  mkdir -p "$ROOT/build"
+  PLUGIN_BACKUP="$(mktemp -d "$ROOT/build/plugin-backup.XXXXXX")/InAppBrowserPlugin"
+  mv "$PLUGIN_DIR" "$PLUGIN_BACKUP"
   git -C "$ROOT" archive origin/main ios/Sources/InAppBrowserPlugin | tar -x -C "$ROOT"
-  EXCLUDED_TEST_BACKUP="$(mktemp -d)"
+  EXCLUDED_TEST_BACKUP="$(mktemp -d "$ROOT/build/tests-backup.XXXXXX")"
   for file in "${EXCLUDED_TEST_FILES[@]}"; do
     if [[ -f "$TEST_DIR/$file" ]]; then
       mv "$TEST_DIR/$file" "$EXCLUDED_TEST_BACKUP/$file"

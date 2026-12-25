@@ -2,10 +2,8 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SCHEME="CapgoCapacitorInappbrowser"
 TEST_TARGET="InappbrowserPluginTests/PresentationConfirmationSupportTests"
 DERIVED_DATA="$ROOT/build/ios-xctest-derived"
-SWIFTPM_CLONES="$ROOT/build/swiftpm-clones-presentation"
 
 step_start() {
   STEP_NAME="$1"
@@ -28,11 +26,7 @@ fi
 step_start "resolve iOS Simulator destination"
 SIMULATOR_DESTINATION="${IOS_SIMULATOR_DESTINATION:-}"
 if [ -z "$SIMULATOR_DESTINATION" ]; then
-  IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-  if [ -z "$IOS_SIMULATOR_UDID" ]; then
-    echo "No available iPhone simulator found" >&2
-    exit 1
-  fi
+  IOS_SIMULATOR_UDID="$(sh "$ROOT/scripts/select-ios-simulator.sh")"
   SIMULATOR_DESTINATION="platform=iOS Simulator,id=${IOS_SIMULATOR_UDID}"
 fi
 step_end
@@ -55,9 +49,10 @@ if [ -f "$ROOT/build/ios-presentation-xctestrun.txt" ]; then
   XCTESTRUN="$(tr -d '\r\n' <"$ROOT/build/ios-presentation-xctestrun.txt")"
 fi
 if [ -z "$XCTESTRUN" ] || [ ! -f "$XCTESTRUN" ]; then
-  XCTESTRUN="$(find "$DERIVED_DATA" -path '*/Build/Products/*.xctestrun' -type f 2>/dev/null | head -1)"
+  XCTESTRUN="$(find "$DERIVED_DATA" -path '*/Build/Products/Capgo*.xctestrun' -type f 2>/dev/null | head -1)"
 fi
 if [ -n "$XCTESTRUN" ] && [ -f "$XCTESTRUN" ]; then
+  XCTESTRUN="$(sh "$ROOT/scripts/host-ios-presentation-tests.sh" "$XCTESTRUN")"
   echo "[presentation-test] using xctestrun=$XCTESTRUN"
   xcodebuild test-without-building \
     -xctestrun "$XCTESTRUN" \
@@ -67,15 +62,8 @@ if [ -n "$XCTESTRUN" ] && [ -f "$XCTESTRUN" ]; then
     CODE_SIGNING_ALLOWED=NO \
     COMPILER_INDEX_STORE_ENABLE=NO
 else
-  echo "[presentation-test] no xctestrun; falling back to scheme" >&2
-  xcodebuild test-without-building \
-    -scheme "$SCHEME" \
-    -destination "$SIMULATOR_DESTINATION" \
-    -only-testing:"$TEST_TARGET" \
-    -derivedDataPath "$DERIVED_DATA" \
-    -clonedSourcePackagesDirPath "$SWIFTPM_CLONES" \
-    -skipPackageUpdates \
-    CODE_SIGNING_ALLOWED=NO \
-    COMPILER_INDEX_STORE_ENABLE=NO
+  # The scheme would run the bundle without a host app, where UIKit transitions never finish.
+  echo "[presentation-test] no .xctestrun found under $DERIVED_DATA" >&2
+  exit 1
 fi
 step_end

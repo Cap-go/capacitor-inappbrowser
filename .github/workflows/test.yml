@@ -315,11 +315,7 @@ jobs:
         run: echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Select iOS Simulator
         run: |
-          IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-          if [ -z "$IOS_SIMULATOR_UDID" ]; then
-            echo "No available iPhone simulator found"
-            exit 1
-          fi
+          IOS_SIMULATOR_UDID="$(sh ./scripts/select-ios-simulator.sh)"
           echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
       - name: Install iOS example app on simulator
         run: bash ./scripts/install-ios-maestro-example-app-ci.sh
@@ -368,11 +364,7 @@ jobs:
         run: echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Select iOS Simulator
         run: |
-          IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-          if [ -z "$IOS_SIMULATOR_UDID" ]; then
-            echo "No available iPhone simulator found"
-            exit 1
-          fi
+          IOS_SIMULATOR_UDID="$(sh ./scripts/select-ios-simulator.sh)"
           echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
       - name: Install iOS example app on simulator
         run: bash ./scripts/install-ios-maestro-example-app-ci.sh
@@ -417,11 +409,7 @@ jobs:
         run: echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Select iOS Simulator
         run: |
-          IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-          if [ -z "$IOS_SIMULATOR_UDID" ]; then
-            echo "No available iPhone simulator found"
-            exit 1
-          fi
+          IOS_SIMULATOR_UDID="$(sh ./scripts/select-ios-simulator.sh)"
           echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
       - name: Install iOS example app on simulator
         run: bash ./scripts/install-ios-maestro-example-app-ci.sh
