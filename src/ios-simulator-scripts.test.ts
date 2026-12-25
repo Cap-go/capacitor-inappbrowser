@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -142,6 +152,16 @@ esac
     expect(stubLog()).toContain('CAPGO_MAIN_PLUGIN_COMPARE\nmain');
     expect(readFileSync(inWorkspace(pluginFile), 'utf8')).toBe('pr sources');
     expect(readFileSync(inWorkspace(testFile), 'utf8')).toBe('pr tests');
+  });
+
+  test('keeps the backup of a test file it cannot move back', () => {
+    write('bin/mv', '#!/usr/bin/env bash\n[[ "$1" == *tests-backup* ]] && exit 1\nexec /bin/mv "$@"\n', 0o755);
+    const result = run(FULLSCREEN_SCRIPT, ['main-plugin'], { XCODEBUILD_STUB: 'exit 65' });
+    expect(result.status).toBe(65);
+    const backup = readdirSync(inWorkspace('build')).find((name) => name.startsWith('tests-backup'));
+    expect(backup).toBeDefined();
+    expect(readFileSync(inWorkspace(`build/${backup}/${path.basename(testFile)}`), 'utf8')).toBe('pr tests');
+    expect(result.stderr).toContain(`build/${backup}`);
   });
 });
 

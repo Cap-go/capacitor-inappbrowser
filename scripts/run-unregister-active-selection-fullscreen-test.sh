@@ -69,8 +69,11 @@ restore_workspace() {
         mv "$EXCLUDED_TEST_BACKUP/$file" "$TEST_DIR/$file"
       fi
     done
-    rm -rf "$EXCLUDED_TEST_BACKUP"
-    EXCLUDED_TEST_BACKUP=""
+    if rmdir "$EXCLUDED_TEST_BACKUP" 2>/dev/null; then
+      EXCLUDED_TEST_BACKUP=""
+    else
+      echo "Could not restore every test file; the rest are in $EXCLUDED_TEST_BACKUP" >&2
+    fi
   fi
 }
 
