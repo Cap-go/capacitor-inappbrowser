@@ -62,11 +62,50 @@ else
   bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
   log_phase "simctl boot"
 fi
-if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b >/tmp/maestro-ios-bootstatus.log 2>&1; then
-  echo "Simulator bootstatus capped at 75s; continuing for Maestro."
-fi
+# Check python3 first so that its own startup failure is not reported as a bootstatus failure.
+python3 -c 'import subprocess' || {
+  status=$?
+  echo "python3 failed to start with status $status; cannot wait for the simulator" >&2
+  exit "$status"
+}
+# Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
+bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")"
+trap 'rm -f "$bootstatus_log" || true' EXIT
+fail_bootstatus() {
+  echo "$1" >&2
+  tail -n 10 "$bootstatus_log" >&2 || true
+  exit "$2"
+}
+# Track the deadline separately because bootstatus can itself exit 142. The helper prints the
+# outcome and exits 0, so a nonzero exit is always a failure of the helper itself.
+bootstatus_result="$(python3 -c '
+import subprocess
+import sys
+
+timeout = int(sys.argv[2])
+with open(sys.argv[1], "w") as log:
+    try:
+        result = subprocess.run(sys.argv[3:], stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"Simulator bootstatus capped at {timeout}s; continuing for Maestro.")
+    else:
+        code = result.returncode
+        print(code if code >= 0 else 128 - code)
+' "$bootstatus_log" 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b)" || {
+  status=$?
+  fail_bootstatus "bootstatus wait helper failed with status $status" "$status"
+}
+# Accept only the exact outcomes, so that no other output can reach exit as a status.
+case "$bootstatus_result" in
+  0) ;;
+  "Simulator bootstatus capped at "*"s; continuing for Maestro.") echo "$bootstatus_result" ;;
+  [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5])
+    fail_bootstatus "simctl bootstatus failed with status $bootstatus_result" "$bootstatus_result"
+    ;;
+  *) fail_bootstatus "bootstatus wait helper failed with unexpected output: $bootstatus_result" 1 ;;
+esac
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
-grep -v '^[[:space:]]*$' /tmp/maestro-ios-bootstatus.log | sed -n '1p;$p' || true
+grep -v '^[[:space:]]*$' "$bootstatus_log" | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"
 
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
