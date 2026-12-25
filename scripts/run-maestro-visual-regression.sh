@@ -42,9 +42,12 @@ else
 fi
 
 # On iOS, target the simulator chosen by the workflow so Maestro never picks another booted device.
+# Maestro lists Android devices before every run, which starts avdmanager, adb and the emulator
+# binary. iOS runs do not need them, so hide the Android SDK and leave the CPU to the simulator.
 maestro_cmd() {
   if [ "$platform" = "ios" ] && [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
-    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
+    env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u ANDROID_SDK_HOME -u ANDROID_SDK -u ANDROID \
+      "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
   else
     "$maestro_bin" "$@"
   fi

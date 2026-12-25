@@ -55,6 +55,7 @@ const createWorkspace = () => {
     `#!/usr/bin/env sh
 log="\${MAESTRO_STUB_LOG:-/dev/null}"
 printf '%s\\n' "maestro $*" >> "$log"
+printf '%s\\n' "android-env:$(env | grep -E '^ANDROID(_HOME|_SDK_ROOT|_SDK_HOME|_SDK)?=' | tr '\\n' ' ')" >> "$log"
 for arg in "$@"; do
   case "$arg" in
     *visual-regression-record.yaml*) printf '%s\\n' RECORD_FLOW >> "$log" ;;
@@ -178,6 +179,120 @@ describe('visual regression CI wiring (issue #722)', () => {
       } finally {
         rmSync(workspace.workspaceDir, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe('iOS Maestro runs skip Android device discovery', () => {
+    const iosUdid = 'E532DC3C-15C7-4959-93EC-4FB8FC0D4585';
+    const androidEnv = {
+      ANDROID_HOME: '/android/sdk',
+      ANDROID_SDK_ROOT: '/android/sdk',
+      ANDROID_SDK_HOME: '/android/sdk',
+      ANDROID_SDK: '/android/sdk',
+      ANDROID: '/android/sdk',
+    };
+
+    const runWithAndroidEnv = (script: string, args: string[], platform: 'android' | 'ios') => {
+      const workspace = createWorkspace();
+      try {
+        copyTree(['scripts/run-ios-maestro-deep-link-prevented.sh'], workspace.workspaceDir);
+        writeFileSync(baselinePath(workspace.workspaceDir, platform), Buffer.alloc(600, 1));
+        const result = spawnSync('sh', [path.join('scripts', script), ...args], {
+          cwd: workspace.workspaceDir,
+          env: {
+            ...process.env,
+            ...androidEnv,
+            HOME: workspace.emptyHome,
+            PATH: `${workspace.stubBinDir}:${process.env.PATH ?? ''}`,
+            MAESTRO_STUB_LOG: workspace.stubLogPath,
+            IOS_SIMULATOR_UDID: iosUdid,
+          },
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(0);
+        return readFileSync(workspace.stubLogPath, 'utf8').split('\n');
+      } finally {
+        rmSync(workspace.workspaceDir, { recursive: true, force: true });
+      }
+    };
+
+    it('hides the Android SDK from the visual regression run', () => {
+      const log = runWithAndroidEnv('run-maestro-visual-regression.sh', ['ios'], 'ios');
+      expect(log[0]).toStartWith(`maestro --udid ${iosUdid} test `);
+      expect(log).toContain('android-env:');
+    });
+
+    it('hides the Android SDK from the deep link run', () => {
+      const log = runWithAndroidEnv('run-ios-maestro-deep-link-prevented.sh', [], 'ios');
+      expect(log[0]).toStartWith(`maestro --udid ${iosUdid} test `);
+      expect(log).toContain('android-env:');
+    });
+
+    it('keeps the Android SDK visible for Android runs', () => {
+      const log = runWithAndroidEnv('run-maestro-visual-regression.sh', ['android'], 'android');
+      expect(log.some((line) => line.includes('ANDROID_HOME=/android/sdk'))).toBe(true);
+    });
+  });
+
+  describe('select-ios-maestro-simulator-ci.sh (stub simctl)', () => {
+    const runtimeKey = (version: string) => `com.apple.CoreSimulator.SimRuntime.iOS-${version.replaceAll('.', '-')}`;
+
+    // Entries keep their order, because simctl does not sort the runtimes in its JSON output.
+    const selectFrom = (runtimes: [version: string, devices: [name: string, udid: string][]][]) => {
+      const workspaceDir = mkdtempSync(path.join(tmpdir(), 'maestro-sim-'));
+      try {
+        const devices = Object.fromEntries(
+          runtimes.map(([version, entries]) => [
+            runtimeKey(version),
+            entries.map(([name, udid]) => ({ name, udid, isAvailable: true })),
+          ]),
+        );
+        writeFileSync(path.join(workspaceDir, 'devices.json'), JSON.stringify({ devices }));
+        writeFileSync(path.join(workspaceDir, 'xcrun'), `#!/usr/bin/env sh\ncat "${workspaceDir}/devices.json"\n`);
+        chmodSync(path.join(workspaceDir, 'xcrun'), 0o755);
+        const githubEnv = path.join(workspaceDir, 'github-env');
+        writeFileSync(githubEnv, '');
+        const result = spawnSync('bash', [path.join(rootDir, 'scripts', 'select-ios-maestro-simulator-ci.sh')], {
+          env: { ...process.env, GITHUB_ENV: githubEnv, PATH: `${workspaceDir}:${process.env.PATH ?? ''}` },
+          encoding: 'utf8',
+        });
+        return { status: result.status, githubEnv: readFileSync(githubEnv, 'utf8'), stdout: result.stdout };
+      } finally {
+        rmSync(workspaceDir, { recursive: true, force: true });
+      }
+    };
+
+    it('picks the oldest iOS runtime whatever order simctl lists the runtimes in', () => {
+      const result = selectFrom([
+        ['26.5', [['iPhone 17 Pro', 'UDID-26-5']]],
+        ['26.2', [['iPhone 17 Pro', 'UDID-26-2']]],
+        ['26.4', [['iPhone 17 Pro', 'UDID-26-4']]],
+      ]);
+      expect(result.status).toBe(0);
+      expect(result.githubEnv).toBe('IOS_SIMULATOR_UDID=UDID-26-2\n');
+      expect(result.stdout).toContain('iOS 26.2');
+    });
+
+    it('compares runtime versions as numbers', () => {
+      const result = selectFrom([
+        ['26.10', [['iPhone 17 Pro', 'UDID-26-10']]],
+        ['26.9', [['iPhone 17 Pro', 'UDID-26-9']]],
+      ]);
+      expect(result.githubEnv).toBe('IOS_SIMULATOR_UDID=UDID-26-9\n');
+    });
+
+    it('prefers iPhone 17 Pro over an iPhone 16 Pro on an older runtime', () => {
+      const result = selectFrom([
+        ['18.6', [['iPhone 16 Pro', 'UDID-16-PRO']]],
+        ['26.2', [['iPhone 17 Pro', 'UDID-17-PRO']]],
+      ]);
+      expect(result.githubEnv).toBe('IOS_SIMULATOR_UDID=UDID-17-PRO\n');
+    });
+
+    it('fails when no Pro-class simulator is available', () => {
+      const result = selectFrom([['26.2', [['iPhone 17', 'UDID-17']]]]);
+      expect(result.status).toBe(1);
+      expect(result.githubEnv).toBe('');
     });
   });
 });
