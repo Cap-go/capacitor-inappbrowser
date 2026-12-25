@@ -1,6 +1,7 @@
 package ee.forgr.capacitor_inappbrowser;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -13,12 +14,15 @@ import android.webkit.CookieManager;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.appcompat.app.AppCompatActivity;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginConfig;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
@@ -32,6 +36,8 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class CapgoInAppBrowserPluginCurrentUrlTest {
+
+    private static final long THREAD_LIMIT_SECONDS = 10;
 
     @Test
     public void currentUrlFollowsActiveWebViewAfterShowAndNonActiveRemoval() throws Exception {
@@ -290,10 +296,9 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
             public String getUrl() {
                 // unregisterWebView() has checked the URL source here, but has not updated the URL yet.
                 if (interleave.compareAndSet(true, false)) {
+                    writer.setDaemon(true);
                     writer.start();
-                    while (writer.getState() != Thread.State.BLOCKED && writer.getState() != Thread.State.TERMINATED) {
-                        Thread.yield();
-                    }
+                    awaitBlockedOrTerminated(writer);
                 }
                 return "";
             }
@@ -304,7 +309,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
         interleave.set(true);
         unregister(plugin, "parent");
-        writer.join();
+        joinWithinLimit(writer);
 
         assertNull(writerError.get());
         assertEquals(openedUrl, currentUrl(plugin));
@@ -333,14 +338,13 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Field lockField = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlLock");
         lockField.setAccessible(true);
         synchronized (lockField.get(plugin)) {
+            remover.setDaemon(true);
             remover.start();
             // Once the remover is blocked on the lock, it must not have read the URL source yet.
-            while (remover.getState() != Thread.State.BLOCKED && remover.getState() != Thread.State.TERMINATED) {
-                Thread.yield();
-            }
+            awaitBlockedOrTerminated(remover);
             publishCurrentUrl(plugin, openedUrl, null);
         }
-        remover.join();
+        joinWithinLimit(remover);
 
         assertNull(unregisterError.get());
         assertEquals("popup", activeWebViewId(plugin));
@@ -629,8 +633,9 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
                 openError.set(error);
             }
         });
+        pluginThread.setDaemon(true);
         pluginThread.start();
-        pluginThread.join();
+        joinWithinLimit(pluginThread);
         assertNull(openError.get());
         assertNull(openWebView.rejection);
         assertEquals("A", activeWebViewId(plugin));
@@ -668,19 +673,108 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Field lockField = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlLock");
         lockField.setAccessible(true);
         synchronized (lockField.get(plugin)) {
+            activator.setDaemon(true);
             activator.start();
             // Once the activation is blocked on the lock, it must not have decided to replace the URL yet.
-            while (activator.getState() != Thread.State.BLOCKED && activator.getState() != Thread.State.TERMINATED) {
-                Thread.yield();
-            }
+            awaitBlockedOrTerminated(activator);
             publishCurrentUrl(plugin, openedUrl, null);
         }
-        activator.join();
+        joinWithinLimit(activator);
 
         assertNull(activationError.get());
         assertEquals("B", activeWebViewId(plugin));
         assertEquals(openedUrl, currentUrl(plugin));
         assertNull(currentUrlWebViewId(plugin));
+    }
+
+    @Test
+    public void closeUnrelatedWebViewRestoresActiveUrlAfterBackgroundSetUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String activeUrl = "https://active.example/page";
+        register(plugin, "background", dialogWithTrackedUrl(activity, "https://background.example/page"), false);
+        register(plugin, "active", dialogWithTrackedUrl(activity, activeUrl), true);
+        register(plugin, "unrelated", dialogWithTrackedUrl(activity, "https://unrelated.example/page"), false);
+
+        TestCall setUrl = setUrlCall("background", "https://background.example/newer");
+        plugin.setUrl(setUrl);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(setUrl.resolved);
+        assertEquals("https://background.example/newer", currentUrl(plugin));
+
+        close(plugin, "unrelated");
+        assertEquals("active", activeWebViewId(plugin));
+        assertEquals(activeUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(activeUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(activeUrl));
+    }
+
+    @Test
+    public void lateSetUrlOfClosedWebViewDoesNotSurviveActiveClose() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String survivorUrl = "https://survivor.example/page";
+        register(plugin, "survivor", dialogWithTrackedUrl(activity, survivorUrl), true);
+        register(plugin, "closed", dialogWithTrackedUrl(activity, "https://closed.example/page"), false);
+        register(plugin, "active", dialogWithTrackedUrl(activity, "https://active.example/page"), true);
+
+        // setUrl() reads the bridge after selecting its dialog and before publishing the URL.
+        plugin.onNextGetBridge = () -> close(plugin, "closed");
+        TestCall setUrl = setUrlCall("closed", "https://late.example/page");
+        plugin.setUrl(setUrl);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNull(plugin.onNextGetBridge);
+        assertNull(plugin.getDialog("closed"));
+        assertTrue(setUrl.resolved);
+
+        close(plugin, "active");
+        assertEquals("survivor", activeWebViewId(plugin));
+        assertEquals(survivorUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(survivorUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(survivorUrl));
+    }
+
+    @Test
+    public void setUrlChecksRegistrationUnderTheSameLockAsTheUpdate() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String activeUrl = "https://active.example/page";
+        register(plugin, "active", dialogWithTrackedUrl(activity, activeUrl), true);
+        register(plugin, "closed", dialogWithTrackedUrl(activity, "https://closed.example/page"), false);
+
+        AtomicReference<Throwable> setUrlError = new AtomicReference<>();
+        Thread pluginThread = new Thread(() -> {
+            try {
+                plugin.setUrl(setUrlCall("closed", "https://late.example/page"));
+            } catch (Throwable error) {
+                setUrlError.set(error);
+            }
+        });
+
+        Field lockField = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlLock");
+        lockField.setAccessible(true);
+        synchronized (lockField.get(plugin)) {
+            pluginThread.setDaemon(true);
+            pluginThread.start();
+            // Once setUrl() is blocked on the lock, it must not have checked the registration yet.
+            awaitBlockedOrTerminated(pluginThread);
+            unregister(plugin, "closed");
+        }
+        joinWithinLimit(pluginThread);
+
+        assertNull(setUrlError.get());
+        assertEquals(activeUrl, currentUrl(plugin));
+        assertEquals("active", currentUrlWebViewId(plugin));
     }
 
     @Test
@@ -772,6 +866,36 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         viewField.setAccessible(true);
         viewField.set(dialog, new UrlTrackingWebView(activity, webViewUrl));
         return dialog;
+    }
+
+    /** Waits until the thread is blocked on a lock or done, and fails the test if neither happens in time. */
+    private static void awaitBlockedOrTerminated(Thread thread) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(THREAD_LIMIT_SECONDS);
+        while (thread.getState() != Thread.State.BLOCKED && thread.getState() != Thread.State.TERMINATED) {
+            if (System.nanoTime() - deadline > 0) {
+                throw new AssertionError("Thread neither blocked nor finished in time, state: " + thread.getState());
+            }
+            Thread.yield();
+        }
+    }
+
+    private static void joinWithinLimit(Thread thread) throws InterruptedException {
+        thread.join(TimeUnit.SECONDS.toMillis(THREAD_LIMIT_SECONDS));
+        assertFalse("Thread did not finish in time, state: " + thread.getState(), thread.isAlive());
+    }
+
+    private static void close(TestPlugin plugin, String id) {
+        TestCall call = callWithId(id);
+        plugin.close(call);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(call.resolved);
+    }
+
+    private static TestCall setUrlCall(String id, String url) {
+        JSObject data = new JSObject();
+        data.put("id", id);
+        data.put("url", url);
+        return new TestCall(data);
     }
 
     private static TestCall callWithUrl(String url) {
@@ -923,6 +1047,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
         private final AppCompatActivity host;
         private Context context;
+        private Runnable onNextGetBridge;
 
         TestPlugin(AppCompatActivity host) {
             this.host = host;
@@ -932,6 +1057,22 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         @Override
         public Context getContext() {
             return context;
+        }
+
+        @Override
+        public Bridge getBridge() {
+            Runnable action = onNextGetBridge;
+            onNextGetBridge = null;
+            if (action != null) {
+                action.run();
+            }
+            return null;
+        }
+
+        private WebViewDialog getDialog(String id) throws Exception {
+            Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("webViewDialogs");
+            field.setAccessible(true);
+            return (WebViewDialog) ((Map<?, ?>) field.get(this)).get(id);
         }
 
         @Override
