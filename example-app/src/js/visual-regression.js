@@ -1,6 +1,7 @@
 import { BackgroundColor, InAppBrowser, ToolBarType } from "@capgo/capacitor-inappbrowser";
 import {
   scheduleHarnessAttach,
+  syncMaestroNativeReady,
   syncMaestroNativeRunning,
   syncMaestroNativeStatus,
 } from "./maestro-native-harness.js";
@@ -44,6 +45,7 @@ export function attachVisualRegressionHarness() {
 
     if (text === "Not started") {
       readyBanner.textContent = "Maestro Ready";
+      syncMaestroNativeReady(true);
       return;
     }
 
@@ -74,6 +76,7 @@ export function attachVisualRegressionHarness() {
   readyBanner.textContent = "Maestro Ready";
   openQaToolsPanel();
   runButton.disabled = false;
+  syncMaestroNativeReady(true);
   setStatus("Not started");
 
   window.__capgoRunMaestroVisualRegression = () => {

@@ -1,0 +1,12 @@
+appId: ${APP_ID}
+---
+- launchApp
+- extendedWaitUntil:
+    visible: 'Maestro Ready'
+    timeout: 240000
+- tapOn:
+    text: 'Run Multi-Open Active Selection (Maestro)'
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible: 'Multi-open harness done'
+    timeout: 120000

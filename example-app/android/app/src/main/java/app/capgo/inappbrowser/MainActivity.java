@@ -275,7 +275,26 @@ public class MainActivity extends BridgeActivity {
         WebView webView = bridge.getWebView();
         webView.post(() ->
             webView.evaluateJavascript(
-                "(function(){var button=document.getElementById('maestro-run-proxy')||document.getElementById('run-proxy-regression');return !!(window.__capgoRunMaestroProxy||(button&&!button.disabled));})()",
+                "(function(){"
+                    + "var runners=["
+                    + "'__capgoRunMaestroProxy',"
+                    + "'__capgoRunMaestroVisualRegression',"
+                    + "'__capgoRunMaestroSafeAreaFullscreen',"
+                    + "'__capgoRunMaestroMultiOpenActiveSelection',"
+                    + "'__capgoRunMaestroDeepLinkPrevented'"
+                    + "];"
+                    + "for(var i=0;i<runners.length;i++){if(typeof window[runners[i]]==='function'){return true;}}"
+                    + "var ids=["
+                    + "'maestro-run-proxy','run-proxy-regression',"
+                    + "'maestro-run-visual-regression',"
+                    + "'maestro-run-safe-area-fullscreen',"
+                    + "'maestro-run-multi-open-active-selection',"
+                    + "'maestro-run-deep-link-prevented'"
+                    + "];"
+                    + "for(var j=0;j<ids.length;j++){var btn=document.getElementById(ids[j]);if(btn&&!btn.disabled){return true;}}"
+                    + "var banner=document.getElementById('maestro-ready-banner');"
+                    + "return !!(banner&&banner.textContent==='Maestro Ready');"
+                    + "})()",
                 value -> {
                     if ("true".equals(value)) {
                         updateMaestroReady(true);
@@ -355,7 +374,7 @@ public class MainActivity extends BridgeActivity {
                     return;
                 }
                 restorePending.run();
-                updateMaestroRunning(false);
+                setMaestroRunningWithoutDispatch(false);
                 webView.postDelayed(retryRunnable, MAESTRO_AUTORUN_RETRY_DELAY_MS);
             });
         });
@@ -407,7 +426,7 @@ public class MainActivity extends BridgeActivity {
         );
     }
 
-    private void updateMaestroRunning(boolean running) {
+    private void setMaestroRunningWithoutDispatch(boolean running) {
         maestroRunning = running;
         if (maestroRunButton != null) {
             maestroRunButton.setEnabled(!running);
@@ -416,6 +435,18 @@ public class MainActivity extends BridgeActivity {
             maestroDeepLinkButton.setEnabled(!running);
         }
         bringMaestroOverlayToFront(null);
+    }
+
+    private void updateMaestroRunning(boolean running) {
+        setMaestroRunningWithoutDispatch(running);
+        if (!running && maestroReady) {
+            if (maestroPendingRun) {
+                maybeRunQueuedMaestroProxyRegression();
+            }
+            if (maestroPendingDeepLinkRun) {
+                maybeRunQueuedMaestroDeepLinkPrevented();
+            }
+        }
     }
 
     private void updateMaestroStatus(String status, String details) {

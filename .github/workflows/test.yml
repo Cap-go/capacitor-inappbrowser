@@ -101,7 +101,9 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             ~/Library/Developer/Xcode/DerivedData
             build/ios-derived
-          key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', '!**/node_modules/**') }}
+            build/ios-xctest-derived
+            build/swiftpm-clones-presentation
+          key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', 'ios/Sources/**', 'ios/Tests/**', '!**/node_modules/**') }}
           restore-keys: |
             ${{ runner.os }}-cap9-ios-
       - name: Build
@@ -110,8 +112,20 @@ jobs:
       - name: Verify packed package in example app (iOS)
         shell: bash
         run: bash ./.github/scripts/verify-packed-example.sh ios
+      - name: Build iOS presentation unit tests for simulator
+        run: bash ./scripts/build-ios-presentation-tests-for-ci.sh
       - name: Build iOS example app for Maestro
         run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
+      - name: Upload iOS presentation test DerivedData
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-presentation-xctest-derived
+          path: |
+            build/ios-xctest-derived
+            build/swiftpm-clones-presentation
+            build/ios-presentation-xctestrun.txt
+          retention-days: 1
+          compression-level: 6
       - name: Upload iOS Maestro app artifact
         uses: actions/upload-artifact@v4
         with:
@@ -119,6 +133,32 @@ jobs:
           path: example-app/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app
           retention-days: 1
           compression-level: 1
+  ios_presentation_confirmation_tests:
+    runs-on: macOS-latest
+    timeout-minutes: 10
+    name: iOS presentation confirmation unit tests
+    needs: build_ios
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - name: Cache SwiftPM clones (presentation test runner)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            build/swiftpm-clones-presentation
+          key: ${{ runner.os }}-cap9-ios-${{ hashFiles('**/Package.swift', '**/Package.resolved', '**/*.podspec', 'ios/Sources/**', 'ios/Tests/**', '!**/node_modules/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cap9-ios-
+      - name: Download iOS presentation test DerivedData
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-presentation-xctest-derived
+          path: build
+      - name: Run iOS presentation confirmation unit tests
+        env:
+          IOS_PRESENTATION_TESTS_SKIP_BUILD: "1"
+        run: bash ./scripts/run-ios-presentation-confirmation-tests-ci.sh
   web:
     runs-on: ubuntu-latest
     # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
@@ -296,6 +336,51 @@ jobs:
           if-no-files-found: ignore
           retention-days: 5
 
+  maestro_ios_multi_open_active_selection:
+    needs: [build_ios]
+    runs-on: macOS-latest
+    timeout-minutes: 10
+    name: iOS Maestro multi-open active selection
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - name: Select iOS simulator for Maestro
+        run: bash ./scripts/select-ios-maestro-simulator-ci.sh
+      - name: Start iOS simulator boot
+        run: bash ./scripts/start-ios-maestro-simulator-boot-ci.sh
+      - name: Download iOS Maestro app artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-maestro-example-app
+          path: maestro-artifacts
+      - name: Cache Maestro CLI
+        uses: actions/cache@v4
+        id: maestro-cache-multi-open
+        with:
+          path: ~/.maestro
+          key: maestro-cli-2.12.1-${{ runner.os }}
+      - name: Install Maestro CLI
+        if: steps.maestro-cache-multi-open.outputs.cache-hit != 'true'
+        run: |
+          export MAESTRO_VERSION=2.12.1
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+      - name: Add Maestro to PATH
+        run: echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Install iOS example app on simulator
+        run: bash ./scripts/install-ios-maestro-example-app-ci.sh
+      - name: Run Maestro multi-open active selection (iOS)
+        run: |
+          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
+          sh ./scripts/run-ios-maestro-multi-open-active-selection.sh
+      - name: Upload Maestro multi-open debug on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: maestro-ios-multi-open-debug
+          path: maestro-artifacts/maestro-debug
+          if-no-files-found: ignore
+          retention-days: 5
+
   maestro_ios_deep_link_prevented:
     needs: [build_ios]
     runs-on: macOS-latest
@@ -332,3 +417,12 @@ jobs:
         run: |
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=true
           sh ./scripts/run-ios-maestro-deep-link-prevented.sh
+      - name: Upload deep link Maestro debug output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: maestro-ios-deep-link-debug
+          path: ~/.maestro/tests
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 5

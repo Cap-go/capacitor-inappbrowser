@@ -129,11 +129,17 @@ export function attachDeepLinkPreventedRegressionHarness() {
 
     runButton.disabled = true;
     syncMaestroNativeRunning(true);
+    const readyBanner = document.getElementById("maestro-ready-banner");
+    if (readyBanner) {
+      readyBanner.textContent = "Maestro Ready";
+    }
     setStatus("Deep link prevented regression running", "Opening webview...");
 
     const preventedEvents = [];
+    const loadedEvents = [];
     let webViewId = null;
     let deepLinkListener = null;
+    let pageLoadedListener = null;
     let timeoutId = null;
 
     const timeoutPromise = new Promise((_, reject) => {
@@ -145,6 +151,11 @@ export function attachDeepLinkPreventedRegressionHarness() {
     const work = async () => {
       deepLinkListener = await InAppBrowser.addListener("deepLinkPrevented", (event) => {
         preventedEvents.push(event);
+      });
+
+      // The page can finish loading before openWebView resolves, so listen before opening.
+      pageLoadedListener = await InAppBrowser.addListener("browserPageLoaded", (event) => {
+        loadedEvents.push(event);
       });
 
       const { id } = await InAppBrowser.openWebView({
@@ -159,15 +170,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
       });
       webViewId = id;
 
-      let regressionPageLoaded = false;
-      const pageLoadedListener = await InAppBrowser.addListener("browserPageLoaded", (event) => {
-        if (event.id && webViewId && event.id !== webViewId) {
-          return;
-        }
-        regressionPageLoaded = true;
-      });
-      await waitUntil(() => regressionPageLoaded, 15_000);
-      await pageLoadedListener.remove().catch(() => {});
+      await waitUntil(() => loadedEvents.some((event) => !event.id || event.id === webViewId), 15_000);
 
       await InAppBrowser.executeScript({
         id: webViewId,
@@ -203,6 +206,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
         "Negative OK: https produced no deepLinkPrevented",
       ].join("\n");
       setStatus(EVENT_OK_STATUS, successDetails);
+      const readyBanner = document.getElementById("maestro-ready-banner");
+      if (readyBanner) {
+        readyBanner.textContent = EVENT_OK_STATUS;
+      }
     };
 
     try {
@@ -211,6 +218,10 @@ export function attachDeepLinkPreventedRegressionHarness() {
       if (isActiveRun()) {
         const message = error instanceof Error ? error.message : String(error);
         setStatus("Deep link prevented regression failed", message);
+        const readyBanner = document.getElementById("maestro-ready-banner");
+        if (readyBanner) {
+          readyBanner.textContent = "Maestro Ready";
+        }
       }
       if (webViewId) {
         await InAppBrowser.close({ id: webViewId }).catch(() => {});
@@ -222,6 +233,9 @@ export function attachDeepLinkPreventedRegressionHarness() {
       }
       if (deepLinkListener) {
         await deepLinkListener.remove().catch(() => {});
+      }
+      if (pageLoadedListener) {
+        await pageLoadedListener.remove().catch(() => {});
       }
       if (isActiveRun()) {
         runButton.disabled = false;

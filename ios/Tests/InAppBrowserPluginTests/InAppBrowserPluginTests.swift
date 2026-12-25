@@ -211,20 +211,30 @@ final class InAppBrowserPluginTests: XCTestCase {
         )
     }
 
-    func testSafeAreaLayoutNegatesBottomInsetWhenDisabled() {
+    func testSafeAreaLayoutPublishesBottomInsetForFullscreenCss() {
         XCTAssertEqual(
             WebViewSafeAreaLayoutSupport.additionalBottomSafeAreaOffset(
                 enabledSafeBottomMargin: false,
                 safeAreaBottomInset: 34
             ),
-            -34
+            0
         )
         XCTAssertEqual(
             WebViewSafeAreaLayoutSupport.cssBottomInset(
                 enabledSafeBottomMargin: false,
                 safeAreaBottomInset: 34
             ),
-            0
+            34
+        )
+    }
+
+    func testSafeAreaLayoutPublishesTopInsetForFullscreenCss() {
+        XCTAssertEqual(
+            WebViewSafeAreaLayoutSupport.cssTopInset(
+                enabledSafeTopMargin: false,
+                safeAreaTopInset: 59
+            ),
+            59
         )
     }
 
@@ -316,6 +326,32 @@ final class InAppBrowserPluginTests: XCTestCase {
 
         XCTAssertTrue(script.contains("--safe-area-inset-top','59px'"))
         XCTAssertTrue(script.contains("--safe-area-inset-bottom','0px'"))
+    }
+
+    func testSafeAreaCssInjectionSkipsUnchangedInsetsWithinDocument() {
+        let inset = WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets.rounded(
+            top: 59,
+            bottom: 34,
+            left: 0,
+            right: 0
+        )
+
+        XCTAssertFalse(
+            WebViewSafeAreaLayoutSupport.shouldInjectSafeAreaCssVariables(last: inset, next: inset)
+        )
+    }
+
+    func testSafeAreaCssInjectionRepublishesAfterDocumentCacheReset() {
+        let inset = WebViewSafeAreaLayoutSupport.InjectedSafeAreaInsets.rounded(
+            top: 59,
+            bottom: 34,
+            left: 0,
+            right: 0
+        )
+
+        XCTAssertTrue(
+            WebViewSafeAreaLayoutSupport.shouldInjectSafeAreaCssVariables(last: nil, next: inset)
+        )
     }
 
     func testLegacyProxyRequestsConfigurationSupportsBooleanValues() {

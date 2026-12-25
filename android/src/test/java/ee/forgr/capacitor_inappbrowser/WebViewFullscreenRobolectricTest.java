@@ -554,6 +554,176 @@ public class WebViewFullscreenRobolectricTest {
         assertTrue(f.dialog.isShowing());
     }
 
+    private static int publishedSafeAreaBottom(boolean fullscreen, boolean enabledSafeBottomMargin) throws Exception {
+        Fixture f = new Fixture(fullscreen, false);
+        f.options.setEnabledSafeMargin(enabledSafeBottomMargin);
+        ShadowLooper.idleMainLooper();
+        assertEquals(fullscreen, f.dialog.isFullscreen());
+        WindowInsetsCompat insets = new WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+            .build();
+        Method applyInsets = WebViewDialog.class.getDeclaredMethod(
+            "applyWindowInsetsToWebView",
+            WindowInsetsCompat.class,
+            boolean.class,
+            View.class
+        );
+        applyInsets.setAccessible(true);
+        applyInsets.invoke(f.dialog, insets, SystemUiChromeSupport.requiresEdgeToEdgeChrome(Build.VERSION.SDK_INT), f.toolbar);
+        Field published = WebViewDialog.class.getDeclaredField("injectedSafeAreaBottom");
+        published.setAccessible(true);
+        return published.getInt(f.dialog);
+    }
+
+    private static void showHostStatusBar(ComponentActivity activity) {
+        Window hostWindow = activity.getWindow();
+        WindowCompat.getInsetsController(hostWindow, hostWindow.getDecorView()).show(WindowInsetsCompat.Type.statusBars());
+        ViewCompat.dispatchApplyWindowInsets(
+            hostWindow.getDecorView(),
+            new WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+                .setVisible(WindowInsetsCompat.Type.statusBars(), true)
+                .build()
+        );
+    }
+
+    private static int publishedSafeArea(WebViewDialog dialog, String edge) throws Exception {
+        Field published = WebViewDialog.class.getDeclaredField("injectedSafeArea" + edge);
+        published.setAccessible(true);
+        return published.getInt(dialog);
+    }
+
+    private static void applyInsets(WebViewDialog dialog, WindowInsetsCompat insets) throws Exception {
+        Method applyInsets = WebViewDialog.class.getDeclaredMethod(
+            "applyWindowInsetsToWebView",
+            WindowInsetsCompat.class,
+            boolean.class,
+            View.class
+        );
+        applyInsets.setAccessible(true);
+        applyInsets.invoke(
+            dialog,
+            insets,
+            SystemUiChromeSupport.requiresEdgeToEdgeChrome(Build.VERSION.SDK_INT),
+            dialog.findViewById(R.id.tool_bar)
+        );
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void visibleToolbarAlreadyClearsTheCssTopInset() throws Exception {
+        for (String toolbarType : new String[] { "", "blank" }) {
+            ComponentActivity activity = Robolectric.buildActivity(ComponentActivity.class).setup().get();
+            showHostStatusBar(activity);
+            Options options = new Options();
+            options.setUrl("https://example.com");
+            options.setToolbarType(toolbarType);
+            options.setEnabledSafeTopMargin(false);
+            options.setEnabledSafeMargin(false);
+            WebViewDialog dialog = browserLayoutDialog(activity, options, false);
+            applyInsets(
+                dialog,
+                new WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                    .build()
+            );
+            boolean blank = toolbarType.equals("blank");
+            if (!blank) {
+                assertEquals(24, dialog.findViewById(R.id.app_bar_layout).getPaddingTop());
+            }
+            assertEquals("toolbar type '" + toolbarType + "'", blank ? 24 : 0, publishedSafeArea(dialog, "Top"));
+            assertEquals(48, publishedSafeArea(dialog, "Bottom"));
+        }
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void sizedWindowPublishesOnlyTheCssInsetsItReceives() throws Exception {
+        for (boolean sized : new boolean[] { true, false }) {
+            Fixture f = new Fixture(false, false);
+            showHostStatusBar(f.activity);
+            f.options.setEnabledSafeTopMargin(false);
+            f.options.setEnabledSafeMargin(false);
+            if (sized) {
+                f.options.setWidth(200);
+                f.options.setHeight(200);
+            }
+            ShadowLooper.idleMainLooper();
+            applyInsets(f.dialog, new WindowInsetsCompat.Builder().build());
+            for (String edge : new String[] { "Top", "Bottom" }) {
+                // A full-size window that reports nothing still falls back to the system bar heights.
+                assertEquals(edge + " when sized: " + sized, !sized, publishedSafeArea(f.dialog, edge) > 0);
+            }
+            applyInsets(
+                f.dialog,
+                new WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                    .build()
+            );
+            assertEquals(24, publishedSafeArea(f.dialog, "Top"));
+            assertEquals(48, publishedSafeArea(f.dialog, "Bottom"));
+        }
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void backLayerLeavesCssInsetsToTheHostWindow() throws Exception {
+        Fixture f = new Fixture(false, false);
+        f.options.setEnabledSafeTopMargin(false);
+        f.options.setEnabledSafeMargin(false);
+        ShadowLooper.idleMainLooper();
+        WindowInsetsCompat insets = new WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+            .build();
+        Method applyInsets = WebViewDialog.class.getDeclaredMethod(
+            "applyWindowInsetsToWebView",
+            WindowInsetsCompat.class,
+            boolean.class,
+            View.class
+        );
+        applyInsets.setAccessible(true);
+        Field backLayer = WebViewDialog.class.getDeclaredField("backLayerActive");
+        backLayer.setAccessible(true);
+        for (boolean active : new boolean[] { false, true, false }) {
+            backLayer.setBoolean(f.dialog, active);
+            applyInsets.invoke(f.dialog, insets, true, f.toolbar);
+            for (String edge : new String[] { "Top", "Bottom" }) {
+                Field published = WebViewDialog.class.getDeclaredField("injectedSafeArea" + edge);
+                published.setAccessible(true);
+                int physicalInset = edge.equals("Top") ? 24 : 48;
+                assertEquals(edge + " in back layer: " + active, active ? 0 : physicalInset, published.getInt(f.dialog));
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = { 28, 29, 33, 34 })
+    public void windowAboveNavigationBarPublishesNoCssBottomInset() throws Exception {
+        assertEquals(0, publishedSafeAreaBottom(false, false));
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void edgeToEdgeWindowPublishesCssBottomInset() throws Exception {
+        assertEquals(48, publishedSafeAreaBottom(false, false));
+    }
+
+    @Test
+    @Config(sdk = { 29, 34, 35 })
+    public void nativeFullscreenPublishesCssBottomInset() throws Exception {
+        assertEquals(48, publishedSafeAreaBottom(true, false));
+    }
+
+    @Test
+    @Config(sdk = { 29, 34, 35 })
+    public void safeBottomMarginPublishesCssBottomInset() throws Exception {
+        assertEquals(48, publishedSafeAreaBottom(false, true));
+    }
+
     @Test
     @Config(sdk = { 34, 35 })
     public void fullscreenInsetsKeepContentAboveKeyboardAndRestoreBaseline() throws Exception {
@@ -626,12 +796,87 @@ public class WebViewFullscreenRobolectricTest {
     @Test
     public void rendererTerminationClearsFullscreen() throws Exception {
         Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        resolvedField.set(f.dialog, true);
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertFalse(f.dialog.isFullscreen());
+        assertEquals(List.of(true, false), f.events);
+        assertTrue(terminalTracker.closed);
+        assertFalse(terminalTracker.released);
+    }
+
+    @Test
+    public void rendererTerminationReleasesManagedInstanceBeforeOpenResolves() throws Exception {
+        Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        TestCall call = new TestCall(new com.getcapacitor.JSObject());
+        f.options.setPluginCall(call);
         Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
         setup.setAccessible(true);
         setup.invoke(f.dialog);
         assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
-        assertFalse(f.dialog.isFullscreen());
-        assertEquals(List.of(true, false), f.events);
+        assertTrue(terminalTracker.released);
+        assertEquals(1, terminalTracker.releaseCount);
+        assertFalse(terminalTracker.closed);
+    }
+
+    @Test
+    public void rendererTerminationEmitsCloseEventWhenVisibleWithoutPendingOpenCall() throws Exception {
+        Fixture f = new Fixture(true, false);
+        RendererTerminalTracker terminalTracker = new RendererTerminalTracker();
+        f.options.setCallbacks(terminalTracker);
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        assertFalse((boolean) resolvedField.get(f.dialog));
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertTrue(terminalTracker.closed);
+        assertFalse(terminalTracker.released);
+    }
+
+    private static final class RendererTerminalTracker extends NoOpWebViewCallbacks {
+
+        boolean released;
+        boolean closed;
+        int releaseCount;
+
+        @Override
+        public void releaseManagedInstance() {
+            released = true;
+            releaseCount++;
+        }
+
+        @Override
+        public void closeEvent(String url) {
+            closed = true;
+        }
+    }
+
+    @Test
+    public void rendererTerminationRejectsDeferredOpenBeforeResolve() throws Exception {
+        Fixture f = new Fixture(false, false);
+        f.options.setPresentAfterPageLoad(true);
+        TestCall call = new TestCall(new com.getcapacitor.JSObject());
+        f.options.setPluginCall(call);
+        f.dialog.setInstanceId("deferred-probe");
+        Method setup = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
+        setup.setAccessible(true);
+        setup.invoke(f.dialog);
+        Field resolvedField = WebViewDialog.class.getDeclaredField("openWebViewResolved");
+        resolvedField.setAccessible(true);
+        assertFalse((boolean) resolvedField.get(f.dialog));
+        assertTrue(f.webView.getWebViewClient().onRenderProcessGone(f.webView, null));
+        assertNotNull(call.rejected);
+        assertFalse(call.resolved);
     }
 
     @Test
