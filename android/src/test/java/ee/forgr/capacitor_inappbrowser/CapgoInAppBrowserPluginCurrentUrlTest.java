@@ -405,10 +405,10 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertEquals("session=del", CookieManager.getInstance().getCookie(customTabUrl));
         assertEquals("session=active", CookieManager.getInstance().getCookie(activeUrl));
 
-        // Removing the active WebView does not replace the Custom Tab URL either.
+        // Removing the active WebView hands over to the live URL of its replacement.
         unregister(plugin, "A");
         assertEquals("C", activeWebViewId(plugin));
-        assertEquals(customTabUrl, currentUrl(plugin));
+        assertEquals("https://c.example/page", currentUrl(plugin));
     }
 
     @Test
@@ -778,6 +778,232 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void closeUnrelatedWebViewRestoresLiveUrlWhenActiveSetUrlDidNotNavigate() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String liveUrl = "https://active.example/page";
+        register(plugin, "active", dialogWithTrackedUrl(activity, liveUrl), true);
+        register(plugin, "unrelated", dialogWithTrackedUrl(activity, "https://unrelated.example/page"), false);
+
+        // The live URL never changes, like a navigation to a blocked host.
+        TestCall setUrl = setUrlCall("active", "https://blocked.example/page");
+        plugin.setUrl(setUrl);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(setUrl.resolved);
+        assertEquals("https://blocked.example/page", currentUrl(plugin));
+
+        close(plugin, "unrelated");
+        assertEquals("active", activeWebViewId(plugin));
+        assertEquals(liveUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(liveUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNull(clear.rejection);
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(liveUrl));
+    }
+
+    @Test
+    public void closeActiveWebViewAfterCustomTabFollowsLiveUrlOfReplacement() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String replacementUrl = "https://replacement.example/page";
+        plugin.context = new LaunchContext(activity, 0);
+        register(plugin, "replacement", dialogWithTrackedUrl(activity, replacementUrl), true);
+        register(plugin, "active", dialogWithTrackedUrl(activity, "https://active.example/page"), true);
+
+        TestCall open = callWithUrl("https://custom-tab.example/page");
+        plugin.open(open);
+        assertTrue(open.resolved);
+        assertEquals("https://custom-tab.example/page", currentUrl(plugin));
+
+        close(plugin, "active");
+        assertEquals("replacement", activeWebViewId(plugin));
+        assertEquals(replacementUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(replacementUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNull(clear.rejection);
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(replacementUrl));
+    }
+
+    @Test
+    public void queuedShowKeepsNewerSetUrlOfActivatedWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String newerUrl = "https://b.example/newer";
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/initial", null), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        // Both calls run on the plugin thread before the main looper runs either of their queued updates.
+        TestCall activate = callWithId("B");
+        TestCall setUrl = setUrlCall("B", newerUrl);
+        runOnPluginThread(() -> {
+            plugin.show(activate);
+            plugin.setUrl(setUrl);
+        });
+        assertEquals("A", activeWebViewId(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertTrue(activate.resolved);
+        assertTrue(setUrl.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(newerUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedSendToBackKeepsNewerSetUrlOfActivatedWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String newerUrl = "https://b.example/newer";
+        register(plugin, "B", layerDialog(activity, "https://b.example/initial", null), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        // Both calls run on the plugin thread before the main looper runs either of their queued updates.
+        TestCall activate = callWithId("B");
+        TestCall setUrl = setUrlCall("B", newerUrl);
+        runOnPluginThread(() -> {
+            plugin.sendToBack(activate);
+            plugin.setUrl(setUrl);
+        });
+        assertEquals("A", activeWebViewId(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertTrue(activate.resolved);
+        assertTrue(setUrl.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(newerUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedBringToFrontKeepsNewerSetUrlOfActivatedWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String newerUrl = "https://b.example/newer";
+        register(plugin, "B", layerDialog(activity, "https://b.example/initial", null), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        // Both calls run on the plugin thread before the main looper runs either of their queued updates.
+        TestCall activate = callWithId("B");
+        TestCall setUrl = setUrlCall("B", newerUrl);
+        runOnPluginThread(() -> {
+            plugin.bringToFront(activate);
+            plugin.setUrl(setUrl);
+        });
+        assertEquals("A", activeWebViewId(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertTrue(activate.resolved);
+        assertTrue(setUrl.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(newerUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void showAfterSetUrlKeepsPendingUrlOfActivatedWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/initial", null), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        plugin.setUrl(setUrlCall("B", "https://b.example/newer"));
+        show(plugin, "B");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/newer", currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedShowKeepsNewerSetUrlOfOtherWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/page"), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        TestCall activate = callWithId("B");
+        runOnPluginThread(() -> {
+            plugin.show(activate);
+            plugin.setUrl(setUrlCall("A", "https://a.example/newer"));
+        });
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertTrue(activate.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://a.example/newer", currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedShowSyncsUrlWhenNewerSetUrlWebViewWasRemoved() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/page"), false);
+        register(plugin, "C", dialogWithTrackedUrl(activity, "https://c.example/page"), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        TestCall activate = callWithId("B");
+        runOnPluginThread(() -> {
+            plugin.show(activate);
+            plugin.setUrl(setUrlCall("C", "https://c.example/newer"));
+        });
+        assertEquals("https://c.example/newer", currentUrl(plugin));
+        unregister(plugin, "C");
+        assertEquals("https://a.example/page", currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedShowReplacesUrlOfNavigationInPreviousWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/page"), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        TestCall activate = callWithId("B");
+        runOnPluginThread(() -> plugin.show(activate));
+        // A page navigation is not a plugin call, so it does not take precedence over the queued show().
+        Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);
+        buildCallbacks.setAccessible(true);
+        ((WebViewCallbacks) buildCallbacks.invoke(plugin, "A")).urlChangeEvent("https://a.example/navigated");
+        assertEquals("https://a.example/navigated", currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void blankSetUrlKeepsClearCookiesTargetAfterUnrelatedClose() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String activeUrl = "https://a.example/initial";
+        register(plugin, "A", dialogWithTrackedUrl(activity, activeUrl, null), true);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/page"), false);
+
+        TestCall setUrl = setUrlCall("A", "   ");
+        plugin.setUrl(setUrl);
+        close(plugin, "B");
+        assertEquals("A", activeWebViewId(plugin));
+        assertEquals(activeUrl, currentUrl(plugin));
+        assertEquals("Invalid URL", setUrl.rejection);
+        assertFalse(setUrl.resolved);
+
+        CookieManager.getInstance().setCookie(activeUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNull(clear.rejection);
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(activeUrl));
+    }
+
+    @Test
     public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -882,6 +1108,22 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     private static void joinWithinLimit(Thread thread) throws InterruptedException {
         thread.join(TimeUnit.SECONDS.toMillis(THREAD_LIMIT_SECONDS));
         assertFalse("Thread did not finish in time, state: " + thread.getState(), thread.isAlive());
+    }
+
+    /** Runs plugin calls off the main thread, so their UI updates stay queued until the main looper runs. */
+    private static void runOnPluginThread(Runnable calls) throws InterruptedException {
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread thread = new Thread(() -> {
+            try {
+                calls.run();
+            } catch (Throwable failure) {
+                error.set(failure);
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
+        joinWithinLimit(thread);
+        assertNull(error.get());
     }
 
     private static void close(TestPlugin plugin, String id) {
