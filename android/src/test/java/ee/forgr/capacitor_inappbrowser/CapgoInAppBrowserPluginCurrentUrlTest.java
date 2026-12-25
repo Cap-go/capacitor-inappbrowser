@@ -370,6 +370,153 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void unregisterUnrelatedWebViewKeepsUrlPublishedByCustomTabWhenActiveHasLiveUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String customTabUrl = "https://custom-tab.example/page";
+        String activeUrl = "https://a.example/page";
+
+        register(plugin, "C", dialogWithTrackedUrl(activity, "https://c.example/page"), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, activeUrl), true);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/page"), false);
+        publishCurrentUrl(plugin, customTabUrl, null);
+
+        unregister(plugin, "B");
+        assertEquals("A", activeWebViewId(plugin));
+        assertEquals(customTabUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(customTabUrl, "session=tab");
+        CookieManager.getInstance().setCookie(activeUrl, "session=active");
+        TestCall call = new TestCall(new JSObject());
+        plugin.clearCookies(call);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(call.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(customTabUrl));
+        assertEquals("session=active", CookieManager.getInstance().getCookie(activeUrl));
+
+        // Removing the active WebView does not replace the Custom Tab URL either.
+        unregister(plugin, "A");
+        assertEquals("C", activeWebViewId(plugin));
+        assertEquals(customTabUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void unregisterActivePopupFollowsLiveUrlOfNewActiveWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
+        register(plugin, "parent", parent, true);
+        register(plugin, "D", dialogWithTrackedUrl(activity, "https://d.example/page"), false);
+        register(plugin, "popup", popupWithoutWebView(activity, parent), true);
+        assertEquals("https://parent.example/page", currentUrl(plugin));
+
+        unregister(plugin, "popup");
+        assertEquals("D", activeWebViewId(plugin));
+        assertEquals("https://d.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedOpenWebViewRegistrationKeepsNewerCustomTabUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String customTabUrl = "https://custom-tab.example/page";
+
+        // openWebView() publishes its URL, then open() publishes a newer one before the queued registration runs.
+        publishCurrentUrl(plugin, "https://queued.example/initial", "queued");
+        publishCurrentUrl(plugin, customTabUrl, null);
+        register(plugin, "queued", dialogWithTrackedUrl(activity, "https://queued.example/initial", null), true);
+
+        assertEquals("queued", activeWebViewId(plugin));
+        assertEquals(customTabUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void queuedOpenWebViewRegistrationKeepsNewerManagedWebViewUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        publishCurrentUrl(plugin, "https://queued.example/initial", "queued");
+        // setUrl() on a registered WebView publishes a newer URL before the queued registration runs.
+        publishCurrentUrl(plugin, "https://a.example/newer", "A");
+        register(plugin, "queued", dialogWithTrackedUrl(activity, "https://queued.example/initial", null), true);
+
+        assertEquals("queued", activeWebViewId(plugin));
+        assertEquals("https://a.example/newer", currentUrl(plugin));
+    }
+
+    @Test
+    public void unregisterKeepsUrlOfQueuedOpenWebView() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String queuedUrl = "https://queued.example/initial";
+
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/page"), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        publishCurrentUrl(plugin, queuedUrl, "queued");
+
+        unregister(plugin, "A");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(queuedUrl, currentUrl(plugin));
+
+        register(plugin, "queued", dialogWithTrackedUrl(activity, queuedUrl, null), true);
+        assertEquals("queued", activeWebViewId(plugin));
+        assertEquals(queuedUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void showWithoutReportedUrlKeepsUrlPublishedByCustomTab() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String customTabUrl = "https://custom-tab.example/page";
+
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/initial", null), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        publishCurrentUrl(plugin, customTabUrl, null);
+
+        show(plugin, "B");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(customTabUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void sendToBackWithoutReportedUrlKeepsUrlPublishedByCustomTab() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String customTabUrl = "https://custom-tab.example/page";
+
+        register(plugin, "B", layerDialog(activity, "https://b.example/initial", null), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        publishCurrentUrl(plugin, customTabUrl, null);
+
+        TestCall call = callWithId("B");
+        plugin.sendToBack(call);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(call.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(customTabUrl, currentUrl(plugin));
+    }
+
+    @Test
+    public void bringToFrontWithoutReportedUrlKeepsUrlPublishedByCustomTab() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String customTabUrl = "https://custom-tab.example/page";
+
+        register(plugin, "B", layerDialog(activity, "https://b.example/initial", null), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        publishCurrentUrl(plugin, customTabUrl, null);
+
+        TestCall call = callWithId("B");
+        plugin.bringToFront(call);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(call.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(customTabUrl, currentUrl(plugin));
+    }
+
+    @Test
     public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -438,6 +585,10 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     private static WebViewDialog layerDialog(AppCompatActivity activity, String url) throws Exception {
+        return layerDialog(activity, url, url);
+    }
+
+    private static WebViewDialog layerDialog(AppCompatActivity activity, String url, String webViewUrl) throws Exception {
         Options options = new Options();
         options.setUrl(url);
         WebViewDialog dialog = new WebViewDialog(activity, android.R.style.Theme_NoTitleBar, options, null, null) {
@@ -452,7 +603,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         dialog.activity = activity;
         Field viewField = WebViewDialog.class.getDeclaredField("_webView");
         viewField.setAccessible(true);
-        viewField.set(dialog, new UrlTrackingWebView(activity, url));
+        viewField.set(dialog, new UrlTrackingWebView(activity, webViewUrl));
         return dialog;
     }
 
