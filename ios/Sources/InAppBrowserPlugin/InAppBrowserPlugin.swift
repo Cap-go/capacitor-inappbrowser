@@ -2516,7 +2516,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                             webViewController: webViewController,
                             animated: true
                         ) { presented in
-                            if presented {
+                            // A later hide or sendToBack may have replaced this request.
+                            if presented || self.shouldResolvePendingOpenDespitePresentationSkip(for: resolvedId) {
                                 call?.resolve()
                             } else {
                                 call?.reject("Failed to present webview")
@@ -2664,7 +2665,8 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                     webViewController: webViewController,
                     animated: isAnimated
                 ) { presented in
-                    if presented {
+                    // A later hide or sendToBack may have replaced this request.
+                    if presented || self.shouldResolvePendingOpenDespitePresentationSkip(for: resolvedId) {
                         call.resolve()
                     } else {
                         call.reject("Failed to present webview")

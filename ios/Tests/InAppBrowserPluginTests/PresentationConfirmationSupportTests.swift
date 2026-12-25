@@ -618,6 +618,35 @@ final class PresentationConfirmationSupportTests: XCTestCase {
         XCTAssertTrue(navigation.view.superview === host.bridge?.webView)
     }
 
+    @MainActor
+    func testRevealReplacedByALaterCallResolves() async throws {
+        typealias Method = (CAPPluginCall) -> Void
+        let (window, _, plugin) = try await makeWindowedBridgeFixture()
+        let steps: [(name: String, reveal: Method, replace: Method)] = [
+            ("show then hide", plugin.show, plugin.hide),
+            ("bringToFront then hide", plugin.bringToFront, plugin.hide),
+            ("bringToFront then sendToBack", plugin.bringToFront, plugin.sendToBack)
+        ]
+        for (name, reveal, replace) in steps {
+            let navigation = try openScripted(name, in: plugin)
+            let settled = expectation(description: name)
+            settled.expectedFulfillmentCount = 2
+            let call = {
+                try self.makeCall(["id": name]) { result in
+                    if case .failure(let error) = result {
+                        XCTFail("\(name) rejected: \(error.localizedDescription)")
+                    }
+                    settled.fulfill()
+                }
+            }
+            reveal(try call())
+            replace(try call())
+            await fulfillment(of: [settled], timeout: 5)
+            XCTAssertNil(navigation.presentingViewController)
+        }
+        window.isHidden = true
+    }
+
     // MARK: - UIKit transitions
 
     @MainActor
