@@ -1730,6 +1730,114 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void showBlankPopupUsesCurrentPageOfItsInactiveOpener() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://page1.example/page");
+        register(plugin, "parent", parent, true);
+        reportNavigation(plugin, "parent", "https://page1.example/page");
+        String popupId = openPopup(plugin, parent);
+        openPopup(plugin, parent);
+        navigateInactive(plugin, parent, "https://page2.example/page");
+        assertEquals("https://page1.example/page", currentUrl(plugin));
+
+        show(plugin, popupId);
+        assertEquals(popupId, activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, "https://page2.example/page", "https://page1.example/page");
+    }
+
+    @Test
+    public void showBlankPopupUsesCurrentPageOfItsOpenerInsteadOfOlderSetUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://page1.example/page");
+        register(plugin, "parent", parent, true);
+        String popupId = openPopup(plugin, parent);
+        openPopup(plugin, parent);
+        plugin.setUrl(setUrlCall("parent", "https://requested.example/page"));
+        ShadowLooper.shadowMainLooper().idle();
+        navigateInactive(plugin, parent, "https://page2.example/page");
+
+        show(plugin, popupId);
+        assertClearCookiesClearsOnly(plugin, "https://page2.example/page", "https://requested.example/page");
+    }
+
+    @Test
+    public void rendererExitOfOpenerDropsSetUrlThatNeverLoaded() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        exitOpenerBeforeSetUrlLoads(plugin, "https://requested.example/page");
+
+        assertClearCookiesRejectsAndKeeps(plugin, "https://requested.example/page");
+    }
+
+    @Test
+    public void closePopupUsesInitialUrlOfReplacementAfterOpenerExitedBeforeSetUrlLoaded() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "D", dialogWithTrackedUrl(activity, "https://waiting.example/initial", null), true);
+        String popupId = exitOpenerBeforeSetUrlLoads(plugin, "https://requested.example/page");
+
+        close(plugin, popupId);
+        assertEquals("D", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, "https://waiting.example/initial", "https://requested.example/page");
+    }
+
+    @Test
+    public void closeActiveWebViewReplacesSetUrlOfWebViewDismissedSince() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://c.example/page");
+        register(plugin, "C", crashed, true);
+        connectCallbacks(plugin, crashed);
+        register(plugin, "D", dialogWithTrackedUrl(activity, "https://d.example/initial", null), true);
+        // Not a popup, so there is no opener to fall back to.
+        register(plugin, "blank", dialogWithTrackedUrl(activity, "about:blank"), true);
+        plugin.setUrl(setUrlCall("C", "https://c.example/requested"));
+        exitRenderer(crashed);
+
+        close(plugin, "blank");
+        assertEquals("D", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, "https://d.example/initial", "https://c.example/requested");
+    }
+
+    @Test
+    public void rendererExitOfOpenerKeepsItsReportedUrlForBlankPopupUntilOpenerCloses() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "parent", parent, true);
+        connectCallbacks(plugin, parent);
+        reportNavigation(plugin, "parent", parentUrl);
+        String popupId = openPopup(plugin, parent);
+
+        exitRenderer(parent);
+        assertEquals(popupId, activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, "https://other.example/page");
+
+        close(plugin, "parent");
+        assertClearCookiesRejectsAndKeeps(plugin, parentUrl);
+    }
+
+    @Test
+    public void showNestedBlankPopupDoesNotSkipItsExitedOpener() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
+        register(plugin, "parent", parent, true);
+        WebViewDialog popup = plugin.getDialog(openPopup(plugin, parent));
+        // The popup leaves the origin of its opener before it opens the nested one.
+        reportLiveUrl(popup.getManagedWebView(), "https://elsewhere.example/page");
+        String nestedId = openPopup(plugin, popup);
+        register(plugin, "X", dialogWithTrackedUrl(activity, "https://unrelated.example/page"), true);
+        exitRenderer(popup);
+
+        show(plugin, nestedId);
+        assertClearCookiesRejectsAndKeeps(plugin, "https://parent.example/page");
+    }
+
+    @Test
     public void destroyClearsRegistryUnderTheSameLockAsReadsFromOtherThreads() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -2034,11 +2142,60 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         plugin.bridge = null;
         String id = activeWebViewId(plugin);
         WebView webView = plugin.getDialog(id).getManagedWebView();
+        reportLiveUrl(webView, "about:blank");
+        return id;
+    }
+
+    private static void reportLiveUrl(WebView webView, String url) throws Exception {
         // Reflection, because the compile classpath lacks a class that Shadows refers to.
         Object shadow = Shadow.extract(webView);
-        shadow.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadow, "about:blank");
-        assertEquals("about:blank", webView.getUrl());
-        return id;
+        shadow.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadow, url);
+        assertEquals(url, webView.getUrl());
+    }
+
+    private static void navigateInactive(TestPlugin plugin, WebViewDialog dialog, String url) throws Exception {
+        ((UrlTrackingWebView) dialog.getManagedWebView()).trackedUrl = url;
+        reportNavigation(plugin, dialog.getInstanceId(), url);
+    }
+
+    /**
+     * Queues the activation of a blank popup, then setUrl() for its opener, and exits the renderer of the opener between the
+     * two. Returns the popup id.
+     */
+    private static String exitOpenerBeforeSetUrlLoads(TestPlugin plugin, String requestedUrl) throws Exception {
+        WebViewDialog opener = dialogWithTrackedUrl(plugin.host, "https://parent.example/page");
+        register(plugin, "parent", opener, true);
+        connectCallbacks(plugin, opener);
+        reportNavigation(plugin, "parent", "https://parent.example/page");
+        String popupId = openPopup(plugin, opener);
+        show(plugin, "parent");
+
+        TestCall activate = callWithId(popupId);
+        TestCall setUrl = setUrlCall("parent", requestedUrl);
+        runOnPluginThread(() -> {
+            plugin.show(activate);
+            plugin.setUrl(setUrl);
+        });
+        // Runs only the queued activation.
+        ShadowLooper.shadowMainLooper().runOneTask();
+        assertTrue(activate.resolved);
+        assertFalse(setUrl.resolved);
+        assertEquals(popupId, activeWebViewId(plugin));
+        assertEquals(requestedUrl, currentUrl(plugin));
+
+        exitRenderer(opener);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(setUrl.resolved);
+        return popupId;
+    }
+
+    private static void assertClearCookiesRejectsAndKeeps(TestPlugin plugin, String keptUrl) {
+        CookieManager.getInstance().setCookie(keptUrl, "session=other");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals("session=other", CookieManager.getInstance().getCookie(keptUrl));
+        assertEquals("Invalid URL", clear.rejection);
     }
 
     /** The real Bridge starts a whole Capacitor app, so this one only has the WebView that creating a dialog reads. */
@@ -2323,7 +2480,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
     private static class UrlTrackingWebView extends WebView {
 
-        private final String trackedUrl;
+        private String trackedUrl;
 
         UrlTrackingWebView(Context context, String trackedUrl) {
             super(context);

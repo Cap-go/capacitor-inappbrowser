@@ -573,7 +573,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     /**
      * Falls back to the initial URL of the active WebView. A popup without its own URL shares the origin and cookies of its
-     * opener, so it uses the URL of its opener instead, or none once that is closed. Returns false if the active WebView was
+     * opener, so it uses the URL of its opener instead, or none if that is gone. Returns false if the active WebView was
      * dismissed or has neither an initial URL nor a known opener.
      */
     private boolean syncCurrentUrlFromFallback() {
@@ -591,11 +591,19 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             if (opener == null) {
                 break;
             }
-            if (openerId.equals(currentUrlWebViewId) && !currentUrl.isEmpty()) {
-                return true;
+            boolean suppliedCurrentUrl = openerId.equals(currentUrlWebViewId) && !currentUrl.isEmpty();
+            if (opener.isDismissed()) {
+                // Its page is gone. Keep the last URL it reported, but not one that a plugin call only requested.
+                if (suppliedCurrentUrl && currentUrlPublication == 0) {
+                    return true;
+                }
+                break;
             }
             url = liveUrl(opener);
             if (url.isEmpty()) {
+                if (suppliedCurrentUrl) {
+                    return true;
+                }
                 url = initialUrl(opener);
             }
             if (!url.isEmpty()) {
@@ -629,12 +637,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         return url == null || "about:blank".equalsIgnoreCase(url) ? "" : url;
     }
 
+    /** Like currentUrlPublication, but 0 for a WebView that was dismissed since, because its URL can no longer load. */
+    private long usablePublication() {
+        WebViewDialog source = webViewDialogs.get(currentUrlWebViewId);
+        return source != null && source.isDismissed() ? 0 : currentUrlPublication;
+    }
+
     private void syncCurrentUrlOnActivation(boolean activeChanged, Long publicationsAtCall) {
         synchronized (currentUrlLock) {
             boolean registering = publicationsAtCall == null;
-            // A URL published for a WebView that was dismissed since can no longer load, so it does not count.
-            WebViewDialog source = webViewDialogs.get(currentUrlWebViewId);
-            long publication = source != null && source.isDismissed() ? 0 : currentUrlPublication;
+            long publication = usablePublication();
             // Keep a URL that a plugin call published after the activating call was made, while it is still current.
             if (!registering && publication > publicationsAtCall) {
                 return;
@@ -660,7 +672,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 return;
             }
             // Without a fallback, keep the URL until the exited WebView is closed. An active popup without its own URL shares
-            // the origin and cookies of its opener, and no closeEvent told the app that the exited WebView is gone.
+            // the origin and cookies of its opener, and no closeEvent told the app that the exited WebView is gone. A URL that
+            // was only requested from the opener is dropped, because the popup never shared its origin.
             syncCurrentUrlFromFallback();
         }
     }
@@ -676,7 +689,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
             // A new active WebView without a live URL replaces a navigation of another WebView, but not a plugin call publication.
             boolean replacesNavigation =
-                activeRemoved && currentUrlWebViewId != null && !currentUrlWebViewId.equals(activeWebViewId) && currentUrlPublication == 0;
+                activeRemoved && currentUrlWebViewId != null && !currentUrlWebViewId.equals(activeWebViewId) && usablePublication() == 0;
             if (replacesNavigation) {
                 syncCurrentUrlFromFallback();
             }
