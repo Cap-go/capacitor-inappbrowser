@@ -1348,6 +1348,120 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void rendererExitBetweenQueuedShowAndSetUrlLoadRestoresLiveUrl() throws Exception {
+        assertRendererExitAfterActivationRestoresLiveUrl(TestPlugin::show, true);
+    }
+
+    @Test
+    public void rendererExitBetweenQueuedSendToBackAndSetUrlLoadRestoresLiveUrl() throws Exception {
+        assertRendererExitAfterActivationRestoresLiveUrl(TestPlugin::sendToBack, true);
+    }
+
+    @Test
+    public void rendererExitBetweenQueuedBringToFrontAndSetUrlLoadRestoresLiveUrl() throws Exception {
+        assertRendererExitAfterActivationRestoresLiveUrl(TestPlugin::bringToFront, true);
+    }
+
+    @Test
+    public void rendererExitAfterSetUrlLoadRestoresLiveUrl() throws Exception {
+        assertRendererExitAfterActivationRestoresLiveUrl(TestPlugin::show, false);
+    }
+
+    @Test
+    public void rendererExitKeepsUrlThatTheExitedWebViewDidNotSupply() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://c.example/page");
+        register(plugin, "C", crashed, true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        connectCallbacks(plugin, crashed);
+        publishCurrentUrl(plugin, "https://opened.example/page", null);
+
+        exitRenderer(crashed);
+        assertEquals("https://opened.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void rendererExitOfActiveWebViewKeepsItsUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://a.example/page");
+        register(plugin, "A", crashed, true);
+        connectCallbacks(plugin, crashed);
+
+        exitRenderer(crashed);
+        assertEquals("A", activeWebViewId(plugin));
+        assertEquals("https://a.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void rendererExitReadsUrlSourceUnderTheSameLockAsTheUpdate() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String openedUrl = "https://opened.example/page";
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://c.example/page");
+        register(plugin, "C", crashed, true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        connectCallbacks(plugin, crashed);
+        plugin.setUrl(setUrlCall("C", "https://c.example/requested"));
+
+        AtomicReference<Throwable> exitError = new AtomicReference<>();
+        Thread exit = new Thread(() -> {
+            try {
+                exitRenderer(crashed);
+            } catch (Throwable error) {
+                exitError.set(error);
+            }
+        });
+
+        Field lockField = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlLock");
+        lockField.setAccessible(true);
+        synchronized (lockField.get(plugin)) {
+            exit.setDaemon(true);
+            exit.start();
+            // Once the renderer exit is blocked on the lock, it must not have decided to replace the URL yet.
+            awaitBlockedOrTerminated(exit);
+            publishCurrentUrl(plugin, openedUrl, null);
+        }
+        joinWithinLimit(exit);
+
+        assertNull(exitError.get());
+        assertEquals(openedUrl, currentUrl(plugin));
+        assertNull(currentUrlWebViewId(plugin));
+    }
+
+    @Test
+    public void activePopupWithLiveAboutBlankKeepsParentUrlForClearCookies() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        register(plugin, "parent", dialogWithTrackedUrl(activity, parentUrl), true);
+        register(plugin, "popup", dialogWithTrackedUrl(activity, "about:blank", "About:Blank"), false);
+
+        show(plugin, "popup");
+        assertEquals("popup", activeWebViewId(plugin));
+        assertEquals(parentUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(parentUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        assertNull(clear.rejection);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(parentUrl));
+    }
+
+    @Test
+    public void closeActiveWebViewUsesInitialUrlOfReplacementWithLiveAboutBlank() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/initial", "about:blank"), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        close(plugin, "A");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/initial", currentUrl(plugin));
+    }
+
+    @Test
     public void blankOpenWebViewKeepsClearCookiesTargetAfterQueuedClose() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -1484,6 +1598,60 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertNull(clear.rejection);
         assertEquals("session=del", CookieManager.getInstance().getCookie(liveUrl));
         assertEquals("session=requested", CookieManager.getInstance().getCookie(requestedUrl));
+    }
+
+    /** Runs the queued activation of B, then exits the renderer of C before or after the load that setUrl() queued. */
+    private static void assertRendererExitAfterActivationRestoresLiveUrl(
+        BiConsumer<TestPlugin, PluginCall> activation,
+        boolean exitBeforeLoad
+    ) throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String liveUrl = "https://b.example/page";
+        String requestedUrl = "https://c.example/requested";
+        WebViewDialog crashed = dialogWithTrackedUrl(activity, "https://c.example/page");
+        register(plugin, "C", crashed, true);
+        register(plugin, "B", layerDialog(activity, liveUrl), true);
+        register(plugin, "A", layerDialog(activity, "https://a.example/page"), true);
+        connectCallbacks(plugin, crashed);
+
+        TestCall activate = callWithId("B");
+        TestCall setUrl = setUrlCall("C", requestedUrl);
+        runOnPluginThread(() -> {
+            activation.accept(plugin, activate);
+            plugin.setUrl(setUrl);
+        });
+        // Runs only the queued activation, which keeps the newer URL while C can still load it.
+        ShadowLooper.shadowMainLooper().runOneTask();
+        assertTrue(activate.resolved);
+        assertFalse(setUrl.resolved);
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(requestedUrl, currentUrl(plugin));
+
+        if (exitBeforeLoad) {
+            exitRenderer(crashed);
+            ShadowLooper.shadowMainLooper().idle();
+        } else {
+            ShadowLooper.shadowMainLooper().idle();
+            exitRenderer(crashed);
+        }
+        assertTrue(setUrl.resolved);
+        assertEquals(liveUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(liveUrl, "session=live");
+        CookieManager.getInstance().setCookie(requestedUrl, "session=requested");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        assertNull(clear.rejection);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(liveUrl));
+        assertEquals("session=requested", CookieManager.getInstance().getCookie(requestedUrl));
+    }
+
+    /** Connects the dialog to the plugin the way openWebView() does through the options. */
+    private static void connectCallbacks(TestPlugin plugin, WebViewDialog dialog) throws Exception {
+        Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);
+        buildCallbacks.setAccessible(true);
+        dialog.getOptions().setCallbacks((WebViewCallbacks) buildCallbacks.invoke(plugin, dialog.getInstanceId()));
     }
 
     private static WebViewDialog popupWithoutWebView(AppCompatActivity activity, WebViewDialog parent) {

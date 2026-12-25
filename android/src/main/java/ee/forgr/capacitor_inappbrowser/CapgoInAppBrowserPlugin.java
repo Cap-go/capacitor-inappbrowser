@@ -166,6 +166,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
 
             @Override
+            public void dismissedAfterRendererExit() {
+                syncCurrentUrlOnRendererExit(webViewId);
+            }
+
+            @Override
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
@@ -554,7 +559,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     private boolean syncCurrentUrlFromLiveUrl() {
         String url = webViewDialog.getUrl();
-        if (url == null || url.isEmpty()) {
+        if (url == null || url.isEmpty() || "about:blank".equalsIgnoreCase(url)) {
             return false;
         }
         updateCurrentUrl(url, activeWebViewId);
@@ -599,6 +604,19 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 return;
             }
             updateCurrentUrl(initialUrl, activeWebViewId);
+        }
+    }
+
+    /** Returns currentUrl to the active WebView if the exited one supplied it, since a URL requested there can no longer load. */
+    private void syncCurrentUrlOnRendererExit(String exitedId) {
+        synchronized (currentUrlLock) {
+            if (webViewDialog == null || !exitedId.equals(currentUrlWebViewId) || syncCurrentUrlFromLiveUrl()) {
+                return;
+            }
+            String initialUrl = activeWebViewInitialUrl();
+            if (!initialUrl.isEmpty()) {
+                updateCurrentUrl(initialUrl, activeWebViewId);
+            }
         }
     }
 
