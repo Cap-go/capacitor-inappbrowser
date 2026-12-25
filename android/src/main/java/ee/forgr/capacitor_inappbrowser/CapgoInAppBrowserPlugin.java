@@ -497,11 +497,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         boolean activeChanged = !java.util.Objects.equals(activeWebViewId, id) || webViewDialog != dialog;
         activeWebViewId = id;
         webViewDialog = dialog;
-        syncCurrentUrlFromActiveWebView(activeChanged);
+        syncCurrentUrlFromActiveWebView(activeChanged, false);
         syncActiveWebViewBackNavigation();
     }
 
-    private void syncCurrentUrlFromActiveWebView(boolean activeChanged) {
+    private void syncCurrentUrlFromActiveWebView(boolean activeChanged, boolean previousActiveRemoved) {
         if (webViewDialog == null) {
             return;
         }
@@ -515,7 +515,15 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         Options options = webViewDialog.getOptions();
         String initialUrl = options != null ? options.getUrl() : null;
-        currentUrl = initialUrl != null && !initialUrl.isEmpty() ? initialUrl : "";
+        if ("about:blank".equalsIgnoreCase(initialUrl)) {
+            // Popups use about:blank as a placeholder until their WebView reports a URL.
+            // Keep the previous URL unless the WebView it came from was just removed.
+            if (!previousActiveRemoved) {
+                return;
+            }
+            initialUrl = "";
+        }
+        currentUrl = initialUrl != null ? initialUrl : "";
     }
 
     private void syncActiveWebViewBackNavigation() {
@@ -535,7 +543,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         boolean activeChanged =
             !java.util.Objects.equals(previousActiveWebViewId, activeWebViewId) || previousWebViewDialog != webViewDialog;
-        syncCurrentUrlFromActiveWebView(activeChanged);
+        syncCurrentUrlFromActiveWebView(activeChanged, activeChanged);
         syncActiveWebViewBackNavigation();
     }
 
