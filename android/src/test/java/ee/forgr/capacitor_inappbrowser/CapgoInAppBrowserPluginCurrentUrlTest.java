@@ -13,6 +13,8 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -254,6 +256,91 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void unregisterDoesNotOverwriteUrlPublishedByAnotherThread() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String openedUrl = "https://opened.example/page";
+        AtomicReference<Throwable> writerError = new AtomicReference<>();
+        // Same update as open(), which runs on the plugin thread.
+        Thread writer = new Thread(() -> {
+            try {
+                publishCurrentUrl(plugin, openedUrl, null);
+            } catch (Throwable error) {
+                writerError.set(error);
+            }
+        });
+
+        WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
+        AtomicBoolean interleave = new AtomicBoolean(false);
+        WebViewDialog popup = new WebViewDialog(
+            activity,
+            android.R.style.Theme_NoTitleBar,
+            parent.getOptions().copyForPopup(),
+            null,
+            null
+        ) {
+            @Override
+            public String getUrl() {
+                // unregisterWebView() has checked the URL source here, but has not updated the URL yet.
+                if (interleave.compareAndSet(true, false)) {
+                    writer.start();
+                    while (writer.getState() != Thread.State.BLOCKED && writer.getState() != Thread.State.TERMINATED) {
+                        Thread.yield();
+                    }
+                }
+                return "";
+            }
+        };
+        popup.activity = activity;
+        register(plugin, "parent", parent, true);
+        register(plugin, "popup", popup, true);
+
+        interleave.set(true);
+        unregister(plugin, "parent");
+        writer.join();
+
+        assertNull(writerError.get());
+        assertEquals(openedUrl, currentUrl(plugin));
+        assertNull(currentUrlWebViewId(plugin));
+    }
+
+    @Test
+    public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String url = "https://a.example/page";
+
+        register(plugin, "A", dialogWithTrackedUrl(activity, url), true);
+        assertEquals(url, currentUrl(plugin));
+
+        unregister(plugin, "A");
+        assertNull(activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+        assertNull(currentUrlWebViewId(plugin));
+
+        CookieManager.getInstance().setCookie(url, "session=secret");
+        TestCall call = new TestCall(new JSObject());
+        plugin.clearCookies(call);
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertEquals("Invalid URL", call.rejection);
+        assertEquals("session=secret", CookieManager.getInstance().getCookie(url));
+    }
+
+    @Test
+    public void unregisterLastWebViewKeepsUrlItDidNotSupply() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        publishCurrentUrl(plugin, "https://opened.example/page", null);
+
+        unregister(plugin, "A");
+        assertNull(activeWebViewId(plugin));
+        assertEquals("https://opened.example/page", currentUrl(plugin));
+    }
+
+    @Test
     public void sendToBackAndBringToFrontSyncCurrentUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -357,6 +444,18 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrl");
         field.setAccessible(true);
         field.set(plugin, url);
+    }
+
+    private static void publishCurrentUrl(TestPlugin plugin, String url, String sourceWebViewId) throws Exception {
+        Method setCurrentUrl = CapgoInAppBrowserPlugin.class.getDeclaredMethod("setCurrentUrl", String.class, String.class);
+        setCurrentUrl.setAccessible(true);
+        setCurrentUrl.invoke(plugin, url, sourceWebViewId);
+    }
+
+    private static String currentUrlWebViewId(TestPlugin plugin) throws Exception {
+        Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlWebViewId");
+        field.setAccessible(true);
+        return (String) field.get(plugin);
     }
 
     private static String currentUrl(TestPlugin plugin) throws Exception {

@@ -97,6 +97,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private final Map<String, WebViewDialog> webViewDialogs = new HashMap<>();
     private final Deque<String> webViewStack = new ArrayDeque<>();
     private String activeWebViewId = null;
+    // Guards currentUrl and currentUrlWebViewId, which plugin calls and UI callbacks update from different threads.
+    private final Object currentUrlLock = new Object();
     private String currentUrl = "";
     // WebView that supplied currentUrl, or null when it did not come from a managed WebView.
     private String currentUrlWebViewId = null;
@@ -504,33 +506,46 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private void setCurrentUrl(String url, String sourceWebViewId) {
-        currentUrl = url;
-        currentUrlWebViewId = sourceWebViewId;
+        synchronized (currentUrlLock) {
+            currentUrl = url;
+            currentUrlWebViewId = sourceWebViewId;
+        }
+    }
+
+    private String getCurrentUrl() {
+        synchronized (currentUrlLock) {
+            return currentUrl;
+        }
     }
 
     private void syncCurrentUrlFromActiveWebView(boolean activeChanged, boolean urlSourceRemoved) {
-        if (webViewDialog == null) {
-            return;
-        }
-        String url = webViewDialog.getUrl();
-        if (url != null && !url.isEmpty()) {
-            setCurrentUrl(url, activeWebViewId);
-            return;
-        }
-        if (!activeChanged && !urlSourceRemoved) {
-            return;
-        }
-        Options options = webViewDialog.getOptions();
-        String initialUrl = options != null ? options.getUrl() : null;
-        if ("about:blank".equalsIgnoreCase(initialUrl)) {
-            // Popups use about:blank as a placeholder until their WebView reports a URL.
-            // Keep the previous URL unless the WebView that supplied it was just removed.
-            if (!urlSourceRemoved) {
+        synchronized (currentUrlLock) {
+            if (webViewDialog == null) {
+                if (urlSourceRemoved) {
+                    setCurrentUrl("", null);
+                }
                 return;
             }
-            initialUrl = "";
+            String url = webViewDialog.getUrl();
+            if (url != null && !url.isEmpty()) {
+                setCurrentUrl(url, activeWebViewId);
+                return;
+            }
+            if (!activeChanged && !urlSourceRemoved) {
+                return;
+            }
+            Options options = webViewDialog.getOptions();
+            String initialUrl = options != null ? options.getUrl() : null;
+            if ("about:blank".equalsIgnoreCase(initialUrl)) {
+                // Popups use about:blank as a placeholder until their WebView reports a URL.
+                // Keep the previous URL unless the WebView that supplied it was just removed.
+                if (!urlSourceRemoved) {
+                    return;
+                }
+                initialUrl = "";
+            }
+            setCurrentUrl(initialUrl != null ? initialUrl : "", activeWebViewId);
         }
-        setCurrentUrl(initialUrl != null ? initialUrl : "", activeWebViewId);
     }
 
     private void syncActiveWebViewBackNavigation() {
@@ -550,7 +565,10 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         boolean activeChanged =
             !java.util.Objects.equals(previousActiveWebViewId, activeWebViewId) || previousWebViewDialog != webViewDialog;
-        syncCurrentUrlFromActiveWebView(activeChanged, java.util.Objects.equals(id, currentUrlWebViewId));
+        synchronized (currentUrlLock) {
+            // Hold the lock so a URL published by another thread is not cleared based on an outdated source.
+            syncCurrentUrlFromActiveWebView(activeChanged, java.util.Objects.equals(id, currentUrlWebViewId));
+        }
         syncActiveWebViewBackNavigation();
     }
 
@@ -1036,7 +1054,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     @PluginMethod
     public void clearCookies(PluginCall call) {
-        String url = call.getString("url", currentUrl);
+        String url = call.getString("url", getCurrentUrl());
         if (url == null || TextUtils.isEmpty(url)) {
             call.reject("Invalid URL");
             return;
