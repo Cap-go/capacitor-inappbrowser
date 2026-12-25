@@ -916,7 +916,6 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             call.reject("Bundled assets require openWebView()");
             return;
         }
-        setCurrentUrl(url, null);
         awaitCustomTabsClientIfNeeded();
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder(getCustomTabsSession());
 
@@ -1018,6 +1017,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
         }
 
+        // Publish only after a launch succeeded, so a failed open() leaves currentUrl unchanged.
+        setCurrentUrl(url, null);
         call.resolve();
     }
 
@@ -1190,7 +1191,6 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             call.reject("Invalid bundled asset path");
             return;
         }
-        setCurrentUrl(options.getUrl(), webViewId);
         options.setHeaders(call.getObject("headers"));
         options.setCustomUserAgent(call.getString("customUserAgent"));
         options.setCredentials(call.getObject("credentials"));
@@ -1537,6 +1537,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             options.setHttpBody(httpBody);
         }
 
+        // Publish after all validation, so a rejected call leaves currentUrl unchanged, but before queuing the registration.
+        setCurrentUrl(options.getUrl(), webViewId);
         this.getActivity().runOnUiThread(
             new Runnable() {
                 @Override

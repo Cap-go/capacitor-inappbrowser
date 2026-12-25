@@ -4,17 +4,24 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.os.Bundle;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.appcompat.app.AppCompatActivity;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginConfig;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -517,6 +524,166 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void rejectedOpenWebViewDoesNotPublishItsUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String survivorUrl = "https://survivor.example/page";
+        register(plugin, "B", dialogWithTrackedUrl(activity, survivorUrl), true);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        JSObject data = new JSObject();
+        data.put("url", "https://rejected.example/page");
+        data.put("closeAction", "invalid");
+        TestCall call = new TestCall(data);
+        plugin.openWebView(call);
+        assertEquals("closeAction must be 'close' or 'hide'", call.rejection);
+
+        // The rejected WebView never registers, so its URL must not outlive the active WebView.
+        unregister(plugin, "A");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(survivorUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(survivorUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(survivorUrl));
+    }
+
+    @Test
+    public void openWebViewRejectedByLastValidationDoesNotPublishItsUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        JSObject data = new JSObject();
+        data.put("url", "https://rejected.example/page");
+        data.put("fullscreen", true);
+        data.put("toBack", true);
+        TestCall call = new TestCall(data);
+        plugin.openWebView(call);
+
+        assertEquals("Fullscreen requires a full-size front WebView", call.rejection);
+        assertEquals("https://a.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void openDoesNotPublishItsUrlWhenBothLaunchesFail() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String activeUrl = "https://a.example/page";
+        LaunchContext launchContext = new LaunchContext(activity, 2);
+        plugin.context = launchContext;
+        register(plugin, "A", dialogWithTrackedUrl(activity, activeUrl), true);
+
+        TestCall call = callWithUrl("https://failed.example/page");
+        plugin.open(call);
+        assertEquals("No browser found to open URL: https://failed.example/page", call.rejection);
+        assertEquals(2, launchContext.launches);
+        assertEquals(activeUrl, currentUrl(plugin));
+        assertEquals("A", currentUrlWebViewId(plugin));
+
+        CookieManager.getInstance().setCookie(activeUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(activeUrl));
+    }
+
+    @Test
+    public void openPublishesItsUrlWhenEitherLaunchSucceeds() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        for (int failures = 0; failures < 2; failures++) {
+            String url = "https://opened" + failures + ".example/page";
+            LaunchContext launchContext = new LaunchContext(activity, failures);
+            plugin.context = launchContext;
+            TestCall call = callWithUrl(url);
+            plugin.open(call);
+
+            assertTrue(call.resolved);
+            assertEquals(failures + 1, launchContext.launches);
+            assertEquals(url, currentUrl(plugin));
+            assertNull(currentUrlWebViewId(plugin));
+        }
+    }
+
+    @Test
+    public void openWebViewPublishesBeforeItsQueuedRegistrationAndKeepsNewerCustomTabUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        plugin.context = new LaunchContext(activity, 0);
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+
+        // Call from another thread, like the plugin thread, so the registration stays queued on the paused main looper.
+        TestCall openWebView = callWithUrl("https://queued.example/initial");
+        AtomicReference<Throwable> openError = new AtomicReference<>();
+        Thread pluginThread = new Thread(() -> {
+            try {
+                plugin.openWebView(openWebView);
+            } catch (Throwable error) {
+                openError.set(error);
+            }
+        });
+        pluginThread.start();
+        pluginThread.join();
+        assertNull(openError.get());
+        assertNull(openWebView.rejection);
+        assertEquals("A", activeWebViewId(plugin));
+        assertEquals("https://queued.example/initial", currentUrl(plugin));
+        String queuedId = currentUrlWebViewId(plugin);
+
+        TestCall open = callWithUrl("https://custom-tab.example/page");
+        plugin.open(open);
+        assertTrue(open.resolved);
+
+        // Stands in for the queued registration, which needs a Capacitor bridge to create its dialog.
+        register(plugin, queuedId, dialogWithTrackedUrl(activity, "https://queued.example/initial", null), true);
+        assertEquals(queuedId, activeWebViewId(plugin));
+        assertEquals("https://custom-tab.example/page", currentUrl(plugin));
+    }
+
+    @Test
+    public void activationReadsUrlSourceUnderTheSameLockAsTheUpdate() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String openedUrl = "https://opened.example/page";
+
+        register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
+        WebViewDialog dialogB = dialogWithTrackedUrl(activity, "https://b.example/initial", null);
+
+        AtomicReference<Throwable> activationError = new AtomicReference<>();
+        Thread activator = new Thread(() -> {
+            try {
+                register(plugin, "B", dialogB, true);
+            } catch (Throwable error) {
+                activationError.set(error);
+            }
+        });
+
+        Field lockField = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrlLock");
+        lockField.setAccessible(true);
+        synchronized (lockField.get(plugin)) {
+            activator.start();
+            // Once the activation is blocked on the lock, it must not have decided to replace the URL yet.
+            while (activator.getState() != Thread.State.BLOCKED && activator.getState() != Thread.State.TERMINATED) {
+                Thread.yield();
+            }
+            publishCurrentUrl(plugin, openedUrl, null);
+        }
+        activator.join();
+
+        assertNull(activationError.get());
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals(openedUrl, currentUrl(plugin));
+        assertNull(currentUrlWebViewId(plugin));
+    }
+
+    @Test
     public void unregisterLastWebViewClearsUrlItSupplied() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -605,6 +772,12 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         viewField.setAccessible(true);
         viewField.set(dialog, new UrlTrackingWebView(activity, webViewUrl));
         return dialog;
+    }
+
+    private static TestCall callWithUrl(String url) {
+        JSObject data = new JSObject();
+        data.put("url", url);
+        return new TestCall(data);
     }
 
     private static TestCall callWithId(String id) {
@@ -701,6 +874,31 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         }
     }
 
+    /** Fails the first launches the way Android does when no activity can handle the intent. */
+    private static class LaunchContext extends ContextWrapper {
+
+        private final int failures;
+        private int launches;
+
+        LaunchContext(Context base, int failures) {
+            super(base);
+            this.failures = failures;
+        }
+
+        @Override
+        public void startActivity(Intent intent) {
+            startActivity(intent, null);
+        }
+
+        @Override
+        public void startActivity(Intent intent, Bundle options) {
+            launches++;
+            if (launches <= failures) {
+                throw new ActivityNotFoundException();
+            }
+        }
+    }
+
     private static class TestCall extends PluginCall {
 
         private boolean resolved;
@@ -724,9 +922,27 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     private static class TestPlugin extends CapgoInAppBrowserPlugin {
 
         private final AppCompatActivity host;
+        private Context context;
 
         TestPlugin(AppCompatActivity host) {
             this.host = host;
+            this.context = host;
+        }
+
+        @Override
+        public Context getContext() {
+            return context;
+        }
+
+        @Override
+        public PluginConfig getConfig() {
+            try {
+                Constructor<PluginConfig> constructor = PluginConfig.class.getDeclaredConstructor(JSONObject.class);
+                constructor.setAccessible(true);
+                return constructor.newInstance(new JSONObject());
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
         }
 
         @Override
