@@ -57,6 +57,12 @@ log_phase() {
 # "Waiting on Data Migration", so cap the wait and let `simctl install` block on the rest.
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
 log_phase "simctl boot"
+# Check python3 first so that its own startup failure is not reported as a bootstatus failure.
+python3 -c 'import subprocess' || {
+  status=$?
+  echo "python3 failed to start with status $status; cannot wait for the simulator" >&2
+  exit "$status"
+}
 # Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
 bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")"
 trap 'rm -f "$bootstatus_log" || true' EXIT

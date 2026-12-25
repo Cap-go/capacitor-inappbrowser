@@ -263,4 +263,33 @@ esac
       }
     });
   }
+
+  it('reports a python3 startup failure without blaming bootstatus', () => {
+    const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
+    try {
+      mkdirSync(path.join(workspaceDir, 'App.app'));
+      writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(path.join(stubBinDir, 'xcrun'), '#!/bin/sh\ntouch "called-$2"\n', { mode: 0o755 });
+      writeFileSync(path.join(stubBinDir, 'python3'), '#!/bin/sh\nexit 127\n', { mode: 0o755 });
+      const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
+      const installer = script.replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+      const result = spawnSync('bash', ['-c', installer, 'install', 'App.app'], {
+        cwd: workspaceDir,
+        env: {
+          HOME: emptyHome,
+          PATH: `${stubBinDir}:/usr/bin:/bin`,
+          IOS_SIMULATOR_UDID: 'stub',
+          TMPDIR: workspaceDir,
+        },
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(127);
+      expect(result.stderr).toContain('python3 failed to start with status 127');
+      expect(result.stderr).not.toContain('simctl bootstatus failed');
+      expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
+      expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
+    } finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
 });
