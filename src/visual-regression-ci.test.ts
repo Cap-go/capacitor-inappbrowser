@@ -378,9 +378,11 @@ esac
         mkdirSync(installerTmpDir);
         // Keep the installer's CI logs inside this test's workspace.
         const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-        // Shorten the real 75s deadline so it must interrupt the two-second bootstatus stub.
+        // Shorten the real 75s deadline so it must interrupt the two-second bootstatus stub. The
+        // other cases keep 75s, so that a slow runner cannot turn them into a timeout.
+        const deadline = bootstatus === 'timeout' ? 1 : 75;
         const installer = script
-          .replace('75 xcrun simctl bootstatus', '1 xcrun simctl bootstatus')
+          .replace('75 xcrun simctl bootstatus', `${deadline} xcrun simctl bootstatus`)
           .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
         const result = runInstaller(installer, workspaceDir, {
           HOME: emptyHome,
@@ -392,6 +394,7 @@ esac
         expect(result.status).toBe(expectedStatus);
         expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
         expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
+        expect(result.stdout.includes('capped at')).toBe(bootstatus === 'timeout');
         expect(readFileSync(symlinkTarget, 'utf8')).toBe('untouched');
         expect(readdirSync(installerTmpDir)).toEqual([]);
         if (expectedStatus === 0) {
@@ -554,6 +557,74 @@ fi
       expect(result.stderr).not.toContain('bootstatus line 2\n');
       expect(readdirSync(installerTmpDir)).toEqual([]);
       expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
+    } finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not boot the simulator again after the early boot step', () => {
+    const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
+    try {
+      mkdirSync(path.join(workspaceDir, 'App.app'));
+      writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(path.join(stubBinDir, 'xcrun'), '#!/bin/sh\necho "$2" >> simctl-calls\n', { mode: 0o755 });
+      const env = {
+        HOME: emptyHome,
+        PATH: `${stubBinDir}:/usr/bin:/bin`,
+        IOS_SIMULATOR_UDID: 'stub',
+        TMPDIR: workspaceDir,
+      };
+      const readScript = (name: string) =>
+        readFileSync(path.join(rootDir, 'scripts', name), 'utf8').replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+      // Let the real early boot step create the marker, so that both scripts must agree on its path.
+      copyTree(['scripts/boot-ios-simulator-if-needed-ci.sh'], workspaceDir);
+      writeFileSync(
+        path.join(workspaceDir, 'scripts', 'start-boot.sh'),
+        readScript('start-ios-maestro-simulator-boot-ci.sh'),
+      );
+      const earlyBoot = spawnSync('bash', ['scripts/start-boot.sh'], { cwd: workspaceDir, env, encoding: 'utf8' });
+      expect(earlyBoot.status).toBe(0);
+      const result = runInstaller(readScript('install-ios-maestro-example-app-ci.sh'), workspaceDir, env);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('simctl boot (already started)');
+      expect(readFileSync(path.join(workspaceDir, 'simctl-calls'), 'utf8')).toBe('boot\nbootstatus\ninstall\n');
+    } finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes the bootstatus log to a new private file on every run', () => {
+    const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
+    try {
+      mkdirSync(path.join(workspaceDir, 'App.app'));
+      writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      // Record the log's mode and name while the installer is using it.
+      writeFileSync(
+        path.join(stubBinDir, 'xcrun'),
+        '#!/bin/sh\nif [ "$2" = bootstatus ]; then ls -l "$TMPDIR" | grep bootstatus >> log-files; fi\n',
+        { mode: 0o755 },
+      );
+      const installerTmpDir = path.join(workspaceDir, 'tmp');
+      mkdirSync(installerTmpDir);
+      const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
+      const installer = script.replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+      for (let run = 0; run < 2; run += 1) {
+        const result = runInstaller(installer, workspaceDir, {
+          HOME: emptyHome,
+          PATH: `${stubBinDir}:/usr/bin:/bin`,
+          IOS_SIMULATOR_UDID: 'stub',
+          TMPDIR: installerTmpDir,
+        });
+        expect(result.status).toBe(0);
+      }
+      const logFiles = readFileSync(path.join(workspaceDir, 'log-files'), 'utf8').trim().split('\n');
+      expect(logFiles).toHaveLength(2);
+      for (const logFile of logFiles) {
+        expect(logFile).toStartWith('-rw-------');
+      }
+      // A predictable name could be planted as a symlink before the run.
+      const names = logFiles.map((logFile) => logFile.split(' ').at(-1));
+      expect(names[0]).not.toBe(names[1]);
     } finally {
       rmSync(workspaceDir, { recursive: true, force: true });
     }
