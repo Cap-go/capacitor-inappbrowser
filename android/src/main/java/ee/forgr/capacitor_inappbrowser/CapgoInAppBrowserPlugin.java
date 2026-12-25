@@ -104,8 +104,10 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private String currentUrlWebViewId = null;
     // True when a plugin call or navigation published currentUrl, false when it was synced from the active WebView.
     private boolean currentUrlPublished = false;
-    // Counts URLs published by plugin calls, so a queued activation can tell that a newer one was published.
+    // Counts URLs published by plugin calls.
     private long currentUrlPublications = 0;
+    // Number of the plugin call publication that currentUrl still holds, or 0 after a navigation or sync replaced it.
+    private long currentUrlPublication = 0;
 
     private PermissionRequest currentPermissionRequest;
     private boolean currentPermissionNeedsCamera = false;
@@ -513,8 +515,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     /** Publishes the URL of a plugin call. */
     private void setCurrentUrl(String url, String sourceWebViewId) {
         synchronized (currentUrlLock) {
-            updateCurrentUrl(url, sourceWebViewId, true);
             currentUrlPublications++;
+            updateCurrentUrl(url, sourceWebViewId, true);
+            currentUrlPublication = currentUrlPublications;
         }
     }
 
@@ -539,6 +542,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             currentUrl = url;
             currentUrlWebViewId = sourceWebViewId;
             currentUrlPublished = published;
+            currentUrlPublication = 0;
         }
     }
 
@@ -567,8 +571,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void syncCurrentUrlOnActivation(boolean activeChanged, Long publicationsAtCall) {
         synchronized (currentUrlLock) {
             boolean registering = publicationsAtCall == null;
-            // A URL published after the activating call was made is newer than this activation, unless it was replaced since.
-            if (!registering && currentUrlPublished && publicationsAtCall != currentUrlPublications) {
+            // Keep a URL that a plugin call published after the activating call was made, while it is still current.
+            if (!registering && currentUrlPublication > publicationsAtCall) {
                 return;
             }
             if (webViewDialog == null || syncCurrentUrlFromLiveUrl() || !activeChanged) {
