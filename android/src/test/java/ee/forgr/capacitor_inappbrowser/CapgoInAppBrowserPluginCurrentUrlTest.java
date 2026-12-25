@@ -44,13 +44,104 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertEquals("https://b.example/page", currentUrl(plugin));
     }
 
+    @Test
+    public void unregisterActiveWebViewFallsBackToReplacementInitialOptionsUrlWhenWebViewUrlIsEmpty() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog dialogB = dialogWithTrackedUrl(activity, "https://b.example/initial", null);
+        WebViewDialog dialogA = dialogWithTrackedUrl(activity, "https://a.example/page", "https://a.example/page");
+
+        register(plugin, "B", dialogB, true);
+        register(plugin, "A", dialogA, true);
+        setCurrentUrl(plugin, "https://a.example/page");
+
+        unregister(plugin, "A");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/initial", currentUrl(plugin));
+    }
+
+    @Test
+    public void unregisterActiveWebViewClearsStaleUrlWhenReplacementHasEmptyWebViewAndOptionsUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog dialogB = dialogWithTrackedUrl(activity, "", null);
+        WebViewDialog dialogA = dialogWithTrackedUrl(activity, "https://a.example/page", "https://a.example/page");
+
+        register(plugin, "B", dialogB, true);
+        register(plugin, "A", dialogA, true);
+        setCurrentUrl(plugin, "https://a.example/page");
+
+        unregister(plugin, "A");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+    }
+
+    @Test
+    public void showSwitchingToWebViewWithEmptyUrlFallsBackToInitialOptionsUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog dialogB = dialogWithTrackedUrl(activity, "https://b.example/initial", null);
+        WebViewDialog dialogA = dialogWithTrackedUrl(activity, "https://a.example/page", "https://a.example/page");
+
+        register(plugin, "B", dialogB, true);
+        register(plugin, "A", dialogA, true);
+        setCurrentUrl(plugin, "https://a.example/page");
+
+        show(plugin, "B");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/initial", currentUrl(plugin));
+    }
+
+    @Test
+    public void sameDialogEmptyWebViewUrlPreservesInitialCurrentUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog dialogA = dialogWithTrackedUrl(activity, "", null);
+        WebViewDialog dialogC = dialogWithTrackedUrl(activity, "https://c.example/other", "https://c.example/other");
+
+        register(plugin, "A", dialogA, true);
+        setCurrentUrl(plugin, "https://a.example/initial");
+
+        show(plugin, "A");
+        assertEquals("A", activeWebViewId(plugin));
+        assertEquals("https://a.example/initial", currentUrl(plugin));
+
+        register(plugin, "C", dialogC, false);
+        unregister(plugin, "C");
+        assertEquals("A", activeWebViewId(plugin));
+        assertEquals("https://a.example/initial", currentUrl(plugin));
+
+        WebViewDialog dialogD = dialogWithTrackedUrl(activity, "https://d.example/initial", null);
+        WebViewDialog dialogE = dialogWithTrackedUrl(activity, "https://e.example/other", "https://e.example/other");
+
+        register(plugin, "D", dialogD, true);
+        setCurrentUrl(plugin, "https://d.example/updated");
+
+        show(plugin, "D");
+        assertEquals("D", activeWebViewId(plugin));
+        assertEquals("https://d.example/updated", currentUrl(plugin));
+
+        register(plugin, "E", dialogE, false);
+        unregister(plugin, "E");
+        assertEquals("D", activeWebViewId(plugin));
+        assertEquals("https://d.example/updated", currentUrl(plugin));
+    }
+
     private static WebViewDialog dialogWithTrackedUrl(AppCompatActivity activity, String url) throws Exception {
+        return dialogWithTrackedUrl(activity, url, url);
+    }
+
+    private static WebViewDialog dialogWithTrackedUrl(AppCompatActivity activity, String optionsUrl, String webViewUrl) throws Exception {
         Options options = new Options();
-        options.setUrl(url);
+        options.setUrl(optionsUrl);
         WebViewDialog dialog = new WebViewDialog(activity, android.R.style.Theme_NoTitleBar, options, null, null);
         dialog.activity = activity;
         dialog.setContentView(new FrameLayout(activity));
-        UrlTrackingWebView webView = new UrlTrackingWebView(activity, url);
+        UrlTrackingWebView webView = new UrlTrackingWebView(activity, webViewUrl);
         Field viewField = WebViewDialog.class.getDeclaredField("_webView");
         viewField.setAccessible(true);
         viewField.set(dialog, webView);

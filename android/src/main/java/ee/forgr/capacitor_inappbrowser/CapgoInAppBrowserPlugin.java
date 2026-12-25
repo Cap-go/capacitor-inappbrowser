@@ -493,20 +493,36 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    private void setActiveWebView(String id, WebViewDialog dialog) {
+    private boolean setActiveWebView(String id, WebViewDialog dialog) {
+        boolean activeChanged = !java.util.Objects.equals(activeWebViewId, id) || webViewDialog != dialog;
         activeWebViewId = id;
         webViewDialog = dialog;
         syncActiveWebViewBackNavigation();
+        return activeChanged;
     }
 
-    private void syncCurrentUrlFromActiveWebView() {
+    private void activateWebViewAndSyncCurrentUrl(WebViewDialog dialog) {
+        if (dialog.getInstanceId() != null) {
+            boolean activeChanged = setActiveWebView(dialog.getInstanceId(), dialog);
+            syncCurrentUrlFromActiveWebView(activeChanged);
+        }
+    }
+
+    private void syncCurrentUrlFromActiveWebView(boolean activeChanged) {
         if (webViewDialog == null) {
             return;
         }
         String url = webViewDialog.getUrl();
         if (url != null && !url.isEmpty()) {
             currentUrl = url;
+            return;
         }
+        if (!activeChanged) {
+            return;
+        }
+        Options options = webViewDialog.getOptions();
+        String initialUrl = options != null ? options.getUrl() : null;
+        currentUrl = initialUrl != null && !initialUrl.isEmpty() ? initialUrl : "";
     }
 
     private void syncActiveWebViewBackNavigation() {
@@ -518,11 +534,15 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void unregisterWebView(String id) {
         webViewDialogs.remove(id);
         webViewStack.remove(id);
+        String previousActiveWebViewId = activeWebViewId;
+        WebViewDialog previousWebViewDialog = webViewDialog;
         if (java.util.Objects.equals(id, activeWebViewId)) {
             activeWebViewId = webViewStack.peekLast();
             webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
         }
-        syncCurrentUrlFromActiveWebView();
+        boolean activeChanged =
+            !java.util.Objects.equals(previousActiveWebViewId, activeWebViewId) || previousWebViewDialog != webViewDialog;
+        syncCurrentUrlFromActiveWebView(activeChanged);
         syncActiveWebViewBackNavigation();
     }
 
@@ -1630,10 +1650,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         call.reject("WebView is not initialized");
                         return;
                     }
-                    if (dialog.getInstanceId() != null) {
-                        setActiveWebView(dialog.getInstanceId(), dialog);
-                        syncCurrentUrlFromActiveWebView();
-                    }
+                    activateWebViewAndSyncCurrentUrl(dialog);
                     dialog.setHidden(false);
                     Options options = dialog.getOptions();
                     if (options != null && options.isToBack()) {
@@ -1673,10 +1690,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         call.reject("Failed to send webview to back");
                         return;
                     }
-                    if (dialog.getInstanceId() != null) {
-                        setActiveWebView(dialog.getInstanceId(), dialog);
-                        syncCurrentUrlFromActiveWebView();
-                    }
+                    activateWebViewAndSyncCurrentUrl(dialog);
                     call.resolve();
                 }
             }
@@ -1702,10 +1716,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         return;
                     }
                     dialog.bringToFrontLayer();
-                    if (dialog.getInstanceId() != null) {
-                        setActiveWebView(dialog.getInstanceId(), dialog);
-                        syncCurrentUrlFromActiveWebView();
-                    }
+                    activateWebViewAndSyncCurrentUrl(dialog);
                     call.resolve();
                 }
             }
