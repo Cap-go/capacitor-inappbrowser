@@ -476,6 +476,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         Options popupOptions = parentOptions.copyForPopup();
         popupOptions.setCallbacks(buildCallbacks(popupWebViewId));
         popupOptions.setPluginCall(null);
+        popupOptions.setOpenerWebViewId(parentDialog.getInstanceId());
 
         boolean shouldActivatePopup = ActiveWebViewSupport.shouldActivateNewWebView(popupOptions.isHidden(), activeWebViewId != null);
         WebViewDialog popupDialog = createManagedDialog(popupWebViewId, popupOptions, shouldActivatePopup);
@@ -562,8 +563,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private boolean syncCurrentUrlFromLiveUrl() {
-        String url = webViewDialog.getUrl();
-        if (url == null || url.isEmpty() || "about:blank".equalsIgnoreCase(url)) {
+        String url = liveUrl(webViewDialog);
+        if (url.isEmpty()) {
             return false;
         }
         updateCurrentUrl(url, activeWebViewId);
@@ -571,15 +572,60 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     /**
-     * Initial URL of the active WebView, or empty if it was dismissed or for the about:blank placeholder popups use until
-     * they report a URL.
+     * Falls back to the initial URL of the active WebView. A popup without its own URL shares the origin and cookies of its
+     * opener, so it uses the URL of its opener instead, or none once that is closed. Returns false if the active WebView was
+     * dismissed or has neither an initial URL nor a known opener.
      */
-    private String activeWebViewInitialUrl() {
-        if (webViewDialog.isDismissed()) {
-            return "";
+    private boolean syncCurrentUrlFromFallback() {
+        String url = initialUrl(webViewDialog);
+        if (!url.isEmpty()) {
+            updateCurrentUrl(url, activeWebViewId);
+            return true;
         }
-        Options options = webViewDialog.getOptions();
-        String url = options != null ? options.getUrl() : null;
+        String openerId = webViewDialog.isDismissed() ? null : openerId(webViewDialog);
+        if (openerId == null) {
+            return false;
+        }
+        while (openerId != null) {
+            WebViewDialog opener = webViewDialogs.get(openerId);
+            if (opener == null) {
+                break;
+            }
+            if (openerId.equals(currentUrlWebViewId) && !currentUrl.isEmpty()) {
+                return true;
+            }
+            url = liveUrl(opener);
+            if (url.isEmpty()) {
+                url = initialUrl(opener);
+            }
+            if (!url.isEmpty()) {
+                updateCurrentUrl(url, openerId);
+                return true;
+            }
+            // The opener can be a popup without its own URL too.
+            openerId = openerId(opener);
+        }
+        updateCurrentUrl("", activeWebViewId);
+        return true;
+    }
+
+    private static String openerId(WebViewDialog dialog) {
+        Options options = dialog.getOptions();
+        return options != null ? options.getOpenerWebViewId() : null;
+    }
+
+    private static String liveUrl(WebViewDialog dialog) {
+        return usableUrl(dialog.getUrl());
+    }
+
+    /** Initial URL of the WebView, or empty if it was dismissed. */
+    private static String initialUrl(WebViewDialog dialog) {
+        Options options = dialog.getOptions();
+        return options != null && !dialog.isDismissed() ? usableUrl(options.getUrl()) : "";
+    }
+
+    /** Treats the about:blank placeholder that popups use until they report a URL as empty. */
+    private static String usableUrl(String url) {
         return url == null || "about:blank".equalsIgnoreCase(url) ? "" : url;
     }
 
@@ -596,10 +642,6 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             if (webViewDialog == null || syncCurrentUrlFromLiveUrl() || !activeChanged) {
                 return;
             }
-            String initialUrl = activeWebViewInitialUrl();
-            if (initialUrl.isEmpty()) {
-                return;
-            }
             // openWebView() publishes its URL before registering, so a plugin call publication that is still current is its
             // own or a newer one. A navigation of the previous WebView does not count.
             // Other activations only replace the URL of a registered WebView, not one from a Custom Tab or pending open.
@@ -607,7 +649,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             if (keepCurrentUrl && !currentUrl.isEmpty()) {
                 return;
             }
-            updateCurrentUrl(initialUrl, activeWebViewId);
+            syncCurrentUrlFromFallback();
         }
     }
 
@@ -619,10 +661,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
             // Without a fallback, keep the URL until the exited WebView is closed. An active popup without its own URL shares
             // the origin and cookies of its opener, and no closeEvent told the app that the exited WebView is gone.
-            String initialUrl = activeWebViewInitialUrl();
-            if (!initialUrl.isEmpty()) {
-                updateCurrentUrl(initialUrl, activeWebViewId);
-            }
+            syncCurrentUrlFromFallback();
         }
     }
 
@@ -632,15 +671,21 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             // Follow the live URL of the active WebView if currentUrl belongs to a registered WebView.
             // A Custom Tab URL (null source) gives way only when the active WebView was removed, and a pending open never does.
             boolean replaceable = currentUrlWebViewId == null ? activeRemoved : webViewDialogs.containsKey(currentUrlWebViewId);
-            if (webViewDialog != null && replaceable) {
-                syncCurrentUrlFromLiveUrl();
+            if (webViewDialog == null || !replaceable || syncCurrentUrlFromLiveUrl()) {
+                return;
+            }
+            // A new active WebView without a live URL replaces a navigation of another WebView, but not a plugin call publication.
+            boolean replacesNavigation =
+                activeRemoved && currentUrlWebViewId != null && !currentUrlWebViewId.equals(activeWebViewId) && currentUrlPublication == 0;
+            if (replacesNavigation) {
+                syncCurrentUrlFromFallback();
             }
             return;
         }
         if (webViewDialog == null) {
             updateCurrentUrl("", null);
-        } else if (!syncCurrentUrlFromLiveUrl()) {
-            updateCurrentUrl(activeWebViewInitialUrl(), activeWebViewId);
+        } else if (!syncCurrentUrlFromLiveUrl() && !syncCurrentUrlFromFallback()) {
+            updateCurrentUrl("", activeWebViewId);
         }
     }
 
