@@ -182,7 +182,7 @@ describe('visual regression CI wiring (issue #722)', () => {
     });
   });
 
-  describe('iOS Maestro runs skip Android device discovery', () => {
+  describe('iOS Maestro runs hide the Android SDK environment', () => {
     const iosUdid = 'E532DC3C-15C7-4959-93EC-4FB8FC0D4585';
     const androidEnv = {
       ANDROID_HOME: '/android/sdk',
@@ -192,10 +192,18 @@ describe('visual regression CI wiring (issue #722)', () => {
       ANDROID: '/android/sdk',
     };
 
+    const provisionMaestro = (workspace: ReturnType<typeof createWorkspace>) => {
+      const provisioned = path.join(workspace.emptyHome, '.maestro', 'bin', 'maestro');
+      mkdirSync(path.dirname(provisioned), { recursive: true });
+      copyFileSync(path.join(workspace.stubBinDir, 'maestro'), provisioned);
+      chmodSync(provisioned, 0o755);
+    };
+
     const runWithAndroidEnv = (script: string, args: string[], platform: 'android' | 'ios') => {
       const workspace = createWorkspace();
       try {
         copyTree(['scripts/run-ios-maestro-deep-link-prevented.sh'], workspace.workspaceDir);
+        provisionMaestro(workspace);
         writeFileSync(baselinePath(workspace.workspaceDir, platform), Buffer.alloc(600, 1));
         const result = spawnSync('sh', [path.join('scripts', script), ...args], {
           cwd: workspace.workspaceDir,
@@ -226,6 +234,28 @@ describe('visual regression CI wiring (issue #722)', () => {
       const log = runWithAndroidEnv('run-ios-maestro-deep-link-prevented.sh', [], 'ios');
       expect(log[0]).toStartWith(`maestro --udid ${iosUdid} test `);
       expect(log).toContain('android-env:');
+    });
+
+    it('fails the deep link run when only another Maestro on PATH is available', () => {
+      const workspace = createWorkspace();
+      try {
+        copyTree(['scripts/run-ios-maestro-deep-link-prevented.sh'], workspace.workspaceDir);
+        const result = spawnSync('sh', [path.join('scripts', 'run-ios-maestro-deep-link-prevented.sh')], {
+          cwd: workspace.workspaceDir,
+          env: {
+            ...process.env,
+            HOME: workspace.emptyHome,
+            PATH: `${workspace.stubBinDir}:${process.env.PATH ?? ''}`,
+            MAESTRO_STUB_LOG: workspace.stubLogPath,
+            IOS_SIMULATOR_UDID: iosUdid,
+          },
+          encoding: 'utf8',
+        });
+        expect(result.status).not.toBe(0);
+        expect(existsSync(workspace.stubLogPath)).toBe(false);
+      } finally {
+        rmSync(workspace.workspaceDir, { recursive: true, force: true });
+      }
     });
 
     it('keeps the Android SDK visible for Android runs', () => {
