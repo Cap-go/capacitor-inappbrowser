@@ -103,6 +103,10 @@ export function attachMultiOpenActiveSelectionHarness() {
       const first = await InAppBrowser.openWebView({ url: OPEN_URL });
       openedIds.push(first.id);
       setStatus("Open A ok", `id=${first.id}`);
+      // The open can settle while its animation still runs, so this covers sendToBack during a UIKit transition.
+      await InAppBrowser.sendToBack({ id: first.id });
+      await InAppBrowser.bringToFront({ id: first.id });
+      setStatus("Send back and front ok", `id=${first.id}`);
       await InAppBrowser.reload({ id: first.id });
       await InAppBrowser.reload({});
       harnessDetail = `id=${first.id}`;

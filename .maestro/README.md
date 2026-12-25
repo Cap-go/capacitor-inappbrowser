@@ -28,7 +28,7 @@ The example app QA panel includes **Run Multi-Open Active Selection (Maestro)**.
 2. `cd example-app && bun install --ignore-scripts && bun run build && bunx cap sync ios`
 3. Return to the repo root (`cd ..`), then run the example app on a simulator, or: `maestro test .maestro/multi-open-active-selection-ios.yaml`
 
-CI uses this flow to confirm the first immediate `openWebView` settles (deferred presentation confirmation) and its id is the active webview (`reload` without `id` succeeds). The **Maestro Ready** banner shows `Multi-open harness done` when that check finishes. Second-open stack vs reject policy is [#824](https://github.com/Cap-go/capacitor-inappbrowser/issues/824) / PR #825, not this harness.
+CI uses this flow to confirm the first immediate `openWebView` settles (deferred presentation confirmation) and its id is the active webview (`reload` without `id` succeeds). It also runs `sendToBack` and `bringToFront` right after the open settles. The **Maestro Ready** banner shows `Multi-open harness done` when that check finishes. Second-open stack vs reject policy is [#824](https://github.com/Cap-go/capacitor-inappbrowser/issues/824) / PR #825, not this harness.
 
 CI runs this flow in the `iOS Maestro multi-open active selection` job via `scripts/run-ios-maestro-multi-open-active-selection.sh`.
 

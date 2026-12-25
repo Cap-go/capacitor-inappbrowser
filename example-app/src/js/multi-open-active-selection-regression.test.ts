@@ -12,6 +12,8 @@ const openResults = [
 mock.module('@capgo/capacitor-inappbrowser', () => ({
   InAppBrowser: {
     openWebView: () => openResults.shift()?.(),
+    sendToBack: () => Promise.resolve(),
+    bringToFront: () => Promise.resolve(),
     reload: () => Promise.resolve(),
     close: () => Promise.resolve(),
   },
