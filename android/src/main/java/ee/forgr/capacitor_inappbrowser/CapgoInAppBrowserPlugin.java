@@ -493,19 +493,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    private boolean setActiveWebView(String id, WebViewDialog dialog) {
+    private void setActiveWebView(String id, WebViewDialog dialog) {
         boolean activeChanged = !java.util.Objects.equals(activeWebViewId, id) || webViewDialog != dialog;
         activeWebViewId = id;
         webViewDialog = dialog;
+        syncCurrentUrlFromActiveWebView(activeChanged);
         syncActiveWebViewBackNavigation();
-        return activeChanged;
-    }
-
-    private void activateWebViewAndSyncCurrentUrl(WebViewDialog dialog) {
-        if (dialog.getInstanceId() != null) {
-            boolean activeChanged = setActiveWebView(dialog.getInstanceId(), dialog);
-            syncCurrentUrlFromActiveWebView(activeChanged);
-        }
     }
 
     private void syncCurrentUrlFromActiveWebView(boolean activeChanged) {
@@ -1650,7 +1643,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         call.reject("WebView is not initialized");
                         return;
                     }
-                    activateWebViewAndSyncCurrentUrl(dialog);
+                    if (dialog.getInstanceId() != null) {
+                        setActiveWebView(dialog.getInstanceId(), dialog);
+                    }
                     dialog.setHidden(false);
                     Options options = dialog.getOptions();
                     if (options != null && options.isToBack()) {
@@ -1690,7 +1685,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         call.reject("Failed to send webview to back");
                         return;
                     }
-                    activateWebViewAndSyncCurrentUrl(dialog);
+                    if (dialog.getInstanceId() != null) {
+                        setActiveWebView(dialog.getInstanceId(), dialog);
+                    }
                     call.resolve();
                 }
             }
@@ -1716,7 +1713,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         return;
                     }
                     dialog.bringToFrontLayer();
-                    activateWebViewAndSyncCurrentUrl(dialog);
+                    if (dialog.getInstanceId() != null) {
+                        setActiveWebView(dialog.getInstanceId(), dialog);
+                    }
                     call.resolve();
                 }
             }

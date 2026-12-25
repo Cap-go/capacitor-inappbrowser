@@ -131,6 +131,29 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertEquals("https://d.example/updated", currentUrl(plugin));
     }
 
+    @Test
+    public void registerActiveWebViewSyncsCurrentUrlAfterInterleavedActiveRemoval() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog dialogB = dialogWithTrackedUrl(activity, "https://b.example/initial", null);
+        WebViewDialog dialogA = dialogWithTrackedUrl(activity, "https://a.example/page", "https://a.example/page");
+        WebViewDialog dialogC = dialogWithTrackedUrl(activity, "https://c.example/new", null);
+
+        register(plugin, "B", dialogB, true);
+        register(plugin, "A", dialogA, true);
+
+        setCurrentUrl(plugin, "https://c.example/new");
+
+        unregister(plugin, "A");
+        assertEquals("B", activeWebViewId(plugin));
+        assertEquals("https://b.example/initial", currentUrl(plugin));
+
+        register(plugin, "C", dialogC, true);
+        assertEquals("C", activeWebViewId(plugin));
+        assertEquals("https://c.example/new", currentUrl(plugin));
+    }
+
     private static WebViewDialog dialogWithTrackedUrl(AppCompatActivity activity, String url) throws Exception {
         return dialogWithTrackedUrl(activity, url, url);
     }
