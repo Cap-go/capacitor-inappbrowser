@@ -9,13 +9,19 @@ const openResults = [
     }),
 ];
 
+const closedIds: string[] = [];
+let rejectedCloseId = '';
+
 mock.module('@capgo/capacitor-inappbrowser', () => ({
   InAppBrowser: {
     openWebView: () => openResults.shift()?.(),
     sendToBack: () => Promise.resolve(),
     bringToFront: () => Promise.resolve(),
     reload: () => Promise.resolve(),
-    close: () => Promise.resolve(),
+    close: ({ id }: { id: string }) => {
+      closedIds.push(id);
+      return id === rejectedCloseId ? Promise.reject(new Error(`close ${id} failed`)) : Promise.resolve();
+    },
   },
 }));
 mock.module(import.meta.resolve('./qa-tools.js'), () => ({ openQaToolsPanel: () => {} }));
@@ -58,4 +64,15 @@ test('a new run clears the completion banner of the previous run', async () => {
   finishOpen({ id: 'second' });
   await secondRun;
   expect(banner.textContent).toBe('Multi-open harness done');
+});
+
+test('a rejected close still closes the remaining webviews and is reported', async () => {
+  const { closeOpenedIds } = await import('./multi-open-active-selection-regression.js');
+  closedIds.length = 0;
+  rejectedCloseId = 'b';
+  const openedIds = ['a', 'b', 'c'];
+
+  await expect(closeOpenedIds(openedIds)).rejects.toThrow('close b failed');
+  expect(closedIds).toEqual(['c', 'b', 'a']);
+  expect(openedIds).toEqual([]);
 });

@@ -18,6 +18,22 @@ const HARNESS_RUNNING_BANNER = "Multi-open harness running";
 const HARNESS_DONE_BANNER = "Multi-open harness done";
 const HARNESS_FAIL_BANNER_PREFIX = "Multi-open failed:";
 
+// One rejected close must not leave the remaining webviews open, so report the first failure at the end.
+export async function closeOpenedIds(openedIds) {
+  const closeErrors = [];
+  for (const id of [...openedIds].reverse()) {
+    try {
+      await InAppBrowser.close({ id, isAnimated: false });
+    } catch (error) {
+      closeErrors.push(error);
+    }
+  }
+  openedIds.length = 0;
+  if (closeErrors.length > 0) {
+    throw closeErrors[0];
+  }
+}
+
 export function attachMultiOpenActiveSelectionHarness() {
   if (harnessState.attached) {
     return;
@@ -71,13 +87,6 @@ export function attachMultiOpenActiveSelectionHarness() {
     readyBanner.textContent = headline;
     setStatus("Multi-open harness failed", detailText || summary);
     console.log("[MultiOpenActiveSelection]", headline, detailText || summary);
-  };
-
-  const closeOpenedIds = async (openedIds) => {
-    for (const id of [...openedIds].reverse()) {
-      await InAppBrowser.close({ id, isAnimated: false });
-    }
-    openedIds.length = 0;
   };
 
   readyBanner.textContent = "Maestro Ready";
