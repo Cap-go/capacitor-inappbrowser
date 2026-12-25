@@ -7,9 +7,20 @@ flow_path=".maestro/deep-link-prevented-ios.yaml"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
 log_file="/tmp/maestro-ios-deep-link.log"
 
+# Maestro lists Android devices before every run, even with --udid. Without the SDK variables its
+# avdmanager and emulator lookups fail at once instead of starting those tools during an iOS run.
+maestro_cmd() {
+  if [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
+    env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u ANDROID_SDK_HOME -u ANDROID_SDK -u ANDROID \
+      "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
+  else
+    "$maestro_bin" "$@"
+  fi
+}
+
 run_flow() {
   set +e
-  "$maestro_bin" test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
+  maestro_cmd test -e "APP_ID=${app_id}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   return $status
