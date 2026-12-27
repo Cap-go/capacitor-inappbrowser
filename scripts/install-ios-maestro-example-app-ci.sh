@@ -185,7 +185,8 @@ run_bootstatus_with_deadline() {
   local capped=0
   local slept=0
   local expired=0
-  local bootstatus_state=""
+  local proc_stat=""
+  local is_zombie=0
   while kill -0 "$bootstatus_pid" 2>/dev/null; do
     expired=0
     if [ "$use_ms" -eq 1 ]; then
@@ -198,17 +199,19 @@ run_bootstatus_with_deadline() {
     fi
     if [ "$expired" -eq 1 ]; then
       if kill -0 "$bootstatus_pid" 2>/dev/null; then
-        bootstatus_state=""
-        if bootstatus_state="$(ps -o stat= -p "$bootstatus_pid" 2>/dev/null)"; then
-          bootstatus_state="${bootstatus_state#"${bootstatus_state%%[![:space:]]*}"}"
-          case "$bootstatus_state" in
-            "" | Z*) ;;
-            *) capped=1 ;;
+        proc_stat=""
+        is_zombie=0
+        if [ -r "/proc/$bootstatus_pid/stat" ] && IFS= read -r proc_stat <"/proc/$bootstatus_pid/stat" 2>/dev/null; then
+          proc_stat="${proc_stat##*) }"
+          case "$proc_stat" in
+            Z* | X*) is_zombie=1 ;;
           esac
-        else
+        fi
+        # Kill the process group in-process (no external ps fork). On macOS, killpg returns EPERM
+        # for a zombie-only group, so a zero exit status confirms a live process was signaled.
+        if kill -KILL -- "-$bootstatus_pid" 2>/dev/null && [ "$is_zombie" -eq 0 ]; then
           capped=1
         fi
-        kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
         kill -KILL "$bootstatus_pid" 2>/dev/null || true
       fi
       break

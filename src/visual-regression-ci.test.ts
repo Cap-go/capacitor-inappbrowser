@@ -549,16 +549,19 @@ esac
   }
 
   for (const mode of ['0', 'timeout'] as const) {
-    it(`does not invoke python3 or perl for bootstatus ${mode}`, () => {
+    it(`does not invoke python3, perl, or ps for bootstatus ${mode}`, () => {
       withInstallerCase(
         {
           deadline: mode === 'timeout' ? 1 : 75,
           env: { BOOTSTATUS: mode },
           setup: ({ stubBinDir }) => {
-            writeFileSync(path.join(stubBinDir, 'python3'), '#!/bin/sh\ntouch called-interpreter\nexit 99\n', {
+            writeFileSync(path.join(stubBinDir, 'python3'), '#!/bin/sh\ntouch called-external\nexit 99\n', {
               mode: 0o755,
             });
-            writeFileSync(path.join(stubBinDir, 'perl'), '#!/bin/sh\ntouch called-interpreter\nexit 99\n', {
+            writeFileSync(path.join(stubBinDir, 'perl'), '#!/bin/sh\ntouch called-external\nexit 99\n', {
+              mode: 0o755,
+            });
+            writeFileSync(path.join(stubBinDir, 'ps'), '#!/bin/sh\ntouch called-external\nsleep 5\nexit 99\n', {
               mode: 0o755,
             });
             writeBootstatusStub(stubBinDir);
@@ -566,7 +569,7 @@ esac
         },
         ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
           expectBootstatusOutcome(result, workspaceDir, installerTmpDir, mode, 0, elapsedMs);
-          expect(existsSync(path.join(workspaceDir, 'called-interpreter'))).toBe(false);
+          expect(existsSync(path.join(workspaceDir, 'called-external'))).toBe(false);
         },
       );
     });
@@ -593,10 +596,34 @@ esac
     });
   }
 
-  it('handles simctl bootstatus timeout under a comma decimal locale', () => {
+  const findCommaEpochBash = () => {
+    for (const candidate of [
+      process.env.BASH,
+      '/opt/homebrew/bin/bash',
+      '/usr/local/bin/bash',
+      '/usr/bin/bash',
+      '/bin/bash',
+    ]) {
+      if (!candidate || !existsSync(candidate)) {
+        continue;
+      }
+      const probe = spawnSync(candidate, ['-c', 'printf "%s" "${EPOCHREALTIME:-}"'], {
+        env: { ...process.env, LC_ALL: 'fr_FR.UTF-8' },
+        encoding: 'utf8',
+      });
+      if (probe.status === 0 && probe.stdout.includes(',')) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+  const commaEpochBash = findCommaEpochBash();
+
+  it.skipIf(!commaEpochBash)('handles simctl bootstatus timeout under a comma decimal locale', () => {
     withInstallerCase(
       {
         deadline: 1,
+        bashBin: commaEpochBash ?? undefined,
         env: { BOOTSTATUS: 'timeout', LC_ALL: 'fr_FR.UTF-8' },
         setup: ({ stubBinDir }) => {
           writeBootstatusStub(stubBinDir);
