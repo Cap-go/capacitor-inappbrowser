@@ -62,48 +62,175 @@ else
   bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
   log_phase "simctl boot"
 fi
-# Check python3 first so that its own startup failure is not reported as a bootstatus failure.
-python3 -c 'import subprocess' || {
-  status=$?
-  echo "python3 failed to start with status $status; cannot wait for the simulator" >&2
-  exit "$status"
+bootstatus_log=""
+bootstatus_poll_dir=""
+bootstatus_pid=""
+cleanup_bootstatus() {
+  if [ -n "${bootstatus_pid:-}" ] && kill -0 "$bootstatus_pid" 2>/dev/null; then
+    kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
+    kill -KILL "$bootstatus_pid" 2>/dev/null || true
+  fi
+  exec 3>&- 4>&- 2>/dev/null || true
+  if [ -n "${bootstatus_log:-}" ]; then
+    rm -f "$bootstatus_log" || true
+  fi
+  if [ -n "${bootstatus_poll_dir:-}" ]; then
+    rm -rf "$bootstatus_poll_dir" || true
+  fi
 }
-# Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
-bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")"
-trap 'rm -f "$bootstatus_log" || true' EXIT
+trap cleanup_bootstatus EXIT
+
 fail_bootstatus() {
   echo "$1" >&2
-  tail -n 10 "$bootstatus_log" >&2 || true
+  if [ -n "${bootstatus_log:-}" ] && [ -r "$bootstatus_log" ]; then
+    tail -n 10 "$bootstatus_log" >&2 || true
+  fi
   exit "$2"
 }
-# Track the deadline separately because bootstatus can itself exit 142. The helper prints the
-# outcome and exits 0, so a nonzero exit is always a failure of the helper itself.
-bootstatus_result="$(python3 -c '
-import subprocess
-import sys
 
-timeout = int(sys.argv[2])
-with open(sys.argv[1], "w") as log:
-    try:
-        result = subprocess.run(sys.argv[3:], stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        print(f"Simulator bootstatus capped at {timeout}s; continuing for Maestro.")
-    else:
-        code = result.returncode
-        print(code if code >= 0 else 128 - code)
-' "$bootstatus_log" 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b)" || {
-  status=$?
-  fail_bootstatus "bootstatus wait helper failed with status $status" "$status"
+now_ms() {
+  local t="${EPOCHREALTIME/,/.}"
+  local sec="${t%.*}"
+  local frac="${t#*.}"
+  if [ "$frac" = "$t" ]; then
+    frac="000"
+  else
+    frac="${frac}000"
+  fi
+  now_ms_out="${sec}${frac:0:3}"
 }
-# Accept only the exact outcomes, so that no other output can reach exit as a status.
-case "$bootstatus_result" in
-  0) ;;
-  "Simulator bootstatus capped at "*"s; continuing for Maestro.") echo "$bootstatus_result" ;;
-  [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5])
-    fail_bootstatus "simctl bootstatus failed with status $bootstatus_result" "$bootstatus_result"
-    ;;
-  *) fail_bootstatus "bootstatus wait helper failed with unexpected output: $bootstatus_result" 1 ;;
-esac
+
+run_bootstatus_with_deadline() {
+  local timeout="$1"
+  local status=0
+  shift
+  case "$timeout" in
+    [1-9] | [1-9][0-9]*) ;;
+    *)
+      echo "bootstatus wait setup failed: invalid timeout '$timeout'" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$#" -eq 0 ]; then
+    echo "bootstatus wait setup failed: missing command" >&2
+    exit 1
+  fi
+
+  local resolved_cmd=""
+  resolved_cmd="$(command -v "$1" 2>/dev/null || true)"
+  if [ -z "$resolved_cmd" ] || [ -d "$resolved_cmd" ] || [ ! -x "$resolved_cmd" ]; then
+    echo "bootstatus wait setup failed: command '$1' is not executable" >&2
+    exit 127
+  fi
+
+  # Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
+  bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")" || {
+    status=$?
+    echo "bootstatus wait setup failed: could not create log file (status $status)" >&2
+    exit "$status"
+  }
+  if ! exec 3>"$bootstatus_log"; then
+    echo "bootstatus wait setup failed: could not open log file '$bootstatus_log'" >&2
+    exit 1
+  fi
+
+  # Use a private FIFO opened read-write so `read -t` sleeps in-process without external sleep
+  # forks and cannot hit EOF prematurely.
+  bootstatus_poll_dir="$(mktemp -d "${TMPDIR:-/tmp}/maestro-ios-poll.XXXXXX")" || {
+    status=$?
+    exec 3>&-
+    echo "bootstatus wait setup failed: could not create poll directory (status $status)" >&2
+    exit "$status"
+  }
+  local poll_fifo="${bootstatus_poll_dir}/wait"
+  if ! mkfifo "$poll_fifo"; then
+    exec 3>&-
+    echo "bootstatus wait setup failed: could not create poll fifo" >&2
+    exit 1
+  fi
+  if ! exec 4<>"$poll_fifo"; then
+    exec 3>&-
+    echo "bootstatus wait setup failed: could not open poll fifo" >&2
+    exit 1
+  fi
+
+  local use_ms=0
+  local poll_interval=1
+  local deadline_ms=0
+  local deadline_s=0
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    use_ms=1
+    poll_interval="0.1"
+    now_ms
+    deadline_ms=$((now_ms_out + timeout * 1000))
+  else
+    deadline_s=$((SECONDS + timeout))
+  fi
+
+  # Run bootstatus directly as a child in its own process group without launching python3 or perl.
+  # Starting an external interpreter after simctl boot stalled on CI runners before the timer began.
+  local had_monitor=0
+  case "$-" in
+    *m*) had_monitor=1 ;;
+    *) set -m ;;
+  esac
+  "$@" </dev/null >&3 2>&1 3>&- 4>&- &
+  bootstatus_pid=$!
+  if [ "$had_monitor" -eq 0 ]; then
+    set +m
+  fi
+  exec 3>&-
+
+  local capped=0
+  local slept=0
+  local expired=0
+  local bootstatus_state=""
+  while kill -0 "$bootstatus_pid" 2>/dev/null; do
+    expired=0
+    if [ "$use_ms" -eq 1 ]; then
+      now_ms
+      if [ "$now_ms_out" -ge "$deadline_ms" ]; then
+        expired=1
+      fi
+    elif [ "$slept" -eq 1 ] && [ "$SECONDS" -ge "$deadline_s" ]; then
+      expired=1
+    fi
+    if [ "$expired" -eq 1 ]; then
+      if kill -0 "$bootstatus_pid" 2>/dev/null; then
+        bootstatus_state=""
+        if bootstatus_state="$(ps -o stat= -p "$bootstatus_pid" 2>/dev/null)"; then
+          bootstatus_state="${bootstatus_state#"${bootstatus_state%%[![:space:]]*}"}"
+          case "$bootstatus_state" in
+            "" | Z*) ;;
+            *) capped=1 ;;
+          esac
+        else
+          capped=1
+        fi
+        kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
+        kill -KILL "$bootstatus_pid" 2>/dev/null || true
+      fi
+      break
+    fi
+    LC_ALL=C read -r -t "$poll_interval" _ <&4 || true
+    slept=1
+  done
+
+  exec 4>&-
+
+  local bootstatus_status=0
+  wait "$bootstatus_pid" 2>/dev/null || bootstatus_status=$?
+  bootstatus_pid=""
+
+  # Only a process killed by our deadline SIGKILL (status 137) counts as a cap.
+  if [ "$capped" -eq 1 ] && [ "$bootstatus_status" -eq 137 ]; then
+    echo "Simulator bootstatus capped at ${timeout}s; continuing for Maestro."
+  elif [ "$bootstatus_status" -ne 0 ]; then
+    fail_bootstatus "simctl bootstatus failed with status $bootstatus_status" "$bootstatus_status"
+  fi
+}
+
+run_bootstatus_with_deadline 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b
 # bootstatus prints one block of lines per second; keep the first and last non-empty lines.
 grep -v '^[[:space:]]*$' "$bootstatus_log" | sed -n '1p;$p' || true
 log_phase "simctl bootstatus"
