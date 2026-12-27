@@ -66,6 +66,8 @@ bootstatus_log=""
 bootstatus_poll_dir=""
 bootstatus_pid=""
 cleanup_bootstatus() {
+  # Bash 3.2 read -t can leave a pending SIGALRM when SIGTERM triggers EXIT.
+  trap '' ALRM
   if [ -n "${bootstatus_pid:-}" ] && kill -0 "$bootstatus_pid" 2>/dev/null; then
     kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
     kill -KILL "$bootstatus_pid" 2>/dev/null || true
@@ -105,8 +107,7 @@ run_bootstatus_with_deadline() {
   local status=0
   shift
   case "$timeout" in
-    [1-9] | [1-9][0-9]*) ;;
-    *)
+    "" | 0* | *[!0-9]*)
       echo "bootstatus wait setup failed: invalid timeout '$timeout'" >&2
       exit 1
       ;;

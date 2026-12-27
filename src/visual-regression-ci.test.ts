@@ -337,18 +337,40 @@ describe('iOS Maestro installer', () => {
     return spawnSync(bashBin, ['scripts/install.sh', 'App.app'], { cwd: workspaceDir, env, encoding: 'utf8' });
   };
 
-  // Check PID termination without /bin/ps, which may be unavailable in restricted sandboxes.
+  const isPidTerminated = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+    // On Linux containers whose PID 1 does not promptly reap orphans, killed descendants can stay in state Z.
+    const procStatPath = `/proc/${pid}/stat`;
+    if (existsSync(procStatPath)) {
+      try {
+        const stat = readFileSync(procStatPath, 'utf8');
+        const stateStart = stat.lastIndexOf(')') + 2;
+        const state = stat[stateStart];
+        return state === 'Z' || state === 'X';
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ENOENT';
+      }
+    }
+    const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+    if (ps.status === 0) {
+      return /^(Z.*)?$/.test(ps.stdout.trim());
+    }
+    return false;
+  };
+
   const waitForPidExit = (pid: number, timeoutMs = 1000) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      try {
-        process.kill(pid, 0);
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === 'ESRCH';
+      if (isPidTerminated(pid)) {
+        return true;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
-    return false;
+    return isPidTerminated(pid);
   };
 
   const installerScript = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
@@ -357,6 +379,7 @@ describe('iOS Maestro installer', () => {
     options: {
       deadline?: number;
       launchedCmd?: string;
+      scriptTransform?: (script: string) => string;
       bashBin?: string;
       env?: Record<string, string>;
       setup?: (ctx: { workspaceDir: string; stubBinDir: string }) => void;
@@ -365,6 +388,7 @@ describe('iOS Maestro installer', () => {
       result: ReturnType<typeof spawnSync<string>>;
       workspaceDir: string;
       installerTmpDir: string;
+      elapsedMs: number;
     }) => void,
   ) => {
     const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
@@ -374,14 +398,19 @@ describe('iOS Maestro installer', () => {
       const installerTmpDir = path.join(workspaceDir, 'tmp');
       mkdirSync(installerTmpDir);
       options.setup?.({ workspaceDir, stubBinDir });
-      const launched = '75 xcrun simctl bootstatus';
-      expect(installerScript).toContain(launched);
-      const deadline = options.deadline ?? 75;
-      const replacement = `${deadline} ${options.launchedCmd ?? 'xcrun simctl bootstatus'}`;
+      let installer = installerScript;
+      if (options.scriptTransform) {
+        installer = options.scriptTransform(installer);
+      } else {
+        const launched = '75 xcrun simctl bootstatus';
+        expect(installer).toContain(launched);
+        const deadline = options.deadline ?? 75;
+        const replacement = `${deadline} ${options.launchedCmd ?? 'xcrun simctl bootstatus'}`;
+        installer = installer.replace(launched, replacement);
+      }
       // Keep the installer's CI logs inside this test's workspace.
-      const installer = installerScript
-        .replace(launched, replacement)
-        .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+      installer = installer.replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+      const startedAt = Date.now();
       const result = runInstaller(
         installer,
         workspaceDir,
@@ -394,18 +423,26 @@ describe('iOS Maestro installer', () => {
         },
         options.bashBin,
       );
-      verify({ result, workspaceDir, installerTmpDir });
+      const elapsedMs = Date.now() - startedAt;
+      verify({ result, workspaceDir, installerTmpDir, elapsedMs });
     } finally {
       rmSync(workspaceDir, { recursive: true, force: true });
     }
   };
 
-  const writeBootstatusStub = (stubBinDir: string, options: { stallInstaller?: boolean } = {}) => {
+  const writeBootstatusStub = (
+    stubBinDir: string,
+    options: { stallInstaller?: boolean; termInstaller?: boolean } = {},
+  ) => {
     const stallSnippet = options.stallInstaller
       ? `
     # Stop the installer past the 1s deadline while bootstatus exits before the deadline.
     sh -c 'sleep 0.05; kill -STOP "$1" 2>/dev/null || true; sleep 1.3; kill -CONT "$1" 2>/dev/null || true' _ "$PPID" </dev/null >/dev/null 2>&1 &
     sleep 0.2`
+      : '';
+    const termSnippet = options.termInstaller
+      ? `
+      sh -c 'sleep 0.2; kill -TERM "$1" 2>/dev/null || true' _ "$PPID" </dev/null >/dev/null 2>&1 &`
       : '';
     writeFileSync(
       path.join(stubBinDir, 'xcrun'),
@@ -423,7 +460,7 @@ case "$2" in
     if [ "$BOOTSTATUS" = timeout ]; then
       echo $$ > bootstatus.pid
       sleep 5 3>&- 4>&- >/dev/null 2>&1 &
-      echo $! > descendant.pid
+      echo $! > descendant.pid${termSnippet}
       exec sleep 5
     fi
     if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
@@ -436,15 +473,17 @@ esac
     );
   };
 
-  const expectTimeoutEvidence = (workspaceDir: string) => {
-    const started = statSync(path.join(workspaceDir, 'bootstatus.pid')).mtimeMs;
-    const elapsed = statSync(path.join(workspaceDir, 'installed')).mtimeMs - started;
-    expect(elapsed).toBeGreaterThanOrEqual(900);
-    expect(elapsed).toBeLessThan(3500);
+  const expectProcessesExited = (workspaceDir: string) => {
     for (const file of ['bootstatus.pid', 'descendant.pid']) {
       const pid = Number(readFileSync(path.join(workspaceDir, file), 'utf8').trim());
       expect(waitForPidExit(pid)).toBe(true);
     }
+  };
+
+  const expectTimeoutEvidence = (workspaceDir: string, elapsedMs: number) => {
+    expect(elapsedMs).toBeGreaterThanOrEqual(900);
+    expect(elapsedMs).toBeLessThan(3500);
+    expectProcessesExited(workspaceDir);
   };
 
   const expectBootstatusOutcome = (
@@ -453,6 +492,7 @@ esac
     installerTmpDir: string,
     bootstatus: string,
     expectedStatus: number,
+    elapsedMs: number,
   ) => {
     expect(result.status).toBe(expectedStatus);
     expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
@@ -462,7 +502,7 @@ esac
     expect(result.stderr).not.toContain('Killed');
     expect(readdirSync(installerTmpDir)).toEqual([]);
     if (bootstatus === 'timeout') {
-      expectTimeoutEvidence(workspaceDir);
+      expectTimeoutEvidence(workspaceDir, elapsedMs);
     }
     if (expectedStatus === 0) {
       // The success summary prints the first and last lines of the log.
@@ -500,8 +540,8 @@ esac
             symlinkSync(symlinkTarget, path.join(workspaceDir, 'maestro-ios-bootstatus.log'));
           },
         },
-        ({ result, workspaceDir, installerTmpDir }) => {
-          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus);
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus, elapsedMs);
           expect(readFileSync(symlinkTarget, 'utf8')).toBe('untouched');
         },
       );
@@ -524,8 +564,8 @@ esac
             writeBootstatusStub(stubBinDir);
           },
         },
-        ({ result, workspaceDir, installerTmpDir }) => {
-          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, mode, 0);
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, mode, 0, elapsedMs);
           expect(existsSync(path.join(workspaceDir, 'called-interpreter'))).toBe(false);
         },
       );
@@ -546,30 +586,69 @@ esac
             writeBootstatusStub(stubBinDir, { stallInstaller: true });
           },
         },
-        ({ result, workspaceDir, installerTmpDir }) => {
-          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus);
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus, elapsedMs);
         },
       );
     });
   }
 
+  it('handles simctl bootstatus timeout under a comma decimal locale', () => {
+    withInstallerCase(
+      {
+        deadline: 1,
+        env: { BOOTSTATUS: 'timeout', LC_ALL: 'fr_FR.UTF-8' },
+        setup: ({ stubBinDir }) => {
+          writeBootstatusStub(stubBinDir);
+        },
+      },
+      ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+        expectBootstatusOutcome(result, workspaceDir, installerTmpDir, 'timeout', 0, elapsedMs);
+      },
+    );
+  });
+
   for (const [failure, expectedStatus] of [
     ['log open', 1],
     ['xcrun launch', 127],
     ['poll fifo', 1],
+    ['poll dir', 1],
+    ['invalid timeout', 1],
+    ['zero timeout', 1],
+    ['missing command', 1],
   ] as const) {
     it(`reports a wait setup ${failure} failure without blaming bootstatus`, () => {
+      const scriptTransform =
+        failure === 'invalid timeout'
+          ? (script: string) => script.replace('75 xcrun simctl bootstatus', '10s xcrun simctl bootstatus')
+          : failure === 'zero timeout'
+            ? (script: string) => script.replace('75 xcrun simctl bootstatus', '0 xcrun simctl bootstatus')
+            : failure === 'missing command'
+              ? (script: string) =>
+                  script.replace(
+                    'run_bootstatus_with_deadline 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b',
+                    'run_bootstatus_with_deadline 75',
+                  )
+              : undefined;
       withInstallerCase(
         {
           // A path without a fallback in PATH keeps the real xcrun out of this test.
           launchedCmd: failure === 'xcrun launch' ? './missing-xcrun simctl bootstatus' : 'xcrun simctl bootstatus',
+          scriptTransform,
           setup: ({ stubBinDir }) => {
             writeFileSync(path.join(stubBinDir, 'xcrun'), '#!/bin/sh\ntouch "called-$2"\n', { mode: 0o755 });
             if (failure === 'log open') {
               // Only the bootstatus log uses a template; the boot helper calls mktemp without arguments.
               writeFileSync(
                 path.join(stubBinDir, 'mktemp'),
-                '#!/bin/sh\n[ "$#" -gt 0 ] || exec /usr/bin/mktemp\necho ./missing-dir/bootstatus.log\n',
+                '#!/bin/sh\n[ "$#" -gt 0 ] || exec env PATH=/usr/bin:/bin mktemp\necho ./missing-dir/bootstatus.log\n',
+                { mode: 0o755 },
+              );
+            }
+            if (failure === 'poll dir') {
+              writeFileSync(
+                path.join(stubBinDir, 'mktemp'),
+                '#!/bin/sh\nif [ "${1:-}" = -d ]; then exit 1; fi\nexec env PATH=/usr/bin:/bin mktemp "$@"\n',
                 { mode: 0o755 },
               );
             }
@@ -591,23 +670,44 @@ esac
     });
   }
 
+  for (const bashBin of existsSync('/bin/bash') ? (['bash', '/bin/bash'] as const) : (['bash'] as const)) {
+    it(`cleans up temp files and descendants on SIGTERM with ${bashBin}`, () => {
+      withInstallerCase(
+        {
+          bashBin,
+          env: { BOOTSTATUS: 'timeout' },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir, { termInstaller: true });
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          expect(result.status === 143 || result.signal === 'SIGTERM').toBe(true);
+          expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(false);
+          expect(readdirSync(installerTmpDir)).toEqual([]);
+          expectProcessesExited(workspaceDir);
+        },
+      );
+    });
+  }
+
   if (existsSync('/bin/bash')) {
-    for (const [bootstatus, expectedStatus] of [
-      ['timeout', 0],
-      ['23', 23],
+    for (const [bootstatus, expectedStatus, stallInstaller] of [
+      ['timeout', 0, false],
+      ['23', 23, false],
+      ['23', 23, true],
     ] as const) {
-      it(`handles simctl bootstatus ${bootstatus} with /bin/bash`, () => {
+      it(`handles simctl bootstatus ${bootstatus}${stallInstaller ? ' with stalled installer' : ''} with /bin/bash`, () => {
         withInstallerCase(
           {
-            deadline: bootstatus === 'timeout' ? 1 : 75,
+            deadline: bootstatus === 'timeout' || stallInstaller ? 1 : 75,
             bashBin: '/bin/bash',
             env: { BOOTSTATUS: bootstatus },
             setup: ({ stubBinDir }) => {
-              writeBootstatusStub(stubBinDir);
+              writeBootstatusStub(stubBinDir, { stallInstaller });
             },
           },
-          ({ result, workspaceDir, installerTmpDir }) => {
-            expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus);
+          ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+            expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus, elapsedMs);
           },
         );
       });
