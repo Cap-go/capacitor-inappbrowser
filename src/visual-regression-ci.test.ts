@@ -351,23 +351,65 @@ describe('iOS Maestro installer', () => {
     return false;
   };
 
-  for (const [bootstatus, expectedStatus] of [
-    ['timeout', 0],
-    ['23', 23],
-    ['142', 142],
-    ['SIGALRM', 142],
-    ['137', 137],
-    ['SIGKILL', 137],
-    ['0', 0],
-  ] as const) {
-    it(`handles simctl bootstatus ${bootstatus}`, () => {
-      const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
-      try {
-        mkdirSync(path.join(workspaceDir, 'App.app'));
-        writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-        writeFileSync(
-          path.join(stubBinDir, 'xcrun'),
-          `#!/bin/sh
+  const installerScript = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
+
+  const withInstallerCase = (
+    options: {
+      deadline?: number;
+      launchedCmd?: string;
+      bashBin?: string;
+      env?: Record<string, string>;
+      setup?: (ctx: { workspaceDir: string; stubBinDir: string }) => void;
+    },
+    verify: (ctx: {
+      result: ReturnType<typeof spawnSync<string>>;
+      workspaceDir: string;
+      installerTmpDir: string;
+    }) => void,
+  ) => {
+    const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
+    try {
+      mkdirSync(path.join(workspaceDir, 'App.app'));
+      writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      const installerTmpDir = path.join(workspaceDir, 'tmp');
+      mkdirSync(installerTmpDir);
+      options.setup?.({ workspaceDir, stubBinDir });
+      const launched = '75 xcrun simctl bootstatus';
+      expect(installerScript).toContain(launched);
+      const deadline = options.deadline ?? 75;
+      const replacement = `${deadline} ${options.launchedCmd ?? 'xcrun simctl bootstatus'}`;
+      // Keep the installer's CI logs inside this test's workspace.
+      const installer = installerScript
+        .replace(launched, replacement)
+        .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
+      const result = runInstaller(
+        installer,
+        workspaceDir,
+        {
+          HOME: emptyHome,
+          PATH: `${stubBinDir}:/usr/bin:/bin`,
+          IOS_SIMULATOR_UDID: 'stub',
+          TMPDIR: installerTmpDir,
+          ...options.env,
+        },
+        options.bashBin,
+      );
+      verify({ result, workspaceDir, installerTmpDir });
+    } finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  };
+
+  const writeBootstatusStub = (stubBinDir: string, options: { stallInstaller?: boolean } = {}) => {
+    const stallSnippet = options.stallInstaller
+      ? `
+    # Stop the installer past the 1s deadline while bootstatus exits before the deadline.
+    sh -c 'sleep 0.05; kill -STOP "$1" 2>/dev/null || true; sleep 1.3; kill -CONT "$1" 2>/dev/null || true' _ "$PPID" </dev/null >/dev/null 2>&1 &
+    sleep 0.2`
+      : '';
+    writeFileSync(
+      path.join(stubBinDir, 'xcrun'),
+      `#!/bin/sh
 case "$2" in
   bootstatus)
     for line in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -377,7 +419,7 @@ case "$2" in
       else
         echo "$message"
       fi
-    done
+    done${stallSnippet}
     if [ "$BOOTSTATUS" = timeout ]; then
       echo $$ > bootstatus.pid
       sleep 5 3>&- 4>&- >/dev/null 2>&1 &
@@ -390,110 +432,103 @@ case "$2" in
   install) touch installed ;;
 esac
 `,
-          { mode: 0o755 },
-        );
-        // A symlink planted at the old fixed log path must not be followed.
-        const symlinkTarget = path.join(workspaceDir, 'symlink-target');
-        writeFileSync(symlinkTarget, 'untouched');
-        symlinkSync(symlinkTarget, path.join(workspaceDir, 'maestro-ios-bootstatus.log'));
-        const installerTmpDir = path.join(workspaceDir, 'tmp');
-        mkdirSync(installerTmpDir);
-        // Keep the installer's CI logs inside this test's workspace.
-        const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-        // Shorten the real 75s deadline only for the timeout case so it must interrupt the
-        // five-second bootstatus stub without risking false timeouts in the other cases.
-        const deadline = bootstatus === 'timeout' ? 1 : 75;
-        const installer = script
-          .replace('75 xcrun simctl bootstatus', `${deadline} xcrun simctl bootstatus`)
-          .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
-        const result = runInstaller(installer, workspaceDir, {
-          HOME: emptyHome,
-          PATH: `${stubBinDir}:/usr/bin:/bin`,
-          IOS_SIMULATOR_UDID: 'stub',
-          BOOTSTATUS: bootstatus,
-          TMPDIR: installerTmpDir,
-        });
-        expect(result.status).toBe(expectedStatus);
-        expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
-        expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
-        expect(result.stdout.includes('capped at')).toBe(bootstatus === 'timeout');
-        expect(result.stderr).not.toContain('Broken pipe');
-        expect(result.stderr).not.toContain('Killed');
-        expect(readFileSync(symlinkTarget, 'utf8')).toBe('untouched');
-        expect(readdirSync(installerTmpDir)).toEqual([]);
-        if (bootstatus === 'timeout') {
-          const started = statSync(path.join(workspaceDir, 'bootstatus.pid')).mtimeMs;
-          const elapsed = statSync(path.join(workspaceDir, 'installed')).mtimeMs - started;
-          expect(elapsed).toBeGreaterThanOrEqual(900);
-          expect(elapsed).toBeLessThan(3500);
-          for (const file of ['bootstatus.pid', 'descendant.pid']) {
-            const pid = Number(readFileSync(path.join(workspaceDir, file), 'utf8').trim());
-            expect(waitForPidExit(pid)).toBe(true);
-          }
-        }
-        if (expectedStatus === 0) {
-          // The success summary prints the first and last lines of the log.
-          expect(result.stdout).toContain(`bootstatus ${bootstatus} line 1\nbootstatus ${bootstatus} line 12\n`);
-        }
-        if (expectedStatus !== 0) {
-          expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
-          const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');
-          expect(result.stderr).toContain(logTail);
-          expect(result.stderr).not.toContain(`bootstatus ${bootstatus} line 2\n`);
-        }
-      } finally {
-        rmSync(workspaceDir, { recursive: true, force: true });
-      }
+      { mode: 0o755 },
+    );
+  };
+
+  const expectTimeoutEvidence = (workspaceDir: string) => {
+    const started = statSync(path.join(workspaceDir, 'bootstatus.pid')).mtimeMs;
+    const elapsed = statSync(path.join(workspaceDir, 'installed')).mtimeMs - started;
+    expect(elapsed).toBeGreaterThanOrEqual(900);
+    expect(elapsed).toBeLessThan(3500);
+    for (const file of ['bootstatus.pid', 'descendant.pid']) {
+      const pid = Number(readFileSync(path.join(workspaceDir, file), 'utf8').trim());
+      expect(waitForPidExit(pid)).toBe(true);
+    }
+  };
+
+  const expectBootstatusOutcome = (
+    result: ReturnType<typeof spawnSync<string>>,
+    workspaceDir: string,
+    installerTmpDir: string,
+    bootstatus: string,
+    expectedStatus: number,
+  ) => {
+    expect(result.status).toBe(expectedStatus);
+    expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
+    expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
+    expect(result.stdout.includes('capped at')).toBe(bootstatus === 'timeout');
+    expect(result.stderr).not.toContain('Broken pipe');
+    expect(result.stderr).not.toContain('Killed');
+    expect(readdirSync(installerTmpDir)).toEqual([]);
+    if (bootstatus === 'timeout') {
+      expectTimeoutEvidence(workspaceDir);
+    }
+    if (expectedStatus === 0) {
+      // The success summary prints the first and last lines of the log.
+      expect(result.stdout).toContain(`bootstatus ${bootstatus} line 1\nbootstatus ${bootstatus} line 12\n`);
+    } else {
+      expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
+      const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');
+      expect(result.stderr).toContain(logTail);
+      expect(result.stderr).not.toContain(`bootstatus ${bootstatus} line 2\n`);
+    }
+  };
+
+  for (const [bootstatus, expectedStatus] of [
+    ['timeout', 0],
+    ['23', 23],
+    ['142', 142],
+    ['SIGALRM', 142],
+    ['137', 137],
+    ['SIGKILL', 137],
+    ['0', 0],
+  ] as const) {
+    it(`handles simctl bootstatus ${bootstatus}`, () => {
+      let symlinkTarget = '';
+      withInstallerCase(
+        {
+          // Shorten the real 75s deadline only for the timeout case so it must interrupt the
+          // five-second bootstatus stub without risking false timeouts in the other cases.
+          deadline: bootstatus === 'timeout' ? 1 : 75,
+          env: { BOOTSTATUS: bootstatus },
+          setup: ({ workspaceDir, stubBinDir }) => {
+            writeBootstatusStub(stubBinDir);
+            // A symlink planted at the old fixed log path must not be followed.
+            symlinkTarget = path.join(workspaceDir, 'symlink-target');
+            writeFileSync(symlinkTarget, 'untouched');
+            symlinkSync(symlinkTarget, path.join(workspaceDir, 'maestro-ios-bootstatus.log'));
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus);
+          expect(readFileSync(symlinkTarget, 'utf8')).toBe('untouched');
+        },
+      );
     });
   }
 
   for (const mode of ['0', 'timeout'] as const) {
     it(`does not invoke python3 or perl for bootstatus ${mode}`, () => {
-      const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
-      try {
-        mkdirSync(path.join(workspaceDir, 'App.app'));
-        writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-        writeFileSync(path.join(stubBinDir, 'python3'), '#!/bin/sh\ntouch called-interpreter\nexit 99\n', {
-          mode: 0o755,
-        });
-        writeFileSync(path.join(stubBinDir, 'perl'), '#!/bin/sh\ntouch called-interpreter\nexit 99\n', {
-          mode: 0o755,
-        });
-        writeFileSync(
-          path.join(stubBinDir, 'xcrun'),
-          `#!/bin/sh
-case "$2" in
-  bootstatus)
-    echo "bootstatus line 1"
-    if [ "$BOOTSTATUS" = timeout ]; then exec sleep 5; fi
-    exit 0 ;;
-  install) touch installed ;;
-esac
-`,
-          { mode: 0o755 },
-        );
-        const installerTmpDir = path.join(workspaceDir, 'tmp');
-        mkdirSync(installerTmpDir);
-        const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-        const deadline = mode === 'timeout' ? 1 : 75;
-        const installer = script
-          .replace('75 xcrun simctl bootstatus', `${deadline} xcrun simctl bootstatus`)
-          .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
-        const result = runInstaller(installer, workspaceDir, {
-          HOME: emptyHome,
-          PATH: `${stubBinDir}:/usr/bin:/bin`,
-          IOS_SIMULATOR_UDID: 'stub',
-          BOOTSTATUS: mode,
-          TMPDIR: installerTmpDir,
-        });
-        expect(result.status).toBe(0);
-        expect(existsSync(path.join(workspaceDir, 'called-interpreter'))).toBe(false);
-        expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(true);
-        expect(result.stdout.includes('capped at 1s')).toBe(mode === 'timeout');
-        expect(readdirSync(installerTmpDir)).toEqual([]);
-      } finally {
-        rmSync(workspaceDir, { recursive: true, force: true });
-      }
+      withInstallerCase(
+        {
+          deadline: mode === 'timeout' ? 1 : 75,
+          env: { BOOTSTATUS: mode },
+          setup: ({ stubBinDir }) => {
+            writeFileSync(path.join(stubBinDir, 'python3'), '#!/bin/sh\ntouch called-interpreter\nexit 99\n', {
+              mode: 0o755,
+            });
+            writeFileSync(path.join(stubBinDir, 'perl'), '#!/bin/sh\ntouch called-interpreter\nexit 99\n', {
+              mode: 0o755,
+            });
+            writeBootstatusStub(stubBinDir);
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, mode, 0);
+          expect(existsSync(path.join(workspaceDir, 'called-interpreter'))).toBe(false);
+        },
+      );
     });
   }
 
@@ -503,52 +538,18 @@ esac
     ['SIGKILL', 137],
   ] as const) {
     it(`does not swallow bootstatus ${bootstatus} when the installer stalls past the deadline`, () => {
-      const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
-      try {
-        mkdirSync(path.join(workspaceDir, 'App.app'));
-        writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-        writeFileSync(
-          path.join(stubBinDir, 'xcrun'),
-          `#!/bin/sh
-case "$2" in
-  bootstatus)
-    for line in 1 2 3 4 5 6 7 8 9 10 11 12; do
-      echo "bootstatus $BOOTSTATUS line $line"
-    done
-    # Stop the installer past the 1s deadline while bootstatus exits before the deadline.
-    sh -c 'sleep 0.05; kill -STOP "$1" 2>/dev/null || true; sleep 1.3; kill -CONT "$1" 2>/dev/null || true' _ "$PPID" </dev/null >/dev/null 2>&1 &
-    sleep 0.2
-    if [ "$BOOTSTATUS" = SIGKILL ]; then kill -KILL $$; fi
-    exit "$BOOTSTATUS" ;;
-  install) touch installed ;;
-esac
-`,
-          { mode: 0o755 },
-        );
-        const installerTmpDir = path.join(workspaceDir, 'tmp');
-        mkdirSync(installerTmpDir);
-        const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-        const installer = script
-          .replace('75 xcrun simctl bootstatus', '1 xcrun simctl bootstatus')
-          .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
-        const result = runInstaller(installer, workspaceDir, {
-          HOME: emptyHome,
-          PATH: `${stubBinDir}:/usr/bin:/bin`,
-          IOS_SIMULATOR_UDID: 'stub',
-          BOOTSTATUS: bootstatus,
-          TMPDIR: installerTmpDir,
-        });
-        expect(result.status).toBe(expectedStatus);
-        expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(false);
-        expect(result.stdout).not.toContain('capped at');
-        expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
-        const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');
-        expect(result.stderr).toContain(logTail);
-        expect(result.stderr).not.toContain(`bootstatus ${bootstatus} line 2\n`);
-        expect(readdirSync(installerTmpDir)).toEqual([]);
-      } finally {
-        rmSync(workspaceDir, { recursive: true, force: true });
-      }
+      withInstallerCase(
+        {
+          deadline: 1,
+          env: { BOOTSTATUS: bootstatus },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir, { stallInstaller: true });
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus);
+        },
+      );
     });
   }
 
@@ -558,47 +559,35 @@ esac
     ['poll fifo', 1],
   ] as const) {
     it(`reports a wait setup ${failure} failure without blaming bootstatus`, () => {
-      const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
-      try {
-        mkdirSync(path.join(workspaceDir, 'App.app'));
-        writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-        writeFileSync(path.join(stubBinDir, 'xcrun'), '#!/bin/sh\ntouch "called-$2"\n', { mode: 0o755 });
-        if (failure === 'log open') {
-          // Only the bootstatus log uses a template; the boot helper calls mktemp without arguments.
-          writeFileSync(
-            path.join(stubBinDir, 'mktemp'),
-            '#!/bin/sh\n[ "$#" -gt 0 ] || exec /usr/bin/mktemp\necho ./missing-dir/bootstatus.log\n',
-            { mode: 0o755 },
-          );
-        }
-        if (failure === 'poll fifo') {
-          writeFileSync(path.join(stubBinDir, 'mkfifo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-        }
-        const installerTmpDir = path.join(workspaceDir, 'tmp');
-        mkdirSync(installerTmpDir);
-        const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-        const launched = '75 xcrun simctl bootstatus';
-        expect(script).toContain(launched);
-        // A path without a fallback in PATH keeps the real xcrun out of this test.
-        const installer = script
-          .replace(launched, failure === 'xcrun launch' ? '75 ./missing-xcrun simctl bootstatus' : launched)
-          .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
-        const result = runInstaller(installer, workspaceDir, {
-          HOME: emptyHome,
-          PATH: `${stubBinDir}:/usr/bin:/bin`,
-          IOS_SIMULATOR_UDID: 'stub',
-          TMPDIR: installerTmpDir,
-        });
-        expect(result.status).toBe(expectedStatus);
-        expect(result.stderr).not.toContain('simctl bootstatus failed');
-        expect(result.stderr).toContain('bootstatus wait setup failed');
-        expect(readdirSync(installerTmpDir)).toEqual([]);
-        expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
-        expect(existsSync(path.join(workspaceDir, 'called-bootstatus'))).toBe(false);
-        expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
-      } finally {
-        rmSync(workspaceDir, { recursive: true, force: true });
-      }
+      withInstallerCase(
+        {
+          // A path without a fallback in PATH keeps the real xcrun out of this test.
+          launchedCmd: failure === 'xcrun launch' ? './missing-xcrun simctl bootstatus' : 'xcrun simctl bootstatus',
+          setup: ({ stubBinDir }) => {
+            writeFileSync(path.join(stubBinDir, 'xcrun'), '#!/bin/sh\ntouch "called-$2"\n', { mode: 0o755 });
+            if (failure === 'log open') {
+              // Only the bootstatus log uses a template; the boot helper calls mktemp without arguments.
+              writeFileSync(
+                path.join(stubBinDir, 'mktemp'),
+                '#!/bin/sh\n[ "$#" -gt 0 ] || exec /usr/bin/mktemp\necho ./missing-dir/bootstatus.log\n',
+                { mode: 0o755 },
+              );
+            }
+            if (failure === 'poll fifo') {
+              writeFileSync(path.join(stubBinDir, 'mkfifo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+            }
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          expect(result.status).toBe(expectedStatus);
+          expect(result.stderr).not.toContain('simctl bootstatus failed');
+          expect(result.stderr).toContain('bootstatus wait setup failed');
+          expect(readdirSync(installerTmpDir)).toEqual([]);
+          expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
+          expect(existsSync(path.join(workspaceDir, 'called-bootstatus'))).toBe(false);
+          expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
+        },
+      );
     });
   }
 
@@ -608,71 +597,19 @@ esac
       ['23', 23],
     ] as const) {
       it(`handles simctl bootstatus ${bootstatus} with /bin/bash`, () => {
-        const { workspaceDir, stubBinDir, emptyHome } = createWorkspace();
-        try {
-          mkdirSync(path.join(workspaceDir, 'App.app'));
-          writeFileSync(path.join(stubBinDir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-          writeFileSync(
-            path.join(stubBinDir, 'xcrun'),
-            `#!/bin/sh
-case "$2" in
-  bootstatus)
-    for line in 1 2 3 4 5 6 7 8 9 10 11 12; do
-      echo "bootstatus $BOOTSTATUS line $line"
-    done
-    if [ "$BOOTSTATUS" = timeout ]; then
-      echo $$ > bootstatus.pid
-      sleep 5 3>&- 4>&- >/dev/null 2>&1 &
-      echo $! > descendant.pid
-      exec sleep 5
-    fi
-    exit "$BOOTSTATUS" ;;
-  install) touch installed ;;
-esac
-`,
-            { mode: 0o755 },
-          );
-          const installerTmpDir = path.join(workspaceDir, 'tmp');
-          mkdirSync(installerTmpDir);
-          const script = readFileSync(path.join(rootDir, 'scripts/install-ios-maestro-example-app-ci.sh'), 'utf8');
-          const deadline = bootstatus === 'timeout' ? 1 : 75;
-          const installer = script
-            .replace('75 xcrun simctl bootstatus', `${deadline} xcrun simctl bootstatus`)
-            .replaceAll('/tmp/maestro-ios-', './maestro-ios-');
-          const result = runInstaller(
-            installer,
-            workspaceDir,
-            {
-              HOME: emptyHome,
-              PATH: `${stubBinDir}:/usr/bin:/bin`,
-              IOS_SIMULATOR_UDID: 'stub',
-              BOOTSTATUS: bootstatus,
-              TMPDIR: installerTmpDir,
+        withInstallerCase(
+          {
+            deadline: bootstatus === 'timeout' ? 1 : 75,
+            bashBin: '/bin/bash',
+            env: { BOOTSTATUS: bootstatus },
+            setup: ({ stubBinDir }) => {
+              writeBootstatusStub(stubBinDir);
             },
-            '/bin/bash',
-          );
-          expect(result.status).toBe(expectedStatus);
-          expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
-          expect(readdirSync(installerTmpDir)).toEqual([]);
-          if (bootstatus === 'timeout') {
-            expect(result.stdout).toContain('capped at 1s');
-            const started = statSync(path.join(workspaceDir, 'bootstatus.pid')).mtimeMs;
-            const elapsed = statSync(path.join(workspaceDir, 'installed')).mtimeMs - started;
-            expect(elapsed).toBeGreaterThanOrEqual(900);
-            expect(elapsed).toBeLessThan(3500);
-            for (const file of ['bootstatus.pid', 'descendant.pid']) {
-              const pid = Number(readFileSync(path.join(workspaceDir, file), 'utf8').trim());
-              expect(waitForPidExit(pid)).toBe(true);
-            }
-          } else {
-            expect(result.stdout).not.toContain('capped at');
-            expect(result.stderr).toContain('simctl bootstatus failed with status 23');
-            const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus 23 line ${i + 3}\n`).join('');
-            expect(result.stderr).toContain(logTail);
-          }
-        } finally {
-          rmSync(workspaceDir, { recursive: true, force: true });
-        }
+          },
+          ({ result, workspaceDir, installerTmpDir }) => {
+            expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus);
+          },
+        );
       });
     }
   }
