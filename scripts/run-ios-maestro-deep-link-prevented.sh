@@ -9,7 +9,7 @@ tmp_root="${TMPDIR:-/tmp}"
 tmp_root="${tmp_root%/}"
 tmp_root="${tmp_root:-/}"
 log_file="$(mktemp "${tmp_root}/maestro-ios-deep-link.XXXXXX")"
-trap 'rm -f "$log_file"' EXIT
+trap 'rm -f "$log_file" || true' EXIT
 
 # Maestro lists Android devices before every run, even with --udid. Without the SDK variables its
 # avdmanager and emulator lookups fail at once instead of starting those tools during an iOS run.

@@ -697,6 +697,22 @@ esac
     }
   });
 
+  it('boots the selected simulator when the early boot step booted another one', () => {
+    const { workspaceDir, env } = setupInstallerWorkspace({
+      xcrun: buildStrictXcrunStub({ before: 'echo "$*" >> simctl-calls' }),
+    });
+    try {
+      const mismatchedEnv = { ...env, MAESTRO_IOS_EARLY_BOOT_UDID: 'other-simulator' };
+      const result = runInstaller(readInstallerScript(), workspaceDir, mismatchedEnv);
+      const simctlCalls = readFileSync(path.join(workspaceDir, 'simctl-calls'), 'utf8').trim().split('\n');
+      expect(simctlCalls).toEqual(['simctl boot stub', 'simctl bootstatus stub -b', 'simctl install stub App.app']);
+      expect(result.stdout).not.toContain('already started');
+      expect(result.status).toBe(0);
+    } finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
   it('writes the bootstatus log to a new private file on every run', () => {
     const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
       xcrun: buildStrictXcrunStub({ bootstatus: '  ls -l "$TMPDIR" | grep bootstatus >> log-files' }),
@@ -852,4 +868,46 @@ exit 0
       rmSync(workspaceDir, { recursive: true, force: true });
     }
   });
+
+  for (const [scriptName, args] of [
+    ['run-maestro-visual-regression.sh', ['ios', 'assert']],
+    ['run-ios-maestro-deep-link-prevented.sh', []],
+  ] as const) {
+    for (const maestroStatus of [0, 7]) {
+      it(`keeps Maestro exit status ${maestroStatus} in ${scriptName} even when cleanup fails`, () => {
+        const { workspaceDir, emptyHome, installerTmpDir, env } = setupInstallerWorkspace({
+          stubs: {
+            rm: `#!/bin/sh
+[ -n "\${FAIL_CLEANUP:-}" ] || exec /bin/rm "$@"
+echo "rm: Directory not empty" >&2
+exit 1
+`,
+          },
+        });
+        try {
+          copyTree([`scripts/${scriptName}`], workspaceDir);
+          writeFileSync(baselinePath(workspaceDir, 'ios'), Buffer.alloc(600, 1));
+          const maestroDir = path.join(emptyHome, '.maestro', 'bin');
+          mkdirSync(maestroDir, { recursive: true });
+          writeFileSync(path.join(maestroDir, 'maestro'), `#!/bin/sh\nexit ${maestroStatus}\n`, { mode: 0o755 });
+          const run = (extraEnv: Record<string, string>) =>
+            spawnSync('sh', [`scripts/${scriptName}`, ...args], {
+              cwd: workspaceDir,
+              env: { ...env, ...extraEnv },
+              encoding: 'utf8',
+            });
+
+          expect(run({}).status).toBe(maestroStatus);
+          expect(readdirSync(installerTmpDir)).toEqual([]);
+
+          const failedCleanup = run({ FAIL_CLEANUP: '1' });
+          expect(failedCleanup.stderr).toContain('rm: Directory not empty');
+          expect(readdirSync(installerTmpDir)).toHaveLength(1);
+          expect(failedCleanup.status).toBe(maestroStatus);
+        } finally {
+          rmSync(workspaceDir, { recursive: true, force: true });
+        }
+      });
+    }
+  }
 });

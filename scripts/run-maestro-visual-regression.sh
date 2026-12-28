@@ -27,7 +27,7 @@ tmp_root="${TMPDIR:-/tmp}"
 tmp_root="${tmp_root%/}"
 tmp_root="${tmp_root:-/}"
 run_tmp_dir="$(mktemp -d "${tmp_root}/maestro-${platform}-visual-regression.XXXXXX")"
-trap 'rm -rf "$run_tmp_dir"' EXIT
+trap 'rm -rf "$run_tmp_dir" || true' EXIT
 log_file="${run_tmp_dir}/maestro.log"
 debug_dir="${run_tmp_dir}/debug"
 
