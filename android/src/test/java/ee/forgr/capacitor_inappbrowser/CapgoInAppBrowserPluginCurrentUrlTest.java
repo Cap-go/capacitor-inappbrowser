@@ -10,11 +10,13 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.appcompat.app.AppCompatActivity;
@@ -1661,6 +1663,101 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void blockedHostOnBlankPopupDoesNotBecomeCookieTargetAfterRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String blockedUrl = "https://blocked.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        popupB.getOptions().setBlockedHosts(Collections.singletonList("blocked.example"));
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        installWebViewClient(popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        show(plugin, "B");
+        WebView popupBWebView = popupB.getManagedWebView();
+        assertTrue(popupBWebView.getWebViewClient().shouldOverrideUrlLoading(popupBWebView, mainFrameRequest(blockedUrl)));
+        assertEquals(parentUrl, currentUrl(plugin));
+
+        plugin.setUrl(setUrlCall("B", blockedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(popupBWebView.getWebViewClient().shouldOverrideUrlLoading(popupBWebView, mainFrameRequest(blockedUrl)));
+        show(plugin, "C");
+
+        exitRenderer(popupB);
+        assertFalse(popupB.hasShownPage());
+        assertEquals(parentUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, blockedUrl);
+    }
+
+    @Test
+    public void pendingSetUrlVisibleInGetUrlDropsAfterOpenerRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String requestedUrl = "https://requested.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        plugin.setUrl(setUrlCall("B", requestedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        ((UrlTrackingWebView) popupB.getManagedWebView()).trackedUrl = requestedUrl;
+        assertEquals(requestedUrl, popupB.getUrl());
+        show(plugin, "A");
+        show(plugin, "C");
+        assertEquals(requestedUrl, currentUrl(plugin));
+
+        exitRenderer(popupB);
+        assertFalse(popupB.hasShownPage());
+        assertEquals(parentUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, requestedUrl);
+    }
+
+    @Test
+    public void backgroundCommittedSetUrlSurvivesOpenerRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String committedUrl = "https://committed.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        installWebViewClient(popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        plugin.setUrl(setUrlCall("B", committedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        WebView popupBWebView = popupB.getManagedWebView();
+        Object shadow = Shadow.extract(popupBWebView);
+        shadow.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadow, committedUrl);
+        ((UrlTrackingWebView) popupBWebView).trackedUrl = committedUrl;
+        popupBWebView.getWebViewClient().doUpdateVisitedHistory(popupBWebView, committedUrl, false);
+
+        exitRenderer(popupB);
+        assertEquals("C", activeWebViewId(plugin));
+        assertEquals(committedUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, committedUrl, parentUrl);
+    }
+
+    @Test
     public void closeActiveWebViewUsesInitialUrlOfReplacementWithLiveAboutBlank() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
@@ -2444,11 +2541,50 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         ((WebViewCallbacks) buildCallbacks.invoke(plugin, id)).urlChangeEvent(url);
     }
 
-    /** Runs the renderer exit callback of the real WebView client, which dismisses the dialog without unregistering it. */
-    private static void exitRenderer(WebViewDialog dialog) throws Exception {
+    private static void installWebViewClient(WebViewDialog dialog) throws Exception {
         Method setWebViewClient = WebViewDialog.class.getDeclaredMethod("setWebViewClient");
         setWebViewClient.setAccessible(true);
         setWebViewClient.invoke(dialog);
+    }
+
+    private static WebResourceRequest mainFrameRequest(String url) {
+        Uri uri = Uri.parse(url);
+        return new WebResourceRequest() {
+            @Override
+            public Uri getUrl() {
+                return uri;
+            }
+
+            @Override
+            public boolean isForMainFrame() {
+                return true;
+            }
+
+            @Override
+            public boolean isRedirect() {
+                return false;
+            }
+
+            @Override
+            public boolean hasGesture() {
+                return false;
+            }
+
+            @Override
+            public String getMethod() {
+                return "GET";
+            }
+
+            @Override
+            public Map<String, String> getRequestHeaders() {
+                return Collections.emptyMap();
+            }
+        };
+    }
+
+    /** Runs the renderer exit callback of the real WebView client, which dismisses the dialog without unregistering it. */
+    private static void exitRenderer(WebViewDialog dialog) throws Exception {
+        installWebViewClient(dialog);
         WebView webView = dialog.getManagedWebView();
         assertTrue(webView.getWebViewClient().onRenderProcessGone(webView, null));
         assertNull(dialog.getManagedWebView());

@@ -11,6 +11,11 @@ public interface WebViewCallbacks {
 
     public void urlChangeEvent(String url);
 
+    /** Notifies listeners about a blocked navigation without marking it as the committed URL. */
+    default void blockedUrlChangeEvent(String url) {
+        urlChangeEvent(url);
+    }
+
     public void closeEvent(String url);
 
     public void hideEvent(String url, JSObject screenshot);

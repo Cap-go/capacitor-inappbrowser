@@ -714,7 +714,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private boolean openWebViewResolved;
     // Written on the main thread, but isDismissed() is also read from plugin calls.
     private volatile boolean isDismissing = false;
-    private boolean hasShownPage = false;
+    private volatile boolean hasShownPage = false;
+    private volatile String lastCommittedUrl = "";
+    private volatile String pendingRequestedUrl = "";
     private AlertDialog backCloseConfirmDialog;
     private PermissionRequest pendingCameraLaunchPermissionRequest;
 
@@ -815,8 +817,26 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return hasShownPage;
     }
 
+    String getLastCommittedUrl() {
+        return lastCommittedUrl;
+    }
+
+    boolean isPendingRequestedUrl(String url) {
+        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
+        return !usable.isEmpty() && usable.equals(pendingRequestedUrl);
+    }
+
     private void recordShownPage(String url) {
         hasShownPage |= !CapgoInAppBrowserPlugin.usableUrl(url).isEmpty();
+    }
+
+    private void recordCommittedUrl(String url) {
+        pendingRequestedUrl = "";
+        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
+        if (!usable.isEmpty()) {
+            hasShownPage = true;
+            lastCommittedUrl = usable;
+        }
     }
 
     private View getBrowserContentView() {
@@ -5747,6 +5767,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         synchronized (bundledAssetLoaderLock) {
             bundledAssetLoader = null;
             _options.setUrl(resolution.url);
+            pendingRequestedUrl = CapgoInAppBrowserPlugin.usableUrl(resolution.url);
             preserveBundledAssetNavigationIntent(resolution.url, resolution.needsAssetLoader);
             if (_webView != null) {
                 int currentIndex = _webView.copyBackForwardList().getCurrentIndex();
@@ -7191,7 +7212,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         if (BlockedHostSupport.shouldBlockHost(url, blockedHosts)) {
                             // Make sure to notify that a URL has changed even when it was blocked
                             if (_options.getCallbacks() != null) {
-                                _options.getCallbacks().urlChangeEvent(url);
+                                _options.getCallbacks().blockedUrlChangeEvent(url);
                             }
                             Log.d("InAppBrowser", "Navigation blocked for URL: " + url);
                             stopReloadGesture();
@@ -7711,7 +7732,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (view == null || _webView == null) {
                         return;
                     }
-                    recordShownPage(url);
+                    recordCommittedUrl(url);
                     applyTrustedBundledFileCrossOriginSettings(url);
                     if (BlockedHostSupport.shouldTrackUrlChangeEvent(url)) {
                         syncBundledAssetLoaderForHistoryUrl(view, url, isReload);
@@ -7970,7 +7991,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (_webView != null) {
             try {
                 isDismissing = true;
-                recordShownPage(getUrl());
+                String dismissingUrl = getUrl();
+                if (!isPendingRequestedUrl(dismissingUrl)) {
+                    recordShownPage(dismissingUrl);
+                }
 
                 // Stop loading first to prevent any ongoing operations
                 _webView.stopLoading();

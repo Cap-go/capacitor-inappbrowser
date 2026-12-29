@@ -178,8 +178,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
-                    updateCurrentUrl(url, webViewId, true);
+                    String usable = usableUrl(url);
+                    if (!usable.isEmpty()) {
+                        updateCurrentUrl(usable, webViewId, true);
+                    }
                 }
+            }
+
+            @Override
+            public void blockedUrlChangeEvent(String url) {
+                notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
             }
 
             @Override
@@ -600,9 +608,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
             boolean suppliedCurrentUrl = openerId.equals(currentUrlWebViewId) && !currentUrl.isEmpty();
             if (opener.isDismissed()) {
-                // Its page is gone. Keep the last URL it reported, but not one that was only requested or read from options.
-                if (suppliedCurrentUrl && currentUrlConfirmed) {
-                    return true;
+                // Its page is gone. Keep the last URL it committed (or reported), never one only requested, blocked, or from options.
+                if (suppliedCurrentUrl) {
+                    String committed = opener.getLastCommittedUrl();
+                    if (!committed.isEmpty()) {
+                        updateCurrentUrl(committed, openerId, true);
+                        return true;
+                    }
+                    if (currentUrlConfirmed) {
+                        return true;
+                    }
                 }
                 if (opener.hasShownPage()) {
                     break;
@@ -636,7 +651,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private static String liveUrl(WebViewDialog dialog) {
-        return usableUrl(dialog.getUrl());
+        String url = usableUrl(dialog.getUrl());
+        if (!url.isEmpty() && dialog.isPendingRequestedUrl(url)) {
+            return dialog.getLastCommittedUrl();
+        }
+        return url;
     }
 
     /** Initial URL of the WebView, or empty if it was dismissed. */
