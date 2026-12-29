@@ -822,8 +822,15 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     boolean isPendingRequestedUrl(String url) {
+        String pending = pendingRequestedUrl;
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
-        return !usable.isEmpty() && usable.equals(pendingRequestedUrl);
+        if (usable.isEmpty() || pending.isEmpty()) {
+            return false;
+        }
+        return (
+            BundledAssetSupport.historyUrlsEquivalent(usable, pending) ||
+            BundledAssetSupport.historyUrlsEquivalent(usable.replace(" ", "%20"), pending.replace(" ", "%20"))
+        );
     }
 
     private void recordShownPage(String url) {
@@ -831,9 +838,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     private void recordCommittedUrl(String url) {
-        pendingRequestedUrl = "";
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
         if (!usable.isEmpty()) {
+            pendingRequestedUrl = "";
             hasShownPage = true;
             lastCommittedUrl = usable;
         }

@@ -578,11 +578,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private boolean syncCurrentUrlFromLiveUrl() {
-        String url = liveUrl(webViewDialog);
+        String url = usableUrl(webViewDialog.getUrl());
         if (url.isEmpty()) {
             return false;
         }
-        updateCurrentUrl(url, activeWebViewId, true);
+        updateCurrentUrl(url, activeWebViewId, !webViewDialog.isPendingRequestedUrl(url));
         return true;
     }
 
