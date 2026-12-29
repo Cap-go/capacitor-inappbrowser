@@ -7,12 +7,13 @@ if [ -z "${IOS_SIMULATOR_UDID:-}" ]; then
   exit 1
 fi
 
-mark="/tmp/maestro-ios-early-boot-${IOS_SIMULATOR_UDID}"
-if [ -f "$mark" ]; then
+if [ "${MAESTRO_IOS_EARLY_BOOT_UDID:-}" = "$IOS_SIMULATOR_UDID" ]; then
   echo "Simulator boot already started for $IOS_SIMULATOR_UDID"
   exit 0
 fi
 
 bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
-: >"$mark"
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "MAESTRO_IOS_EARLY_BOOT_UDID=$IOS_SIMULATOR_UDID" >>"$GITHUB_ENV"
+fi
 echo "Started early simulator boot for $IOS_SIMULATOR_UDID"

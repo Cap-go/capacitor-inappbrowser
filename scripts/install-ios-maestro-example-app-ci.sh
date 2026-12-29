@@ -36,9 +36,27 @@ log_phase() {
   phase_started_at="$now"
 }
 
+tmp_root="${TMPDIR:-/tmp}"
+tmp_root="${tmp_root%/}"
+tmp_root="${tmp_root:-/}"
+
+bootstatus_log=""
+warmup_log="$(mktemp "${tmp_root}/maestro-ios-warmup.XXXXXX")"
+exported_warmup_log=0
+cleanup() {
+  if [ -n "$bootstatus_log" ]; then
+    rm -f "$bootstatus_log" || true
+  fi
+  if [ "$exported_warmup_log" -eq 0 ] && [ -n "$warmup_log" ]; then
+    rm -f "$warmup_log" || true
+  fi
+}
+trap cleanup EXIT
+
 # Warm the Maestro CLI (JVM and jar files) and xcodebuild in the background while the simulator
 # boots. Maestro starts both when it runs, and a cold start of each is slow on a fresh CI VM.
-# This never blocks the script; the timings land in /tmp/maestro-ios-warmup.log.
+# This never blocks the script; the timings land in a private log passed via GITHUB_ENV.
+exec 3>"$warmup_log"
 (
   timed() {
     started="$(date +%s)"
@@ -51,12 +69,12 @@ log_phase() {
     timed "$maestro_bin" --version
   fi
   timed xcodebuild -version
-) >/tmp/maestro-ios-warmup.log 2>&1 &
+) >&3 2>&1 3>&- &
+exec 3>&-
 
 # Boot the simulator. An earlier workflow step may already have called
 # start-ios-maestro-simulator-boot-ci.sh so artifact download can overlap boot.
-early_boot_mark="/tmp/maestro-ios-early-boot-${IOS_SIMULATOR_UDID}"
-if [ -f "$early_boot_mark" ]; then
+if [ "${MAESTRO_IOS_EARLY_BOOT_UDID:-}" = "$IOS_SIMULATOR_UDID" ]; then
   log_phase "simctl boot (already started)"
 else
   bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
@@ -69,11 +87,12 @@ python3 -c 'import subprocess' || {
   exit "$status"
 }
 # Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
-bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")"
-trap 'rm -f "$bootstatus_log" || true' EXIT
+bootstatus_log="$(mktemp "${tmp_root}/maestro-ios-bootstatus.XXXXXX")"
 fail_bootstatus() {
   echo "$1" >&2
-  tail -n 10 "$bootstatus_log" >&2 || true
+  if [ -f "$bootstatus_log" ] && [ -s "$bootstatus_log" ]; then
+    tail -n 10 "$bootstatus_log" >&2 || true
+  fi
   exit "$2"
 }
 # Track the deadline separately because bootstatus can itself exit 142. The helper prints the
@@ -83,14 +102,31 @@ import subprocess
 import sys
 
 timeout = int(sys.argv[2])
-with open(sys.argv[1], "w") as log:
-    try:
-        result = subprocess.run(sys.argv[3:], stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        print(f"Simulator bootstatus capped at {timeout}s; continuing for Maestro.")
-    else:
-        code = result.returncode
-        print(code if code >= 0 else 128 - code)
+opened = False
+try:
+    with open(sys.argv[1], "wb") as log:
+        opened = True
+        try:
+            result = subprocess.run(
+                sys.argv[3:],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"Simulator bootstatus capped at {timeout}s; continuing for Maestro.")
+        else:
+            code = result.returncode
+            print(code if code >= 0 else 128 - code)
+except OSError as exc:
+    if opened:
+        raise
+    print(
+        f"failed to open bootstatus log {sys.argv[1]}: {type(exc).__name__}: {exc}",
+        file=sys.stderr,
+    )
+    print("log-open-failed")
 ' "$bootstatus_log" 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b)" || {
   status=$?
   fail_bootstatus "bootstatus wait helper failed with status $status" "$status"
@@ -99,6 +135,10 @@ with open(sys.argv[1], "w") as log:
 case "$bootstatus_result" in
   0) ;;
   "Simulator bootstatus capped at "*"s; continuing for Maestro.") echo "$bootstatus_result" ;;
+  "log-open-failed")
+    echo "bootstatus wait helper failed to open log" >&2
+    exit 1
+    ;;
   [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5])
     fail_bootstatus "simctl bootstatus failed with status $bootstatus_result" "$bootstatus_result"
     ;;
@@ -117,4 +157,9 @@ log_phase "simctl install"
 if [ "${OPEN_SIMULATOR_APP:-0}" = "1" ]; then
   open -a Simulator --args -CurrentDeviceUDID "$IOS_SIMULATOR_UDID"
   log_phase "open Simulator"
+fi
+
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "MAESTRO_IOS_WARMUP_LOG=$warmup_log" >>"$GITHUB_ENV"
+  exported_warmup_log=1
 fi
