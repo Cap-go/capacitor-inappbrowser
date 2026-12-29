@@ -1821,6 +1821,64 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void canonicalizedPendingUrlFormsDropAfterOpenerRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String requestedUrl = "https://R.example:443/{a}?q=é";
+        String normalizedUrl = "https://r.example/%7Ba%7D?q=%C3%A9";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        plugin.setUrl(setUrlCall("B", requestedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        ((UrlTrackingWebView) popupB.getManagedWebView()).trackedUrl = normalizedUrl;
+        show(plugin, "A");
+        show(plugin, "C");
+        exitRenderer(popupB);
+        assertFalse(popupB.hasShownPage());
+        assertEquals(parentUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, normalizedUrl);
+
+        WebViewDialog portHttp = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "D", portHttp, false);
+        plugin.setUrl(setUrlCall("D", "http://r.example:80/p"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(portHttp.isPendingRequestedUrl("http://r.example/p"));
+
+        WebViewDialog portHttps = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "E", portHttps, false);
+        plugin.setUrl(setUrlCall("E", "https://r.example:443/p"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(portHttps.isPendingRequestedUrl("https://r.example/p"));
+
+        WebViewDialog idn = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "F", idn, false);
+        plugin.setUrl(setUrlCall("F", "https://bücher.example/p"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(idn.isPendingRequestedUrl("https://xn--bcher-kva.example/p"));
+
+        WebViewDialog query = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "G", query, false);
+        plugin.setUrl(setUrlCall("G", "https://r.example/?q=é"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(query.isPendingRequestedUrl("https://r.example/?q=%C3%A9"));
+
+        WebViewDialog braces = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "H", braces, false);
+        plugin.setUrl(setUrlCall("H", "https://R.example/{a}"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(braces.isPendingRequestedUrl("https://r.example/%7Ba%7D"));
+    }
+
+    @Test
     public void lateAboutBlankCommitDoesNotConfirmPendingSetUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);

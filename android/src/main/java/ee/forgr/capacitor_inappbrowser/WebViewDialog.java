@@ -108,6 +108,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
+import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -827,10 +828,93 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (usable.isEmpty() || pending.isEmpty()) {
             return false;
         }
-        return (
-            BundledAssetSupport.historyUrlsEquivalent(usable, pending) ||
-            BundledAssetSupport.historyUrlsEquivalent(usable.replace(" ", "%20"), pending.replace(" ", "%20"))
-        );
+        return canonicalPendingUrl(usable).equals(canonicalPendingUrl(pending));
+    }
+
+    private static String canonicalPendingUrl(String url) {
+        String trimmed = url.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        Uri parsed = Uri.parse(trimmed);
+        String scheme = parsed.getScheme();
+        String host = parsed.getHost();
+        if (scheme == null || scheme.isEmpty() || host == null || host.isEmpty()) {
+            return BundledAssetSupport.canonicalHistoryUrl(trimmed);
+        }
+        String lowerScheme = scheme.toLowerCase(Locale.ROOT);
+        String canonicalHost;
+        try {
+            canonicalHost = IDN.toASCII(host).toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException error) {
+            canonicalHost = host.toLowerCase(Locale.ROOT);
+        }
+        StringBuilder builder = new StringBuilder();
+        builder.append(lowerScheme).append("://");
+        String userInfo = parsed.getEncodedUserInfo();
+        if (userInfo != null && !userInfo.isEmpty()) {
+            builder.append(userInfo).append('@');
+        }
+        builder.append(canonicalHost);
+        int port = parsed.getPort();
+        boolean isDefaultPort = ("http".equals(lowerScheme) && port == 80) || ("https".equals(lowerScheme) && port == 443);
+        if (port != -1 && !isDefaultPort) {
+            builder.append(':').append(port);
+        }
+        String path = parsed.getEncodedPath();
+        if (path == null || path.isEmpty()) {
+            builder.append('/');
+        } else {
+            builder.append(encodePendingUrlComponent(path, "/:@-._~!$&'()*+,;=%"));
+        }
+        String query = parsed.getEncodedQuery();
+        if (query != null) {
+            builder.append('?').append(encodePendingUrlComponent(query, "/?:@-._~!$&'()*+,;=%"));
+        }
+        String fragment = parsed.getEncodedFragment();
+        if (fragment != null) {
+            builder.append('#').append(encodePendingUrlComponent(fragment, "/?:@-._~!$&'()*+,;=%"));
+        }
+        return builder.toString();
+    }
+
+    private static String encodePendingUrlComponent(String value, String allowed) {
+        StringBuilder out = new StringBuilder(value.length());
+        int i = 0;
+        while (i < value.length()) {
+            int codePoint = value.codePointAt(i);
+            int charCount = Character.charCount(codePoint);
+            if (codePoint == '%') {
+                if (i + 2 < value.length() && isHexDigit(value.charAt(i + 1)) && isHexDigit(value.charAt(i + 2))) {
+                    out.append('%')
+                        .append(Character.toUpperCase(value.charAt(i + 1)))
+                        .append(Character.toUpperCase(value.charAt(i + 2)));
+                    i += 3;
+                    continue;
+                }
+                out.append("%25");
+            } else if (isAsciiAlphanumeric(codePoint) || (codePoint < 128 && allowed.indexOf(codePoint) >= 0)) {
+                out.append((char) codePoint);
+            } else {
+                byte[] bytes = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
+                for (byte b : bytes) {
+                    int unsigned = b & 0xff;
+                    out.append('%');
+                    out.append(Character.toUpperCase(Character.forDigit((unsigned >> 4) & 0xf, 16)));
+                    out.append(Character.toUpperCase(Character.forDigit(unsigned & 0xf, 16)));
+                }
+            }
+            i += charCount;
+        }
+        return out.toString();
+    }
+
+    private static boolean isAsciiAlphanumeric(int codePoint) {
+        return (codePoint >= '0' && codePoint <= '9') || (codePoint >= 'A' && codePoint <= 'Z') || (codePoint >= 'a' && codePoint <= 'z');
+    }
+
+    private static boolean isHexDigit(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
     private void recordShownPage(String url) {
