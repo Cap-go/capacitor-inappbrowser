@@ -836,7 +836,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (trimmed.isEmpty()) {
             return "";
         }
-        Uri parsed = Uri.parse(trimmed);
+        String normalizedInput = normalizeHttpBackslashes(trimmed);
+        Uri parsed = Uri.parse(normalizedInput);
         String scheme = parsed.getScheme();
         String host = parsed.getHost();
         if (scheme == null || scheme.isEmpty() || host == null || host.isEmpty()) {
@@ -865,17 +866,90 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (path == null || path.isEmpty()) {
             builder.append('/');
         } else {
-            builder.append(encodePendingUrlComponent(path, "/:@-._~!$&'()*+,;=%"));
+            builder.append(encodePendingUrlComponent(resolveDotSegments(path), "/:@-._~!$&'()*+,;=%"));
         }
         String query = parsed.getEncodedQuery();
         if (query != null) {
-            builder.append('?').append(encodePendingUrlComponent(query, "/?:@-._~!$&'()*+,;=%"));
+            builder.append('?').append(encodePendingUrlComponent(query, "/?:@-._~!$&()*+,;=%"));
         }
         String fragment = parsed.getEncodedFragment();
         if (fragment != null) {
             builder.append('#').append(encodePendingUrlComponent(fragment, "/?:@-._~!$&'()*+,;=%"));
         }
         return builder.toString();
+    }
+
+    private static String normalizeHttpBackslashes(String url) {
+        int schemeEnd;
+        if (url.regionMatches(true, 0, "http://", 0, 7)) {
+            schemeEnd = 7;
+        } else if (url.regionMatches(true, 0, "https://", 0, 8)) {
+            schemeEnd = 8;
+        } else {
+            return url;
+        }
+        int end = url.length();
+        int queryIndex = url.indexOf('?', schemeEnd);
+        if (queryIndex >= 0 && queryIndex < end) {
+            end = queryIndex;
+        }
+        int fragmentIndex = url.indexOf('#', schemeEnd);
+        if (fragmentIndex >= 0 && fragmentIndex < end) {
+            end = fragmentIndex;
+        }
+        int backslashIndex = url.indexOf('\\', schemeEnd);
+        if (backslashIndex < 0 || backslashIndex >= end) {
+            return url;
+        }
+        return url.substring(0, schemeEnd) + url.substring(schemeEnd, end).replace('\\', '/') + url.substring(end);
+    }
+
+    private static String resolveDotSegments(String path) {
+        if (path == null || path.isEmpty()) {
+            return "/";
+        }
+        String normalized = path.startsWith("/") ? path : "/" + path;
+        String[] rawSegments = normalized.substring(1).split("/", -1);
+        List<String> resolved = new ArrayList<>(rawSegments.length);
+        for (int i = 0; i < rawSegments.length; i++) {
+            String segment = rawSegments[i];
+            boolean isLast = i == rawSegments.length - 1;
+            if (isDoubleDotSegment(segment)) {
+                if (!resolved.isEmpty()) {
+                    resolved.remove(resolved.size() - 1);
+                }
+                if (isLast) {
+                    resolved.add("");
+                }
+            } else if (isSingleDotSegment(segment)) {
+                if (isLast) {
+                    resolved.add("");
+                }
+            } else {
+                resolved.add(segment);
+            }
+        }
+        if (resolved.isEmpty()) {
+            return "/";
+        }
+        StringBuilder out = new StringBuilder(normalized.length());
+        for (String segment : resolved) {
+            out.append('/').append(segment);
+        }
+        return out.toString();
+    }
+
+    private static boolean isSingleDotSegment(String segment) {
+        return ".".equals(segment) || "%2e".equalsIgnoreCase(segment);
+    }
+
+    private static boolean isDoubleDotSegment(String segment) {
+        return (
+            "..".equals(segment) ||
+            ".%2e".equalsIgnoreCase(segment) ||
+            "%2e.".equalsIgnoreCase(segment) ||
+            "%2e%2e".equalsIgnoreCase(segment)
+        );
     }
 
     private static String encodePendingUrlComponent(String value, String allowed) {

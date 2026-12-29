@@ -1879,6 +1879,64 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void canonicalizedPendingUrlDotSegmentsBackslashesAndQueryApostropheMatch() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        WebViewDialog parentDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "A", parentDot, false);
+        plugin.setUrl(setUrlCall("A", "https://r.example/a/../b"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(parentDot.isPendingRequestedUrl("https://r.example/b"));
+        assertFalse(parentDot.isPendingRequestedUrl("https://r.example/a/b"));
+
+        WebViewDialog currentDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "B", currentDot, false);
+        plugin.setUrl(setUrlCall("B", "https://r.example/./p"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(currentDot.isPendingRequestedUrl("https://r.example/p"));
+
+        WebViewDialog backslash = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "C", backslash, false);
+        plugin.setUrl(setUrlCall("C", "https://r.example/a\\b"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(backslash.isPendingRequestedUrl("https://r.example/a/b"));
+        assertFalse(backslash.isPendingRequestedUrl("https://r.example/a/c"));
+
+        WebViewDialog backslashDotDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "D", backslashDotDot, false);
+        plugin.setUrl(setUrlCall("D", "https://r.example/a\\..\\b"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(backslashDotDot.isPendingRequestedUrl("https://r.example/b"));
+
+        WebViewDialog trailingSingleDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "E", trailingSingleDot, false);
+        plugin.setUrl(setUrlCall("E", "https://r.example/a/."));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(trailingSingleDot.isPendingRequestedUrl("https://r.example/a/"));
+        assertFalse(trailingSingleDot.isPendingRequestedUrl("https://r.example/a"));
+
+        WebViewDialog trailingDoubleDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "F", trailingDoubleDot, false);
+        plugin.setUrl(setUrlCall("F", "https://r.example/a/b/.."));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(trailingDoubleDot.isPendingRequestedUrl("https://r.example/a/"));
+
+        WebViewDialog rootDoubleDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "G", rootDoubleDot, false);
+        plugin.setUrl(setUrlCall("G", "https://r.example/a/.."));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(rootDoubleDot.isPendingRequestedUrl("https://r.example/"));
+
+        WebViewDialog queryApostrophe = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        register(plugin, "H", queryApostrophe, false);
+        plugin.setUrl(setUrlCall("H", "https://r.example/?q=it's"));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(queryApostrophe.isPendingRequestedUrl("https://r.example/?q=it%27s"));
+        assertFalse(queryApostrophe.isPendingRequestedUrl("https://r.example/?q=its"));
+    }
+
+    @Test
     public void lateAboutBlankCommitDoesNotConfirmPendingSetUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
