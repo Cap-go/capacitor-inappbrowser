@@ -666,7 +666,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             if (keepCurrentUrl && !currentUrl.isEmpty()) {
                 return;
             }
-            syncCurrentUrlFromFallback();
+            if (!syncCurrentUrlFromFallback() && !webViewDialog.isDismissed()) {
+                updateCurrentUrl("", activeWebViewId);
+            }
         }
     }
 
@@ -695,8 +697,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             // A new active WebView without a live URL replaces a navigation of another WebView, but not a plugin call publication.
             boolean replacesNavigation =
                 activeRemoved && currentUrlWebViewId != null && !currentUrlWebViewId.equals(activeWebViewId) && usablePublication() == 0;
-            if (replacesNavigation) {
-                syncCurrentUrlFromFallback();
+            if (replacesNavigation && !syncCurrentUrlFromFallback() && !webViewDialog.isDismissed()) {
+                updateCurrentUrl("", activeWebViewId);
             }
             return;
         }

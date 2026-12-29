@@ -2,6 +2,7 @@ package ee.forgr.capacitor_inappbrowser;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -217,7 +218,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         TestPlugin plugin = new TestPlugin(activity);
 
         WebViewDialog dialogA = dialogWithTrackedUrl(activity, "https://a.example/page");
-        WebViewDialog popup = popupWithoutWebView(activity, dialogA);
+        WebViewDialog popup = popupWithoutWebView(activity, dialogA, "A");
         popup.getOptions().setUrl("About:Blank");
 
         register(plugin, "popup", popup, true);
@@ -1562,7 +1563,9 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         TestPlugin plugin = new TestPlugin(activity);
         String parentUrl = "https://parent.example/page";
         register(plugin, "parent", dialogWithTrackedUrl(activity, parentUrl), true);
-        register(plugin, "popup", dialogWithTrackedUrl(activity, "about:blank", "About:Blank"), false);
+        WebViewDialog popup = dialogWithTrackedUrl(activity, "about:blank", "About:Blank");
+        popup.getOptions().setOpenerWebViewId("parent");
+        register(plugin, "popup", popup, false);
 
         show(plugin, "popup");
         assertEquals("popup", activeWebViewId(plugin));
@@ -1573,6 +1576,57 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         plugin.clearCookies(clear);
         assertNull(clear.rejection);
         assertEquals("session=del", CookieManager.getInstance().getCookie(parentUrl));
+    }
+
+    @Test
+    public void showBlankNonPopupClearsPreviousCurrentUrlForClearCookies() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String urlA = "https://a.example/page";
+        register(plugin, "blank", dialogWithTrackedUrl(activity, "about:blank", "about:blank"), false);
+        register(plugin, "A", dialogWithTrackedUrl(activity, urlA), false);
+
+        show(plugin, "A");
+        assertEquals("A", activeWebViewId(plugin));
+        assertEquals(urlA, currentUrl(plugin));
+
+        show(plugin, "blank");
+        assertEquals("blank", activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(urlA, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNotNull(clear.rejection);
+        assertFalse(clear.resolved);
+        assertEquals("session=secret", CookieManager.getInstance().getCookie(urlA));
+    }
+
+    @Test
+    public void closePopupFallingBackToBlankNonPopupClearsParentNavigationUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "parent", parent, true);
+        register(plugin, "blank", dialogWithTrackedUrl(activity, "about:blank", "about:blank"), true);
+        show(plugin, "parent");
+        reportNavigation(plugin, "parent", parentUrl);
+        String popupId = openPopup(plugin, parent);
+        assertEquals(parentUrl, currentUrl(plugin));
+
+        close(plugin, popupId);
+        assertEquals("blank", activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(parentUrl, "session=secret");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNotNull(clear.rejection);
+        assertFalse(clear.resolved);
+        assertEquals("session=secret", CookieManager.getInstance().getCookie(parentUrl));
     }
 
     @Test
@@ -2294,7 +2348,12 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     private static WebViewDialog popupWithoutWebView(AppCompatActivity activity, WebViewDialog parent) {
+        return popupWithoutWebView(activity, parent, "parent");
+    }
+
+    private static WebViewDialog popupWithoutWebView(AppCompatActivity activity, WebViewDialog parent, String openerId) {
         Options options = parent.getOptions().copyForPopup();
+        options.setOpenerWebViewId(openerId);
         WebViewDialog popup = new WebViewDialog(activity, android.R.style.Theme_NoTitleBar, options, null, null);
         popup.activity = activity;
         return popup;
