@@ -108,6 +108,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private long currentUrlPublications = 0;
     // Number of the plugin call publication that currentUrl still holds, or 0 after a navigation or sync replaced it.
     private long currentUrlPublication = 0;
+    // True when currentUrl came from a reported navigation or live WebView URL, false for options/requested fallbacks.
+    private boolean currentUrlConfirmed = false;
 
     private PermissionRequest currentPermissionRequest;
     private boolean currentPermissionNeedsCamera = false;
@@ -176,7 +178,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
-                    updateCurrentUrl(url, webViewId);
+                    updateCurrentUrl(url, webViewId, true);
                 }
             }
 
@@ -549,10 +551,15 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     private void updateCurrentUrl(String url, String sourceWebViewId) {
+        updateCurrentUrl(url, sourceWebViewId, false);
+    }
+
+    private void updateCurrentUrl(String url, String sourceWebViewId, boolean confirmed) {
         synchronized (currentUrlLock) {
             currentUrl = url;
             currentUrlWebViewId = sourceWebViewId;
             currentUrlPublication = 0;
+            currentUrlConfirmed = confirmed;
         }
     }
 
@@ -567,7 +574,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         if (url.isEmpty()) {
             return false;
         }
-        updateCurrentUrl(url, activeWebViewId);
+        updateCurrentUrl(url, activeWebViewId, true);
         return true;
     }
 
@@ -593,8 +600,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
             boolean suppliedCurrentUrl = openerId.equals(currentUrlWebViewId) && !currentUrl.isEmpty();
             if (opener.isDismissed()) {
-                // Its page is gone. Keep the last URL it reported, but not one that a plugin call only requested.
-                if (suppliedCurrentUrl && currentUrlPublication == 0) {
+                // Its page is gone. Keep the last URL it reported, but not one that was only requested or read from options.
+                if (suppliedCurrentUrl && currentUrlConfirmed) {
                     return true;
                 }
                 if (opener.hasShownPage()) {
@@ -605,14 +612,15 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 continue;
             }
             url = liveUrl(opener);
-            if (url.isEmpty()) {
+            boolean confirmed = !url.isEmpty();
+            if (!confirmed) {
                 if (suppliedCurrentUrl) {
                     return true;
                 }
                 url = initialUrl(opener);
             }
             if (!url.isEmpty()) {
-                updateCurrentUrl(url, openerId);
+                updateCurrentUrl(url, openerId, confirmed);
                 return true;
             }
             // The opener can be a popup without its own URL too.

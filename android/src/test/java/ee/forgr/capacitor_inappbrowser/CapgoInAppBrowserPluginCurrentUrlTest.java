@@ -1630,6 +1630,37 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void blankNestedPopupDropsUncommittedSetUrlAfterOpenerRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String requestedUrl = "https://requested.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        plugin.setUrl(setUrlCall("B", requestedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals("about:blank", popupB.getUrl());
+        show(plugin, "A");
+        show(plugin, "C");
+        assertEquals("C", activeWebViewId(plugin));
+        assertEquals(requestedUrl, currentUrl(plugin));
+
+        exitRenderer(popupB);
+        assertFalse(popupB.hasShownPage());
+        assertEquals("C", activeWebViewId(plugin));
+        assertEquals(parentUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, requestedUrl);
+    }
+
+    @Test
     public void closeActiveWebViewUsesInitialUrlOfReplacementWithLiveAboutBlank() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
