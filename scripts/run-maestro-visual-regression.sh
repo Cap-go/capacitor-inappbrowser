@@ -166,6 +166,13 @@ adb_before_deadline() {
   fi
 }
 
+# Repro only, do not merge: the control job runs the flows without the fix.
+if [ "${REPRO_SKIP_STOP:-}" = 1 ]; then
+  stop_previous_android_app() {
+    echo "[repro] control: not stopping the previous ${app_id}"
+  }
+fi
+
 run_flow() {
   set +e
   if [ "$platform" = "ios" ]; then

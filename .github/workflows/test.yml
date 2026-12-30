@@ -197,7 +197,21 @@ jobs:
   maestro_android_visual_regression:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    name: Android Maestro visual regression
+    # Repro only, do not merge: the same CPU load on every entry, and only the control skips the fix.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: loaded-control-without-fix
+            skip_stop: "1"
+          - variant: loaded-with-fix-1
+            skip_stop: ""
+          - variant: loaded-with-fix-2
+            skip_stop: ""
+    env:
+      REPRO_CPU_LOAD: "1"
+      REPRO_SKIP_STOP: ${{ matrix.skip_stop }}
+    name: Android Maestro visual regression (${{ matrix.variant }})
     steps:
       - name: Record job start (repro only, do not merge)
         run: echo "REPRO_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -246,7 +260,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: maestro-visual-regression-android
+          name: maestro-visual-regression-android-${{ matrix.variant }}
           path: |
             maestro-artifacts
             .maestro/visual-regression/baselines/android

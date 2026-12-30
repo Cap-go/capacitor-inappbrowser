@@ -286,6 +286,8 @@ esac
         // A clock that only sleep moves forward keeps the bounded wait instant.
         sleep: '#!/bin/sh\necho "$1" >> "$WORKSPACE/slept"\n',
         date: '#!/bin/sh\necho "$(($(/bin/date +%s) + $(cat "$WORKSPACE/slept" 2>/dev/null | wc -l)))"\n',
+        nproc: '#!/bin/sh\necho 3\n',
+        sha1sum: '#!/bin/sh\necho $$ >> "$WORKSPACE/load"\nexec /bin/sleep 60\n',
         // macOS has no timeout command.
         timeout: `#!/bin/sh
 case "$1" in -k | -s) shift 2 ;; esac
@@ -520,6 +522,28 @@ exec "$@"
           expect(result.status).toBe(1);
           expect(result.stderr).toContain('activity list could not be read');
           expect(maestroRuns(workspace.workspaceDir)).toBe(1);
+        });
+      });
+
+      it('runs both flows without the fix only when the control asks for it', () => {
+        withWorkspace((workspace) => {
+          const result = runAndroid(workspace, { REPRO_SKIP_STOP: '1' });
+          expect(result.status).toBe(0);
+          expect(readFileSync(path.join(workspace.workspaceDir, 'events'), 'utf8')).toBe('maestro\nmaestro\n');
+          expect(result.stdout.split('[repro] control: not stopping')).toHaveLength(3);
+        });
+      });
+
+      it('loads every core during the loop and stops the load at the end', () => {
+        withWorkspace((workspace) => {
+          const result = runAndroid(workspace, { REPRO_CPU_LOAD: '1', FAIL_RUNS: '2' }, loop);
+          expect(result.status).toBe(7);
+          expect(result.stdout).toContain('CPU load: 3 sha1sum loops on 3 cores');
+          const pids = readFileSync(path.join(workspace.workspaceDir, 'load'), 'utf8').trim().split('\n');
+          expect(pids).toHaveLength(3);
+          for (const pid of pids) {
+            expect(() => process.kill(Number(pid), 0)).toThrow();
+          }
         });
       });
 
