@@ -102,7 +102,7 @@ enum ScriptMessageHandlerSupport {
     ]
 
     static func removeAll(from userContentController: WKUserContentController, extraNames: [String] = []) {
-        for name in allNames + extraNames {
+        for name in allNames + Self.extraNames(extraNames) {
             userContentController.removeScriptMessageHandler(forName: name)
         }
     }
@@ -1686,6 +1686,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     /// Further `window.webkit.messageHandlers` names that deliver what a page posts as `messageFromWebview`,
     /// as `messageHandler` (behind `window.mobileApp.postMessage`) does.
     open var extraMessageHandlerNames: [String] = []
+    private var registeredExtraMessageHandlerNames: [String] = []
     open var documentStartUserScripts: [String] = []
     open var preShowScript: String?
     open var preShowScriptInjectionTime: String = "pageLoad" // "documentStart" or "pageLoad"
@@ -1872,7 +1873,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     }()
 
     fileprivate lazy var doneBarButtonItem: UIBarButtonItem = {
-        if let closeButtonText = closeButtonText, !closeButtonText.isEmpty {
+        if let closeButtonText = closeButtonText?.trimmingCharacters(in: .whitespacesAndNewlines), !closeButtonText.isEmpty {
             let barButtonItem = UIBarButtonItem(title: closeButtonText, style: .done, target: self, action: #selector(doneDidClick(sender:)))
             if let tintColor = self.tintColor ?? self.navigationController?.navigationBar.tintColor {
                 barButtonItem.tintColor = tintColor
@@ -2331,7 +2332,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
              "blobDownloadRejectAck", "takeScreenshot", "magicPrint", "capgoProxyBridge":
             return true
         default:
-            return ScriptMessageHandlerSupport.extraNames(extraMessageHandlerNames).contains(name)
+            return registeredExtraMessageHandlerNames.contains(name)
         }
     }
 
@@ -2346,7 +2347,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
             }
             return
         }
-        if message.name == "messageHandler" || ScriptMessageHandlerSupport.extraNames(extraMessageHandlerNames).contains(message.name) {
+        if message.name == "messageHandler" || registeredExtraMessageHandlerNames.contains(message.name) {
             if let messageBody = message.body as? [String: Any] {
                 print("Received message from JavaScript:", messageBody)
                 emit("messageFromWebview", data: messageBody)
@@ -2617,7 +2618,8 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         )
         let userContentController = webConfiguration.userContentController
         userContentController.removeAllUserScripts()
-        ScriptMessageHandlerSupport.removeAll(from: userContentController, extraNames: extraMessageHandlerNames)
+        let extraNames = ScriptMessageHandlerSupport.extraNames(extraMessageHandlerNames)
+        ScriptMessageHandlerSupport.removeAll(from: userContentController, extraNames: extraNames)
 
         if proxyRequests || proxySchemeHandler != nil, let handler = proxySchemeHandler {
             let registered = WKWebView.enableCustomSchemeHandling(for: ["https", "http"])
@@ -2653,7 +2655,8 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         let weakHandler = WeakScriptMessageHandler(self)
         if !javascriptBridgeOriginPolicy.isDisabled {
             userContentController.add(weakHandler, name: "messageHandler")
-            for name in ScriptMessageHandlerSupport.extraNames(extraMessageHandlerNames) {
+            registeredExtraMessageHandlerNames = extraNames
+            for name in registeredExtraMessageHandlerNames {
                 userContentController.add(weakHandler, name: name)
             }
             userContentController.add(weakHandler, name: "close")
@@ -3205,8 +3208,9 @@ public extension WKWebViewController {
         webView.configuration.userContentController.removeAllUserScripts()
         ScriptMessageHandlerSupport.removeAll(
             from: webView.configuration.userContentController,
-            extraNames: extraMessageHandlerNames
+            extraNames: registeredExtraMessageHandlerNames
         )
+        registeredExtraMessageHandlerNames.removeAll()
 
         webView.removeFromSuperview()
         // Also clean progress bar view if present

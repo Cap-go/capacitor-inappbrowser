@@ -1312,8 +1312,8 @@ export interface OpenWebViewOptions {
   closeButtonPosition?: CloseButtonPosition;
   /**
    * Text for the native toolbar close button, shown in place of its icon (the X, or the arrow
-   * when `showArrow` is true), at the same position and in `toolbarTextColor`. The button still
-   * closes the browser as the icon does. Ignored when empty.
+   * when `showArrow` is true), at the same position and in `toolbarTextColor`. The button follows
+   * `closeAction` to close or hide the browser. Text is trimmed. Empty text keeps the icon.
    *
    * @since 9.2.0
    * @example
@@ -1323,7 +1323,8 @@ export interface OpenWebViewOptions {
   /**
    * Android only: show a thin (3dp) load progress bar along the toolbar's bottom edge, in
    * `toolbarTextColor`, while a page loads, and hide it once the page has loaded. It is drawn
-   * over the toolbar, so showing it moves nothing. iOS always shows its own progress bar.
+   * over the toolbar, so showing it moves nothing. iOS shows its own progress bar regardless
+   * of this setting. Both platforms require a visible toolbar (`toolbarType: 'blank'` hides it).
    *
    * @since 9.2.0
    * @default false
@@ -1337,6 +1338,8 @@ export interface OpenWebViewOptions {
    * (an object arrives as it is, a string as `rawMessage`). This lets pages written for another
    * bridge post unchanged: for example, a page written for cordova-plugin-inappbrowser posts to
    * `cordova_iab`. Names the plugin already registers, empty names and repeats are ignored.
+   * These handlers follow `javascriptBridgeOrigins`. An empty array disables registration.
+   * With an allowlist, messages from disallowed origins and subframes are rejected.
    *
    * @since 9.2.0
    * @example

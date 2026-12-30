@@ -22,6 +22,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
@@ -6369,9 +6370,6 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             // Set title text color directly
             titleText.setTextColor(iconColor);
 
-            // Apply colors to all buttons
-            applyColorToAllButtons(toolbarColor, iconColor);
-
             // Also ensure status bar gets the color
             if (getWindow() != null) {
                 SystemUiChromeSupport.applyLegacyStatusBarColorViaView(findViewById(R.id.status_bar_color_view), toolbarColor);
@@ -6381,6 +6379,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 WindowInsetsControllerCompat insetsController = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
                 insetsController.setAppearanceLightStatusBars(!isDarkBackground);
             }
+        }
+
+        applyColorToAllButtons(iconColor);
+        ProgressBar progressBar = (ProgressBar) findBrowserContentDescendant(R.id.pageLoadProgress);
+        if (progressBar != null) {
+            progressBar.setProgressTintList(ColorStateList.valueOf(iconColor));
         }
 
         ImageButton closeButtonView = _toolbar.findViewById(R.id.closeButton);
@@ -6448,14 +6452,22 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
 
         // closeButtonText puts a text button in the icon's place, at the same position, doing the same.
-        String closeButtonText = _options.getCloseButtonText();
+        String closeButtonText = _options.getCloseButtonText() == null ? "" : _options.getCloseButtonText().trim();
         TextView closeButtonTextView = _toolbar.findViewById(R.id.closeButtonText);
-        if (closeButtonTextView != null && closeButtonText != null && !closeButtonText.isEmpty()) {
+        if (closeButtonTextView != null && !closeButtonText.isEmpty()) {
             if (closeButtonView.getLayoutParams() instanceof Toolbar.LayoutParams closeButtonParams) {
                 closeButtonTextView.setLayoutParams(new Toolbar.LayoutParams(closeButtonParams));
             }
+            // The icon's outward translation would shift the text and its touch target past the edge.
+            if (closeButtonGravity != null && closeButtonGravity == Gravity.END) {
+                closeButtonTextView.setPaddingRelative(
+                    closeButtonTextView.getPaddingStart(),
+                    closeButtonTextView.getPaddingTop(),
+                    (int) getPixels(CloseButtonPositionSupport.END_PADDING_DP),
+                    closeButtonTextView.getPaddingBottom()
+                );
+            }
             closeButtonTextView.setText(closeButtonText);
-            closeButtonTextView.setTextColor(iconColor);
             closeButtonTextView.setOnClickListener((view) -> closeButtonView.performClick());
             closeButtonView.setVisibility(View.GONE);
             closeButtonTextView.setVisibility(View.VISIBLE);
@@ -6710,14 +6722,13 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
      * in the toolbar's icon colour, as iOS does, and hides it once the page has loaded.
      */
     private void updatePageLoadProgress(int progress) {
-        if (_options == null || !_options.getShowProgressBar()) {
+        if (_options == null || !_options.getShowProgressBar() || TextUtils.equals(_options.getToolbarType(), "blank")) {
             return;
         }
-        ProgressBar progressBar = findViewById(R.id.pageLoadProgress);
+        ProgressBar progressBar = (ProgressBar) findBrowserContentDescendant(R.id.pageLoadProgress);
         if (progressBar == null) {
             return;
         }
-        progressBar.setProgressTintList(ColorStateList.valueOf(iconColor));
         progressBar.setProgress(progress);
         progressBar.setVisibility(progress >= 100 ? View.GONE : View.VISIBLE);
     }
@@ -6725,7 +6736,17 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     /**
      * Applies background and tint colors to all buttons in the toolbar
      */
-    private void applyColorToAllButtons(int backgroundColor, int iconColor) {
+    private void applyColorToAllButtons(int iconColor) {
+        TextView closeButtonText = _toolbar.findViewById(R.id.closeButtonText);
+        closeButtonText.setTextColor(iconColor);
+        closeButtonText.setBackground(
+            new RippleDrawable(
+                ColorStateList.valueOf(ToolbarButtonFeedbackSupport.rippleColor(iconColor)),
+                null,
+                new ColorDrawable(Color.WHITE)
+            )
+        );
+
         // Get all buttons
         ImageButton backButton = _toolbar.findViewById(R.id.backButton);
         ImageButton forwardButton = _toolbar.findViewById(R.id.forwardButton);
@@ -7828,6 +7849,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (request == null || !request.isForMainFrame()) {
                         return;
                     }
+                    updatePageLoadProgress(100);
                     stopReloadGesture();
                     if (_options.getCallbacks() != null) {
                         _options.getCallbacks().pageLoadError();
