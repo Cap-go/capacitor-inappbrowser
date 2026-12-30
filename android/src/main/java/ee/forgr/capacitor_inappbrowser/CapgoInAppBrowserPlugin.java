@@ -84,6 +84,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     private final CustomTabsLifecycleSupport customTabsLifecycleSupport = new CustomTabsLifecycleSupport(CUSTOM_TABS_LIFECYCLE_EXECUTOR);
 
+    private static final Pattern BLANK_URL = Pattern.compile("\\s*(about:blank([?#].*)?)?\\s*", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
     private final String pluginVersion = "8.6.17";
 
     private boolean resolveClientCertificatePrompt(PluginCall call) {
@@ -553,13 +555,30 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     /**
      * Publishes only while the dialog is registered and not dismissed, so a late call cannot outlive the removal of its
-     * WebView and a navigation that cannot run does not count.
+     * WebView and a navigation that cannot run does not count. Returns the number of the publication, or 0 without one.
      */
-    private void setCurrentUrlIfRegistered(String url, WebViewDialog dialog) {
+    private long setCurrentUrlIfRegistered(String url, WebViewDialog dialog) {
         synchronized (currentUrlLock) {
             String id = dialog.getInstanceId();
-            if (registeredDialog(id) == dialog && !dialog.isDismissed()) {
-                setCurrentUrl(url, id);
+            if (registeredDialog(id) != dialog || dialog.isDismissed()) {
+                return 0;
+            }
+            setCurrentUrl(url, id);
+            return currentUrlPublication;
+        }
+    }
+
+    /**
+     * An explicit about:blank has no site of its own, so it gives way to the target of the active WebView, unless something
+     * replaced its publication since the call.
+     */
+    private void syncCurrentUrlAfterBlankRequest(long publication) {
+        synchronized (currentUrlLock) {
+            if (publication == 0 || currentUrlPublication != publication || webViewDialog == null) {
+                return;
+            }
+            if (!syncCurrentUrlFromLiveUrl() && !syncCurrentUrlFromFallback() && !webViewDialog.isDismissed()) {
+                updateCurrentUrl("", activeWebViewId);
             }
         }
     }
@@ -585,10 +604,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     private boolean syncCurrentUrlFromLiveUrl() {
         String url = usableUrl(webViewDialog.getUrl());
-        if (url.isEmpty()) {
+        boolean uncommitted = webViewDialog.isUncommittedLiveUrl(url);
+        // An uncommitted URL is a target only while it is requested, not once about:blank replaced the request.
+        if (url.isEmpty() || (uncommitted && !webViewDialog.hasPendingRequestedNavigation())) {
             return false;
         }
-        updateCurrentUrl(url, activeWebViewId, !webViewDialog.isUncommittedLiveUrl(url));
+        updateCurrentUrl(url, activeWebViewId, !uncommitted);
         return true;
     }
 
@@ -719,9 +740,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         return options != null && !dialog.isDismissed() ? usableUrl(options.getUrl()) : "";
     }
 
-    /** Treats the about:blank placeholder that popups use until they report a URL as empty. */
+    /** Treats the about:blank placeholder that popups use until they report a URL as empty, with any query or fragment. */
     static String usableUrl(String url) {
-        return url == null || "about:blank".equalsIgnoreCase(url) ? "" : url;
+        return url == null || BLANK_URL.matcher(url).matches() ? "" : url;
     }
 
     /** Like currentUrlPublication, but 0 for a WebView that was dismissed since, because its URL can no longer load. */
@@ -1118,7 +1139,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
         final String resolvedUrl = resolution.url;
-        setCurrentUrlIfRegistered(resolvedUrl, webViewDialog);
+        final long publication = setCurrentUrlIfRegistered(resolvedUrl, webViewDialog);
         final String localUrl = getBridge() != null ? getBridge().getLocalUrl() : null;
         this.getActivity().runOnUiThread(
             new Runnable() {
@@ -1127,6 +1148,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     try {
                         webViewDialog.applyBundledAssetResolution(resolution, localUrl);
                         webViewDialog.setUrl(resolvedUrl);
+                        if (usableUrl(resolvedUrl).isEmpty()) {
+                            syncCurrentUrlAfterBlankRequest(publication);
+                        }
                         call.resolve();
                     } catch (Exception e) {
                         Log.e("InAppBrowser", "Error setting URL: " + e.getMessage());

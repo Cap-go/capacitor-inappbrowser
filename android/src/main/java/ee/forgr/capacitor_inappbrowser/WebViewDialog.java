@@ -717,11 +717,18 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private volatile boolean hasShownPage = false;
     private volatile String lastCommittedUrl = "";
     private volatile boolean hasPendingRequestedNavigation = false;
+    // True from an explicit setUrl("about:blank") until a blank page commits. getUrl() may still report a canceled request.
+    private volatile boolean hasPendingBlankRequest = false;
+    // Kept while either kind of request is pending.
     private volatile String urlBeforePendingRequest = "";
     // Main thread only. Together they tell a requested navigation that ended on the page it started from apart from a late
     // callback of that page.
     private boolean pendingNavigationStarted = false;
     private boolean pendingNavigationReturned = false;
+    // Main thread only, in canonical form. URLs that the pending request may commit as, and those of the requests it replaced,
+    // whose late commits say nothing about it.
+    private final Set<String> pendingRequestUrls = new HashSet<>();
+    private final Set<String> supersededRequestUrls = new HashSet<>();
     private AlertDialog backCloseConfirmDialog;
     private PermissionRequest pendingCameraLaunchPermissionRequest;
 
@@ -826,8 +833,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return lastCommittedUrl;
     }
 
+    /** Whether this live URL belongs to a request that is pending, or that about:blank is replacing, and never committed. */
     boolean isUncommittedLiveUrl(String url) {
-        if (!hasPendingRequestedNavigation) {
+        if (!hasPendingRequestedNavigation && !hasPendingBlankRequest) {
             return false;
         }
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
@@ -857,18 +865,45 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             return true;
         }
         String before = urlBeforePendingRequest;
-        return !before.isEmpty() && before.equals(usableUrl);
+        return (
+            (!before.isEmpty() && before.equals(usableUrl)) ||
+            supersededRequestUrls.contains(BundledAssetSupport.canonicalHistoryUrl(usableUrl))
+        );
+    }
+
+    /** Replaces any earlier request. An empty URL stands for about:blank, which no commit of a usable URL confirms. */
+    private void beginRequestedNavigation(String requestedUrl) {
+        String live = CapgoInAppBrowserPlugin.usableUrl(getUrl());
+        if (!hasPendingRequestedNavigation && !hasPendingBlankRequest) {
+            urlBeforePendingRequest = live;
+        } else if (!live.isEmpty() && !live.equals(urlBeforePendingRequest)) {
+            pendingRequestUrls.add(BundledAssetSupport.canonicalHistoryUrl(live));
+        }
+        supersededRequestUrls.addAll(pendingRequestUrls);
+        pendingRequestUrls.clear();
+        // Whatever an earlier request did says nothing about this one.
+        pendingNavigationStarted = false;
+        pendingNavigationReturned = false;
+        hasPendingBlankRequest = requestedUrl.isEmpty();
+        hasPendingRequestedNavigation = !hasPendingBlankRequest;
+        if (hasPendingRequestedNavigation) {
+            String canonical = BundledAssetSupport.canonicalHistoryUrl(requestedUrl);
+            pendingRequestUrls.add(canonical);
+            supersededRequestUrls.remove(canonical);
+        }
     }
 
     void clearPendingRequestedNavigation(String url) {
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
-        if (usable.isEmpty() || !hasPendingRequestedNavigation) {
+        if (usable.isEmpty() || (!hasPendingRequestedNavigation && !hasPendingBlankRequest)) {
             return;
         }
-        if (isStalePendingCallback(usable)) {
+        if (hasPendingBlankRequest || isStalePendingCallback(usable)) {
             lastCommittedUrl = usable;
             urlBeforePendingRequest = usable;
-            pendingNavigationReturned = pendingNavigationStarted && isLiveUrl(usable);
+            // The page before the request may also be the requested one.
+            boolean reached = pendingNavigationStarted || pendingRequestUrls.contains(BundledAssetSupport.canonicalHistoryUrl(usable));
+            pendingNavigationReturned = hasPendingRequestedNavigation && reached && isLiveUrl(usable);
             return;
         }
         retirePendingRequestedNavigation();
@@ -876,31 +911,46 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     private void retirePendingRequestedNavigation() {
         hasPendingRequestedNavigation = false;
+        hasPendingBlankRequest = false;
         urlBeforePendingRequest = "";
         pendingNavigationStarted = false;
         pendingNavigationReturned = false;
+        pendingRequestUrls.clear();
+        supersededRequestUrls.clear();
     }
 
     private boolean isLiveUrl(String usableUrl) {
         return usableUrl.equals(CapgoInAppBrowserPlugin.usableUrl(getUrl()));
     }
 
-    /** A page other than the previous one started while it is the live URL, so the requested navigation is under way. */
+    /**
+     * A page other than the previous one or that of a replaced request started while it is the live URL, so the requested
+     * navigation is under way.
+     */
     private void recordPendingNavigationStart(String url) {
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
-        if (hasPendingRequestedNavigation && !usable.isEmpty() && !usable.equals(urlBeforePendingRequest) && isLiveUrl(usable)) {
+        if (hasPendingRequestedNavigation && !usable.isEmpty() && isLiveUrl(usable) && !isStalePendingCallback(usable)) {
             pendingNavigationStarted = true;
+            pendingRequestUrls.add(BundledAssetSupport.canonicalHistoryUrl(usable));
         }
     }
 
     /**
      * WebView reports a start only for the final URL of a server redirect, so a redirect back to the previous page never
      * starts another one. The redirect itself shows that the requested navigation is under way, because loadUrl() cancels
-     * older navigations.
+     * older navigations. Without a redirect the current page navigates on its own, because loadUrl() is not reported here, so a
+     * commit of that URL no longer belongs to a replaced request.
      */
-    private void recordPendingNavigationRedirect(WebResourceRequest request) {
-        if (hasPendingRequestedNavigation && request.isForMainFrame() && request.isRedirect()) {
+    private void recordPendingNavigationOverride(WebResourceRequest request) {
+        if (!hasPendingRequestedNavigation || !request.isForMainFrame()) {
+            return;
+        }
+        String canonical = BundledAssetSupport.canonicalHistoryUrl(request.getUrl().toString());
+        if (request.isRedirect()) {
             pendingNavigationStarted = true;
+            pendingRequestUrls.add(canonical);
+        } else {
+            supersededRequestUrls.remove(canonical);
         }
     }
 
@@ -919,8 +969,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private void recordCommittedUrl(String url) {
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
         if (usable.isEmpty()) {
-            // The page that the requested navigation returned to was left before it finished.
-            if (pendingNavigationReturned && isLiveUrl(usable)) {
+            // Either an explicit about:blank took effect, or the page that the requested navigation returned to was left before
+            // it finished.
+            if ((hasPendingBlankRequest || pendingNavigationReturned) && isLiveUrl(usable)) {
                 retirePendingRequestedNavigation();
             }
             return;
@@ -5858,19 +5909,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         synchronized (bundledAssetLoaderLock) {
             bundledAssetLoader = null;
             _options.setUrl(resolution.url);
-            String requestedUrl = CapgoInAppBrowserPlugin.usableUrl(resolution.url);
-            if (requestedUrl.isEmpty()) {
-                // loadUrl("about:blank") cancels an earlier request, and no commit of a usable URL will confirm this one.
-                retirePendingRequestedNavigation();
-            } else {
-                // Whatever an earlier pending request did says nothing about this one.
-                pendingNavigationStarted = false;
-                pendingNavigationReturned = false;
-            }
-            if (!requestedUrl.isEmpty() && !hasPendingRequestedNavigation) {
-                urlBeforePendingRequest = CapgoInAppBrowserPlugin.usableUrl(getUrl());
-                hasPendingRequestedNavigation = true;
-            }
+            beginRequestedNavigation(CapgoInAppBrowserPlugin.usableUrl(resolution.url));
             preserveBundledAssetNavigationIntent(resolution.url, resolution.needsAssetLoader);
             if (_webView != null) {
                 int currentIndex = _webView.copyBackForwardList().getCurrentIndex();
@@ -7141,7 +7180,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     Context context = view.getContext();
                     String url = request.getUrl().toString();
                     Log.d("InAppBrowser", "shouldOverrideUrlLoading: " + url);
-                    recordPendingNavigationRedirect(request);
+                    recordPendingNavigationOverride(request);
 
                     if (HtmlDataUrlSupport.isDataUrl(url)) {
                         return false;
