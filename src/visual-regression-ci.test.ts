@@ -198,7 +198,11 @@ describe('visual regression CI wiring (issue #722)', () => {
       const workspace = createWorkspace();
       const { workspaceDir, stubBinDir } = workspace;
       copyTree(
-        ['scripts/run-android-maestro-with-retry.sh', 'scripts/run-android-maestro-visual-regression.sh'],
+        [
+          'scripts/run-android-maestro-with-retry.sh',
+          'scripts/run-android-maestro-visual-regression.sh',
+          'scripts/run-android-maestro-repro-loop.sh',
+        ],
         workspaceDir,
       );
       writeFileSync(baselinePath(workspaceDir, 'android'), Buffer.alloc(600, 1));
@@ -352,6 +356,49 @@ esac
         // A file in the way makes the diagnostics directory impossible to create.
         writeFileSync(path.join(workspace.workspaceDir, 'maestro-artifacts'), '');
         expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+      });
+    });
+
+    describe('repro loop (repro only, do not merge)', () => {
+      const loop = ['run-android-maestro-repro-loop.sh'];
+      const maestroRuns = (workspaceDir: string) =>
+        readFileSync(path.join(workspaceDir, 'maestro-runs'), 'utf8').trim().split('\n').length;
+
+      // Every repetition is two Maestro runs: the main flow, then the safe area flow.
+      for (const [failedRun, flow] of [
+        [3, 'visual-regression-assert'],
+        [4, 'safe-area-814-android'],
+      ] as const) {
+        it(`stops at the first failure of ${flow} and keeps its status and diagnostics`, () => {
+          withWorkspace((workspace) => {
+            const earlier = path.join(workspace.workspaceDir, diagnosticsRoot, '1-earlier');
+            mkdirSync(earlier, { recursive: true });
+            const result = runAndroid(workspace, { FAIL_RUNS: String(failedRun) }, loop);
+            expect(result.status).toBe(7);
+            expect(result.stdout).toContain('repetition 2 failed with status 7');
+            expect(maestroRuns(workspace.workspaceDir)).toBe(failedRun);
+            const root = path.join(workspace.workspaceDir, diagnosticsRoot);
+            expect(readdirSync(root).sort()).toEqual(['1-earlier', `2-${flow}`]);
+            const log = path.join(root, `2-${flow}`, 'maestro-output.log');
+            expect(readFileSync(log, 'utf8')).toBe(`maestro run ${failedRun}\n`);
+          });
+        });
+      }
+
+      it('passes without diagnostics after the maximum number of repetitions', () => {
+        withWorkspace((workspace) => {
+          expect(runAndroid(workspace, { REPRO_MAX_REPETITIONS: '3' }, loop).status).toBe(0);
+          expect(maestroRuns(workspace.workspaceDir)).toBe(6);
+          expect(existsSync(path.join(workspace.workspaceDir, diagnosticsRoot))).toBe(false);
+        });
+      });
+
+      it('starts no repetition that the job timeout could cut off', () => {
+        withWorkspace((workspace) => {
+          const startedAt = String(Math.floor(Date.now() / 1000) - 400);
+          expect(runAndroid(workspace, { REPRO_JOB_STARTED_AT: startedAt }, loop).status).toBe(0);
+          expect(maestroRuns(workspace.workspaceDir)).toBe(2);
+        });
       });
     });
 

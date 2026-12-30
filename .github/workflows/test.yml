@@ -9,7 +9,8 @@ on:
   workflow_call:  # Allow this workflow to be called by other workflows
 
 concurrency:
-  group: test-${{ github.workflow }}-${{ github.ref }}
+  # Repro only, do not merge: do not wait for an older run that is queued for macOS runners.
+  group: test-repro-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -74,6 +75,8 @@ jobs:
         shell: bash
         run: bash ./.github/scripts/verify-packed-example.sh android
   build_ios:
+    # Repro only, do not merge: keep macOS runners free.
+    if: false
     runs-on: macOS-latest
     # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
     timeout-minutes: 10
@@ -134,6 +137,8 @@ jobs:
           retention-days: 1
           compression-level: 1
   ios_presentation_confirmation_tests:
+    # Repro only, do not merge: keep macOS runners free.
+    if: false
     runs-on: macOS-latest
     timeout-minutes: 10
     name: iOS presentation confirmation unit tests
@@ -194,6 +199,8 @@ jobs:
     timeout-minutes: 10
     name: Android Maestro visual regression
     steps:
+      - name: Record job start (repro only, do not merge)
+        run: echo "REPRO_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - name: Check out
         uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -234,7 +241,7 @@ jobs:
             sh ./scripts/install-android-apk-with-retry.sh example-app/android/app/build/outputs/apk/debug/app-debug.apk
             sh ./scripts/start-android-maestro-app.sh app.capgo.inappbrowser app.capgo.inappbrowser/.MainActivity
             export MAESTRO_DRIVER_STARTUP_TIMEOUT=300000 MAESTRO_CLI_NO_ANALYTICS=1
-            sh ./scripts/run-android-maestro-with-retry.sh run-android-maestro-visual-regression.sh
+            sh ./scripts/run-android-maestro-repro-loop.sh
       - name: Upload Maestro visual regression artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -288,6 +295,8 @@ jobs:
           script: sh ./scripts/run-android-maestro-with-retry.sh maestro:test:android:deep-link-prevented
 
   maestro_ios_visual_regression:
+    # Repro only, do not merge: keep macOS runners free.
+    if: false
     needs: [build_ios]
     runs-on: macOS-latest
     timeout-minutes: 10
@@ -337,6 +346,8 @@ jobs:
           retention-days: 5
 
   maestro_ios_multi_open_active_selection:
+    # Repro only, do not merge: keep macOS runners free.
+    if: false
     needs: [build_ios]
     runs-on: macOS-latest
     timeout-minutes: 10
@@ -382,6 +393,8 @@ jobs:
           retention-days: 5
 
   maestro_ios_deep_link_prevented:
+    # Repro only, do not merge: keep macOS runners free.
+    if: false
     needs: [build_ios]
     runs-on: macOS-latest
     timeout-minutes: 10
