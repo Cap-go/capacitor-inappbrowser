@@ -6520,6 +6520,306 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
     }
 
+    /** The server redirects the pending setUrl() of the other WebView back to the page it started from. */
+    private static void redirectBackToOwnPage(WebViewDialog other) throws Exception {
+        WebView view = other.getManagedWebView();
+        view.getWebViewClient().shouldOverrideUrlLoading(view, mainFrameRequest(OWN_URL, true));
+        startPage(other, OWN_URL);
+        commitPage(other, OWN_URL);
+    }
+
+    private static void finishOwnPage(WebViewDialog other) {
+        WebView view = other.getManagedWebView();
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+    }
+
+    @Test
+    public void redirectBackToOriginalTargetsItOnceFinished() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        redirectBackToOwnPage(other);
+        finishOwnPage(other);
+        assertEquals("other", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void redirectBackToOriginalLeftForBlankTargetsItRightAway() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        redirectBackToOwnPage(other);
+        commitPage(other, "about:blank");
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void retiredSetUrlKeepsNewerQueuedSetUrlAsTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        redirectBackToOwnPage(other);
+        runOnPluginThread(() -> plugin.setUrl(setUrlCall("other", NEWER_URL)));
+        finishOwnPage(other);
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, NEWER_URL, OWN_URL);
+    }
+
+    @Test
+    public void retiredSetUrlKeepsCustomTabAsTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        redirectBackToOwnPage(other);
+        publishCurrentUrl(plugin, NEWER_URL, null);
+        finishOwnPage(other);
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, OWN_URL);
+    }
+
+    @Test
+    public void retiredSetUrlOfInactiveWebViewKeepsTargetOfActiveOne() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        redirectBackToOwnPage(other);
+        show(plugin, "parent");
+        finishOwnPage(other);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, OWN_URL);
+        show(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void pageNavigationToOriginalRetiresPendingSetUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        WebView view = other.getManagedWebView();
+        assertFalse(view.getWebViewClient().shouldOverrideUrlLoading(view, mainFrameRequest(OWN_URL, false)));
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+        startPage(other, OWN_URL);
+        commitPage(other, OWN_URL);
+        finishOwnPage(other);
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void undispatchedSetUrlLeavesNoTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        failSetUrlDispatch(plugin, "parent", NEXT_URL);
+        assertFalse(parent.hasPendingRequestedNavigation());
+        assertNull(requestedUrl(plugin, "parent"));
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void undispatchedSetUrlRestoresCustomTab() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        parentWithCommittedPage(plugin);
+        publishCurrentUrl(plugin, NEWER_URL, null);
+        failSetUrlDispatch(plugin, "parent", NEXT_URL);
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void undispatchedSetUrlRestoresEarlierQueuedOne() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        TestCall earlier = setUrlCall("parent", NEWER_URL);
+        runOnPluginThread(() -> plugin.setUrl(earlier));
+        failSetUrlDispatch(plugin, "parent", NEXT_URL);
+        assertEquals(NEWER_URL, requestedUrl(plugin, "parent"));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, NEWER_URL, NEXT_URL);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(earlier.resolved);
+        assertTrue(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void undispatchedSetUrlOfInactiveWebViewIsNoTargetOnceActivated() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = dialogWithTrackedUrl(plugin.host, OWN_URL);
+        register(plugin, "other", other, false);
+        failSetUrlDispatch(plugin, "other", NEXT_URL);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        show(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    private static void failSetUrlDispatch(TestPlugin plugin, String id, String url) throws Exception {
+        AtomicBoolean failed = new AtomicBoolean();
+        plugin.activityUnavailable = true;
+        runOnPluginThread(() -> {
+            try {
+                plugin.setUrl(setUrlCall(id, url));
+            } catch (RuntimeException error) {
+                failed.set(true);
+            }
+        });
+        plugin.activityUnavailable = false;
+        assertTrue(failed.get());
+    }
+
+    /** Queues the calls in order, and fails only the first of them when it is applied. */
+    private static void failFirstQueuedSetUrl(TestPlugin plugin, WebViewDialog dialog, TestCall... calls) throws Exception {
+        runOnPluginThread(() -> {
+            for (TestCall call : calls) {
+                plugin.setUrl(call);
+            }
+        });
+        UrlTrackingWebView view = (UrlTrackingWebView) dialog.getManagedWebView();
+        view.rejectCopy = true;
+        ShadowLooper.shadowMainLooper().runOneTask();
+        view.rejectCopy = false;
+        assertTrue(calls[0].rejection != null);
+        assertFalse(calls[0].resolved);
+    }
+
+    @Test
+    public void rejectedSetUrlLeavesNoTarget() throws Exception {
+        for (boolean committedWhileQueued : new boolean[] { false, true }) {
+            TestPlugin plugin = pluginWithParent();
+            WebViewDialog parent = parentWithCommittedPage(plugin);
+            TestCall next = setUrlCall("parent", NEXT_URL);
+            runOnPluginThread(() -> plugin.setUrl(next));
+            if (committedWhileQueued) {
+                reportHistory(parent, PARENT_URL);
+            }
+            UrlTrackingWebView view = (UrlTrackingWebView) parent.getManagedWebView();
+            view.rejectCopy = true;
+            ShadowLooper.shadowMainLooper().idle();
+            view.rejectCopy = false;
+            assertTrue(next.rejection != null);
+            assertFalse(parent.hasPendingRequestedNavigation());
+            assertEquals(PARENT_URL, parent.getOptions().getUrl());
+            assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+            show(plugin, "parent");
+            assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        }
+    }
+
+    @Test
+    public void rejectedSetUrlKeepsNewerQueuedOne() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        failFirstQueuedSetUrl(plugin, parent, setUrlCall("parent", NEXT_URL), setUrlCall("parent", NEWER_URL));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, NEWER_URL, NEXT_URL);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void rejectedSetUrlRestoresPendingOneOfTheSameWebView() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        failFirstQueuedSetUrl(plugin, other, setUrlCall("other", NEWER_URL));
+        assertTrue(other.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, NEWER_URL);
+        startPage(other, NEXT_URL);
+        commitPage(other, NEXT_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertReactivatedOtherTargets(plugin, NEXT_URL, NEWER_URL);
+    }
+
+    @Test
+    public void rejectedSetUrlsRestoreCustomTab() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        publishCurrentUrl(plugin, OWN_URL, null);
+        UrlTrackingWebView view = (UrlTrackingWebView) parent.getManagedWebView();
+        runOnPluginThread(() -> {
+            plugin.setUrl(setUrlCall("parent", NEXT_URL));
+            plugin.setUrl(setUrlCall("parent", NEWER_URL));
+        });
+        view.rejectCopy = true;
+        ShadowLooper.shadowMainLooper().idle();
+        view.rejectCopy = false;
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    /** Loads inline HTML from OWN_URL. WebView may report its commit with a data: URL without content, or as about:blank. */
+    private static WebViewDialog otherWithInlineHtml(TestPlugin plugin, String committedUrl) throws Exception {
+        WebViewDialog other = otherWithPendingSetUrl(plugin, INLINE_HTML);
+        startPage(other, "about:blank");
+        reportHistory(other, committedUrl);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertClearCookiesHasNoSite(plugin, OWN_URL);
+        return other;
+    }
+
+    private static final String[] INLINE_COMMITS = { "about:blank", "data:text/html;charset=utf-8;base64," };
+
+    @Test
+    public void backFromInlineHtmlTargetsThePage() throws Exception {
+        for (String committedUrl : INLINE_COMMITS) {
+            TestPlugin plugin = pluginWithParent();
+            WebViewDialog other = otherWithInlineHtml(plugin, committedUrl);
+            startPage(other, OWN_URL);
+            commitPage(other, OWN_URL);
+            assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+            assertReactivatedOtherTargets(plugin, OWN_URL, NEXT_URL);
+        }
+    }
+
+    @Test
+    public void returnToInlineHtmlHasNoSite() throws Exception {
+        for (String committedUrl : INLINE_COMMITS) {
+            TestPlugin plugin = pluginWithParent();
+            WebViewDialog other = otherWithInlineHtml(plugin, committedUrl);
+            startPage(other, NEXT_URL);
+            commitPage(other, NEXT_URL);
+            assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+            startPage(other, "about:blank");
+            commitPage(other, "about:blank");
+            assertClearCookiesHasNoSite(plugin, NEXT_URL);
+            show(plugin, "parent");
+            show(plugin, "other");
+            assertClearCookiesHasNoSite(plugin, NEXT_URL);
+        }
+    }
+
+    @Test
+    public void lateReturnToInlineHtmlKeepsNewerSetUrlPending() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithInlineHtml(plugin, "about:blank");
+        startPage(other, OWN_URL);
+        commitPage(other, OWN_URL);
+        startPage(other, "about:blank");
+        setUrlAndIdle(plugin, "other", NEXT_URL);
+        commitPage(other, "about:blank");
+        assertTrue(other.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void lateInlineHtmlCommitAsBlankKeepsNewerSetUrlPending() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin, INLINE_HTML);
+        startPage(other, "about:blank");
+        setUrlAndIdle(plugin, "other", NEXT_URL);
+        reportHistory(other, "about:blank");
+        reportHistory(other, "about:blank");
+        assertTrue(other.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+        startPage(other, NEXT_URL);
+        commitPage(other, NEXT_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void explicitBlankAfterInlineHtmlKeepsLastPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithInlineHtml(plugin, "about:blank");
+        startPage(other, OWN_URL);
+        commitPage(other, OWN_URL);
+        setUrlAndIdle(plugin, "other", "about:blank");
+        startPage(other, "about:blank");
+        commitPage(other, "about:blank");
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
     /** Connects the dialog to the plugin the way openWebView() does through the options. */
     private static void connectCallbacks(TestPlugin plugin, WebViewDialog dialog) throws Exception {
         Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);
@@ -7000,6 +7300,16 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         @Override
         public String getUrl() {
             return trackedUrl;
+        }
+
+        private boolean rejectCopy;
+
+        @Override
+        public android.webkit.WebBackForwardList copyBackForwardList() {
+            if (rejectCopy) {
+                throw new IllegalStateException("simulated failure applying navigation");
+            }
+            return super.copyBackForwardList();
         }
     }
 

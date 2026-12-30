@@ -45,6 +45,11 @@ final class PageLoadTracker {
             return html || HtmlDataUrlSupport.isDataUrlWithoutContent(commitKey);
         }
 
+        /** HTML loaded on about:blank, which may also commit as about:blank instead of its data: URL. */
+        boolean isBlankHtml() {
+            return html && pageUrl.isEmpty();
+        }
+
         boolean isSameDocument(Document other) {
             return commitKey.equals(other.commitKey) && html == other.html && isSameUrl(pageUrl, other.pageUrl);
         }
@@ -188,7 +193,28 @@ final class PageLoadTracker {
                 !mayRepeatCurrentCommit(candidate, liveUrl) &&
                 (!candidate.doubtful || (candidate.isStarted() && candidate.document.isLive(liveUrl)))
         );
-        Document document = load != null ? load.document : documentWithoutLoad(reportedUrl, key, liveUrl);
+        return recordCommit(
+            load,
+            load != null ? load.document : documentWithoutLoad(reportedUrl, key, liveUrl),
+            reportedUrl,
+            liveUrl,
+            latestNavigationUrl
+        );
+    }
+
+    /**
+     * HTML on about:blank may commit as about:blank, like any blank page, so only its own start tells about it. Returns null
+     * without one.
+     */
+    Commit recordBlankHtmlCommit(String liveUrl, String latestNavigationUrl) {
+        observeLiveUrl(liveUrl);
+        Load load = liveUrl.isEmpty()
+            ? select(liveUrl, (candidate) -> candidate.document.isBlankHtml() && candidate.isStarted() && candidate.document != current)
+            : null;
+        return load != null ? recordCommit(load, load.document, load.document.commitKey, liveUrl, latestNavigationUrl) : null;
+    }
+
+    private Commit recordCommit(Load load, Document document, String reportedUrl, String liveUrl, String latestNavigationUrl) {
         String pageUrl = document.committedUrl(reportedUrl);
         if (load != null) {
             // Navigations commit in order, so returns that started earlier were canceled.
