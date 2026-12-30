@@ -1817,7 +1817,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         register(plugin, "D", spaced, false);
         plugin.setUrl(setUrlCall("D", "https://REQUESTED.EXAMPLE/my page"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(spaced.isPendingRequestedUrl("https://requested.example/my%20page"));
+        assertTrue(spaced.isUncommittedLiveUrl("https://requested.example/my%20page"));
     }
 
     @Test
@@ -1851,31 +1851,31 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         register(plugin, "D", portHttp, false);
         plugin.setUrl(setUrlCall("D", "http://r.example:80/p"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(portHttp.isPendingRequestedUrl("http://r.example/p"));
+        assertTrue(portHttp.isUncommittedLiveUrl("http://r.example/p"));
 
         WebViewDialog portHttps = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "E", portHttps, false);
         plugin.setUrl(setUrlCall("E", "https://r.example:443/p"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(portHttps.isPendingRequestedUrl("https://r.example/p"));
+        assertTrue(portHttps.isUncommittedLiveUrl("https://r.example/p"));
 
         WebViewDialog idn = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "F", idn, false);
         plugin.setUrl(setUrlCall("F", "https://bücher.example/p"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(idn.isPendingRequestedUrl("https://xn--bcher-kva.example/p"));
+        assertTrue(idn.isUncommittedLiveUrl("https://xn--bcher-kva.example/p"));
 
         WebViewDialog query = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "G", query, false);
         plugin.setUrl(setUrlCall("G", "https://r.example/?q=é"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(query.isPendingRequestedUrl("https://r.example/?q=%C3%A9"));
+        assertTrue(query.isUncommittedLiveUrl("https://r.example/?q=%C3%A9"));
 
         WebViewDialog braces = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "H", braces, false);
         plugin.setUrl(setUrlCall("H", "https://R.example/{a}"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(braces.isPendingRequestedUrl("https://r.example/%7Ba%7D"));
+        assertTrue(braces.isUncommittedLiveUrl("https://r.example/%7Ba%7D"));
     }
 
     @Test
@@ -1885,55 +1885,158 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
         WebViewDialog parentDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "A", parentDot, false);
+        installWebViewClient(parentDot);
         plugin.setUrl(setUrlCall("A", "https://r.example/a/../b"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(parentDot.isPendingRequestedUrl("https://r.example/b"));
-        assertFalse(parentDot.isPendingRequestedUrl("https://r.example/a/b"));
+        assertTrue(parentDot.isUncommittedLiveUrl("https://r.example/b"));
+        assertFalse(parentDot.isUncommittedLiveUrl("about:blank"));
+        WebView parentDotWebView = parentDot.getManagedWebView();
+        Object shadowParentDot = Shadow.extract(parentDotWebView);
+        shadowParentDot.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowParentDot, "https://r.example/b");
+        parentDotWebView.getWebViewClient().doUpdateVisitedHistory(parentDotWebView, "https://r.example/b", false);
+        assertFalse(parentDot.isUncommittedLiveUrl("https://r.example/b"));
 
         WebViewDialog currentDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "B", currentDot, false);
         plugin.setUrl(setUrlCall("B", "https://r.example/./p"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(currentDot.isPendingRequestedUrl("https://r.example/p"));
+        assertTrue(currentDot.isUncommittedLiveUrl("https://r.example/p"));
 
-        WebViewDialog backslash = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        String priorUrl = "https://prior.example/page";
+        WebViewDialog backslash = dialogWithTrackedUrl(activity, priorUrl, priorUrl);
         register(plugin, "C", backslash, false);
         plugin.setUrl(setUrlCall("C", "https://r.example/a\\b"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(backslash.isPendingRequestedUrl("https://r.example/a/b"));
-        assertFalse(backslash.isPendingRequestedUrl("https://r.example/a/c"));
+        assertTrue(backslash.isUncommittedLiveUrl("https://r.example/a/b"));
+        assertFalse(backslash.isUncommittedLiveUrl(priorUrl));
 
         WebViewDialog backslashDotDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "D", backslashDotDot, false);
         plugin.setUrl(setUrlCall("D", "https://r.example/a\\..\\b"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(backslashDotDot.isPendingRequestedUrl("https://r.example/b"));
+        assertTrue(backslashDotDot.isUncommittedLiveUrl("https://r.example/b"));
 
         WebViewDialog trailingSingleDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "E", trailingSingleDot, false);
         plugin.setUrl(setUrlCall("E", "https://r.example/a/."));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(trailingSingleDot.isPendingRequestedUrl("https://r.example/a/"));
-        assertFalse(trailingSingleDot.isPendingRequestedUrl("https://r.example/a"));
+        assertTrue(trailingSingleDot.isUncommittedLiveUrl("https://r.example/a/"));
 
         WebViewDialog trailingDoubleDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "F", trailingDoubleDot, false);
         plugin.setUrl(setUrlCall("F", "https://r.example/a/b/.."));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(trailingDoubleDot.isPendingRequestedUrl("https://r.example/a/"));
+        assertTrue(trailingDoubleDot.isUncommittedLiveUrl("https://r.example/a/"));
 
         WebViewDialog rootDoubleDot = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "G", rootDoubleDot, false);
         plugin.setUrl(setUrlCall("G", "https://r.example/a/.."));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(rootDoubleDot.isPendingRequestedUrl("https://r.example/"));
+        assertTrue(rootDoubleDot.isUncommittedLiveUrl("https://r.example/"));
 
         WebViewDialog queryApostrophe = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
         register(plugin, "H", queryApostrophe, false);
         plugin.setUrl(setUrlCall("H", "https://r.example/?q=it's"));
         ShadowLooper.shadowMainLooper().idle();
-        assertTrue(queryApostrophe.isPendingRequestedUrl("https://r.example/?q=it%27s"));
-        assertFalse(queryApostrophe.isPendingRequestedUrl("https://r.example/?q=its"));
+        assertTrue(queryApostrophe.isUncommittedLiveUrl("https://r.example/?q=it%27s"));
+    }
+
+    @Test
+    public void ipv6PendingSetUrlDropsAfterOpenerRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String requestedUrl = "https://[2001:0db8:0:0:0:0:0:1]/page";
+        String normalizedUrl = "https://[2001:db8::1]/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        plugin.setUrl(setUrlCall("B", requestedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        ((UrlTrackingWebView) popupB.getManagedWebView()).trackedUrl = normalizedUrl;
+        show(plugin, "A");
+        show(plugin, "C");
+        exitRenderer(popupB);
+        assertFalse(popupB.hasShownPage());
+        assertEquals(parentUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, normalizedUrl);
+    }
+
+    @Test
+    public void unicodeUts46HostPendingSetUrlDropsAfterOpenerRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String requestedUrl = "https://straße.example/page";
+        String normalizedUrl = "https://xn--strae-oqa.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        plugin.setUrl(setUrlCall("B", requestedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        ((UrlTrackingWebView) popupB.getManagedWebView()).trackedUrl = normalizedUrl;
+        show(plugin, "A");
+        show(plugin, "C");
+        exitRenderer(popupB);
+        assertFalse(popupB.hasShownPage());
+        assertEquals(parentUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, normalizedUrl);
+    }
+
+    @Test
+    public void backToBackUncommittedSetUrlCallsDropAfterOpenerRendererExit() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String firstUrl = "https://first.example/page";
+        String secondUrl = "https://second.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, true);
+
+        plugin.setUrl(setUrlCall("B", firstUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        ((UrlTrackingWebView) popupB.getManagedWebView()).trackedUrl = firstUrl;
+        plugin.setUrl(setUrlCall("B", secondUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        ((UrlTrackingWebView) popupB.getManagedWebView()).trackedUrl = secondUrl;
+        show(plugin, "A");
+        show(plugin, "C");
+        exitRenderer(popupB);
+        assertFalse(popupB.hasShownPage());
+        assertEquals(parentUrl, currentUrl(plugin));
+
+        CookieManager.getInstance().setCookie(parentUrl, "session=target");
+        CookieManager.getInstance().setCookie(firstUrl, "session=first");
+        CookieManager.getInstance().setCookie(secondUrl, "session=second");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNull(clear.rejection);
+        assertTrue(clear.resolved);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(parentUrl));
+        assertEquals("session=first", CookieManager.getInstance().getCookie(firstUrl));
+        assertEquals("session=second", CookieManager.getInstance().getCookie(secondUrl));
     }
 
     @Test

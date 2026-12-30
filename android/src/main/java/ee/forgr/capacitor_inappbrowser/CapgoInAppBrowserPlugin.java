@@ -177,6 +177,10 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             @Override
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
+                WebViewDialog dialog = registeredDialog(webViewId);
+                if (dialog != null && !dialog.isDismissed()) {
+                    dialog.clearPendingRequestedNavigation(url);
+                }
                 if (webViewId.equals(activeWebViewId)) {
                     String usable = usableUrl(url);
                     if (!usable.isEmpty()) {
@@ -582,7 +586,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         if (url.isEmpty()) {
             return false;
         }
-        updateCurrentUrl(url, activeWebViewId, !webViewDialog.isPendingRequestedUrl(url));
+        updateCurrentUrl(url, activeWebViewId, !webViewDialog.isUncommittedLiveUrl(url));
         return true;
     }
 
@@ -652,8 +656,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
     private static String liveUrl(WebViewDialog dialog) {
         String url = usableUrl(dialog.getUrl());
-        if (!url.isEmpty() && dialog.isPendingRequestedUrl(url)) {
-            return dialog.getLastCommittedUrl();
+        if (!url.isEmpty() && dialog.isUncommittedLiveUrl(url)) {
+            return dialog.getConfirmedFallbackUrl();
         }
         return url;
     }

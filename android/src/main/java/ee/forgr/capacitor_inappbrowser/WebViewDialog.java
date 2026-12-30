@@ -108,7 +108,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
-import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -717,7 +716,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private volatile boolean isDismissing = false;
     private volatile boolean hasShownPage = false;
     private volatile String lastCommittedUrl = "";
-    private volatile String pendingRequestedUrl = "";
+    private volatile boolean hasPendingRequestedNavigation = false;
+    private volatile String urlBeforePendingRequest = "";
     private AlertDialog backCloseConfirmDialog;
     private PermissionRequest pendingCameraLaunchPermissionRequest;
 
@@ -822,173 +822,28 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return lastCommittedUrl;
     }
 
-    boolean isPendingRequestedUrl(String url) {
-        String pending = pendingRequestedUrl;
-        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
-        if (usable.isEmpty() || pending.isEmpty()) {
+    boolean isUncommittedLiveUrl(String url) {
+        if (!hasPendingRequestedNavigation) {
             return false;
         }
-        return canonicalPendingUrl(usable).equals(canonicalPendingUrl(pending));
+        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
+        if (usable.isEmpty()) {
+            return false;
+        }
+        String before = urlBeforePendingRequest;
+        return before.isEmpty() || !before.equals(usable);
     }
 
-    private static String canonicalPendingUrl(String url) {
-        String trimmed = url.trim();
-        if (trimmed.isEmpty()) {
-            return "";
-        }
-        String normalizedInput = normalizeHttpBackslashes(trimmed);
-        Uri parsed = Uri.parse(normalizedInput);
-        String scheme = parsed.getScheme();
-        String host = parsed.getHost();
-        if (scheme == null || scheme.isEmpty() || host == null || host.isEmpty()) {
-            return BundledAssetSupport.canonicalHistoryUrl(trimmed);
-        }
-        String lowerScheme = scheme.toLowerCase(Locale.ROOT);
-        String canonicalHost;
-        try {
-            canonicalHost = IDN.toASCII(host).toLowerCase(Locale.ROOT);
-        } catch (IllegalArgumentException error) {
-            canonicalHost = host.toLowerCase(Locale.ROOT);
-        }
-        StringBuilder builder = new StringBuilder();
-        builder.append(lowerScheme).append("://");
-        String userInfo = parsed.getEncodedUserInfo();
-        if (userInfo != null && !userInfo.isEmpty()) {
-            builder.append(userInfo).append('@');
-        }
-        builder.append(canonicalHost);
-        int port = parsed.getPort();
-        boolean isDefaultPort = ("http".equals(lowerScheme) && port == 80) || ("https".equals(lowerScheme) && port == 443);
-        if (port != -1 && !isDefaultPort) {
-            builder.append(':').append(port);
-        }
-        String path = parsed.getEncodedPath();
-        if (path == null || path.isEmpty()) {
-            builder.append('/');
-        } else {
-            builder.append(encodePendingUrlComponent(resolveDotSegments(path), "/:@-._~!$&'()*+,;=%"));
-        }
-        String query = parsed.getEncodedQuery();
-        if (query != null) {
-            builder.append('?').append(encodePendingUrlComponent(query, "/?:@-._~!$&()*+,;=%"));
-        }
-        String fragment = parsed.getEncodedFragment();
-        if (fragment != null) {
-            builder.append('#').append(encodePendingUrlComponent(fragment, "/?:@-._~!$&'()*+,;=%"));
-        }
-        return builder.toString();
+    String getConfirmedFallbackUrl() {
+        String committed = lastCommittedUrl;
+        return !committed.isEmpty() ? committed : urlBeforePendingRequest;
     }
 
-    private static String normalizeHttpBackslashes(String url) {
-        int schemeEnd;
-        if (url.regionMatches(true, 0, "http://", 0, 7)) {
-            schemeEnd = 7;
-        } else if (url.regionMatches(true, 0, "https://", 0, 8)) {
-            schemeEnd = 8;
-        } else {
-            return url;
+    void clearPendingRequestedNavigation(String url) {
+        if (!CapgoInAppBrowserPlugin.usableUrl(url).isEmpty()) {
+            hasPendingRequestedNavigation = false;
+            urlBeforePendingRequest = "";
         }
-        int end = url.length();
-        int queryIndex = url.indexOf('?', schemeEnd);
-        if (queryIndex >= 0 && queryIndex < end) {
-            end = queryIndex;
-        }
-        int fragmentIndex = url.indexOf('#', schemeEnd);
-        if (fragmentIndex >= 0 && fragmentIndex < end) {
-            end = fragmentIndex;
-        }
-        int backslashIndex = url.indexOf('\\', schemeEnd);
-        if (backslashIndex < 0 || backslashIndex >= end) {
-            return url;
-        }
-        return url.substring(0, schemeEnd) + url.substring(schemeEnd, end).replace('\\', '/') + url.substring(end);
-    }
-
-    private static String resolveDotSegments(String path) {
-        if (path == null || path.isEmpty()) {
-            return "/";
-        }
-        String normalized = path.startsWith("/") ? path : "/" + path;
-        String[] rawSegments = normalized.substring(1).split("/", -1);
-        List<String> resolved = new ArrayList<>(rawSegments.length);
-        for (int i = 0; i < rawSegments.length; i++) {
-            String segment = rawSegments[i];
-            boolean isLast = i == rawSegments.length - 1;
-            if (isDoubleDotSegment(segment)) {
-                if (!resolved.isEmpty()) {
-                    resolved.remove(resolved.size() - 1);
-                }
-                if (isLast) {
-                    resolved.add("");
-                }
-            } else if (isSingleDotSegment(segment)) {
-                if (isLast) {
-                    resolved.add("");
-                }
-            } else {
-                resolved.add(segment);
-            }
-        }
-        if (resolved.isEmpty()) {
-            return "/";
-        }
-        StringBuilder out = new StringBuilder(normalized.length());
-        for (String segment : resolved) {
-            out.append('/').append(segment);
-        }
-        return out.toString();
-    }
-
-    private static boolean isSingleDotSegment(String segment) {
-        return ".".equals(segment) || "%2e".equalsIgnoreCase(segment);
-    }
-
-    private static boolean isDoubleDotSegment(String segment) {
-        return (
-            "..".equals(segment) ||
-            ".%2e".equalsIgnoreCase(segment) ||
-            "%2e.".equalsIgnoreCase(segment) ||
-            "%2e%2e".equalsIgnoreCase(segment)
-        );
-    }
-
-    private static String encodePendingUrlComponent(String value, String allowed) {
-        StringBuilder out = new StringBuilder(value.length());
-        int i = 0;
-        while (i < value.length()) {
-            int codePoint = value.codePointAt(i);
-            int charCount = Character.charCount(codePoint);
-            if (codePoint == '%') {
-                if (i + 2 < value.length() && isHexDigit(value.charAt(i + 1)) && isHexDigit(value.charAt(i + 2))) {
-                    out.append('%')
-                        .append(Character.toUpperCase(value.charAt(i + 1)))
-                        .append(Character.toUpperCase(value.charAt(i + 2)));
-                    i += 3;
-                    continue;
-                }
-                out.append("%25");
-            } else if (isAsciiAlphanumeric(codePoint) || (codePoint < 128 && allowed.indexOf(codePoint) >= 0)) {
-                out.append((char) codePoint);
-            } else {
-                byte[] bytes = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
-                for (byte b : bytes) {
-                    int unsigned = b & 0xff;
-                    out.append('%');
-                    out.append(Character.toUpperCase(Character.forDigit((unsigned >> 4) & 0xf, 16)));
-                    out.append(Character.toUpperCase(Character.forDigit(unsigned & 0xf, 16)));
-                }
-            }
-            i += charCount;
-        }
-        return out.toString();
-    }
-
-    private static boolean isAsciiAlphanumeric(int codePoint) {
-        return (codePoint >= '0' && codePoint <= '9') || (codePoint >= 'A' && codePoint <= 'Z') || (codePoint >= 'a' && codePoint <= 'z');
-    }
-
-    private static boolean isHexDigit(char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
     private void recordShownPage(String url) {
@@ -998,9 +853,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private void recordCommittedUrl(String url) {
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
         if (!usable.isEmpty()) {
-            pendingRequestedUrl = "";
-            hasShownPage = true;
             lastCommittedUrl = usable;
+            hasShownPage = true;
+            hasPendingRequestedNavigation = false;
+            urlBeforePendingRequest = "";
         }
     }
 
@@ -5932,7 +5788,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         synchronized (bundledAssetLoaderLock) {
             bundledAssetLoader = null;
             _options.setUrl(resolution.url);
-            pendingRequestedUrl = CapgoInAppBrowserPlugin.usableUrl(resolution.url);
+            String requestedUrl = CapgoInAppBrowserPlugin.usableUrl(resolution.url);
+            if (!requestedUrl.isEmpty() && !hasPendingRequestedNavigation) {
+                urlBeforePendingRequest = CapgoInAppBrowserPlugin.usableUrl(getUrl());
+                hasPendingRequestedNavigation = true;
+            }
             preserveBundledAssetNavigationIntent(resolution.url, resolution.needsAssetLoader);
             if (_webView != null) {
                 int currentIndex = _webView.copyBackForwardList().getCurrentIndex();
@@ -8157,8 +8017,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             try {
                 isDismissing = true;
                 String dismissingUrl = getUrl();
-                if (!isPendingRequestedUrl(dismissingUrl)) {
+                if (!isUncommittedLiveUrl(dismissingUrl)) {
                     recordShownPage(dismissingUrl);
+                } else if (!urlBeforePendingRequest.isEmpty()) {
+                    recordShownPage(urlBeforePendingRequest);
                 }
 
                 // Stop loading first to prevent any ongoing operations
