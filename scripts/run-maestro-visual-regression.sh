@@ -134,37 +134,42 @@ save_android_diagnostics() {
   return 0
 }
 
-# Repro only, do not merge: stop the app and wait until Android has dropped its activities.
-# When launchApp clearState runs "pm clear" on a visible app, Android 14 arms a 1s "remove-task"
-# timer that the death of the old process does not cancel. When it fires, it kills every process of
-# the package, including the one launchApp just started. Without a live activity it is not armed.
+# Stop the app and wait until Android has dropped its activities, or fail.
+# When launchApp clearState runs "pm clear" while the app still has a live activity, Android arms a
+# 1s "remove-task" kill timer. It kills every process of the package when it fires, including the
+# one launchApp has just started, and the app never appears. No live activity means no timer.
 stop_previous_android_app() {
-  bounded_adb shell am force-stop "$app_id" || true
-  polls=0
-  while [ "$polls" -lt 10 ]; do
+  stop_limit_seconds=20
+  stop_deadline=$(($(date +%s) + stop_limit_seconds))
+  if ! bounded_adb shell am force-stop "$app_id"; then
+    echo "ERROR: could not force-stop ${app_id} before the Maestro flow" >&2
+    return 1
+  fi
+  while :; do
     activities="$(bounded_adb shell dumpsys activity activities)" || activities=""
-    case "$activities" in
-      *"ACTIVITY MANAGER ACTIVITIES"*) ;;
-      *)
-        echo "[repro] cannot read the activity list; continuing"
-        return 0
-        ;;
-    esac
-    if ! printf '%s\n' "$activities" | grep "Hist " | grep -qF " ${app_id}/"; then
-      echo "[repro] previous ${app_id} activities are gone after ${polls} waits"
+    # The launcher always has an entry, so a list without any entry was not read correctly.
+    activity_entries="$(printf '%s\n' "$activities" | grep -E '\* Hist +#')" || activity_entries=""
+    if [ -z "$activity_entries" ]; then
+      stop_problem="the Android activity list could not be read"
+    elif printf '%s\n' "$activity_entries" | grep -F " ${app_id}/"; then
+      stop_problem="its activities are still present"
+    else
+      echo "Previous ${app_id} activities are gone; starting the Maestro flow"
       return 0
     fi
-    polls=$((polls + 1))
+    if [ "$(date +%s)" -ge "$stop_deadline" ]; then
+      echo "ERROR: ${app_id} was not fully stopped within ${stop_limit_seconds}s before the Maestro flow: ${stop_problem}" >&2
+      return 1
+    fi
     sleep 1
   done
-  echo "[repro] previous ${app_id} activities are still there after ${polls} waits; continuing"
 }
 
 run_flow() {
   set +e
   rm -rf "$debug_dir"
   if [ "$platform" = "android" ]; then
-    stop_previous_android_app
+    stop_previous_android_app || return 1
   fi
   maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
@@ -225,8 +230,8 @@ if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
   echo "Recording safe area after screenshot at ${safe_area_after_file}"
   safe_area_flow_path=".maestro/safe-area-814-android.yaml"
   safe_area_log_file="${run_tmp_dir}/safe-area-814.log"
+  stop_previous_android_app || exit 1
   set +e
-  stop_previous_android_app
   maestro_cmd test --debug-output "$safe_area_maestro_output" -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${safe_area_after_maestro}" "$safe_area_flow_path" >"$safe_area_log_file" 2>&1
   safe_area_status=$?
   set -e
