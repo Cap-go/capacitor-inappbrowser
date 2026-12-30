@@ -1460,8 +1460,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         final String id = webViewDialog.getInstanceId();
         Runnable apply = () -> {
             try {
-                webViewDialog.applyBundledAssetResolution(resolution, localUrl);
-                webViewDialog.setUrl(resolvedUrl);
+                webViewDialog.requestUrl(resolution, localUrl);
             } catch (Exception e) {
                 cancelUrlRequest(id, publication);
                 Log.e("InAppBrowser", "Error setting URL: " + e.getMessage());

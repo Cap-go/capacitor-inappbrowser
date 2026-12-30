@@ -6047,16 +6047,16 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
     }
 
-    public void applyBundledAssetResolution(BundledAssetSupport.Resolution resolution, String localUrl) {
+    private void applyBundledAssetResolution(BundledAssetSupport.Resolution resolution, String localUrl) {
         if (_options == null || resolution == null) {
             return;
         }
 
-        bundledAssetLocalUrl = localUrl;
-
         synchronized (bundledAssetLoaderLock) {
-            // Everything that reads the WebView comes first, so a request that fails here leaves no trace.
+            // Everything in the WebView that can fail comes first, so a rejected request leaves no trace.
             int currentIndex = _webView != null ? _webView.copyBackForwardList().getCurrentIndex() : -1;
+            applyTrustedBundledFileCrossOriginSettings(resolution.url);
+            bundledAssetLocalUrl = localUrl;
             beginRequestedNavigation(CapgoInAppBrowserPlugin.usableUrl(resolution.url));
             bundledAssetLoader = null;
             _options.setUrl(resolution.url);
@@ -6434,24 +6434,43 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return loader.shouldInterceptRequest(request.getUrl());
     }
 
+    /**
+     * Requests a new URL. If this throws, the earlier request and options still apply, because the settings change before the
+     * new request is recorded. Load errors after that are only logged.
+     */
+    void requestUrl(BundledAssetSupport.Resolution resolution, String localUrl) {
+        applyBundledAssetResolution(resolution, localUrl);
+        if (isLoadableUrl(resolution.url)) {
+            loadUrl(resolution.url);
+        }
+    }
+
     public void setUrl(String url) {
+        if (isLoadableUrl(url)) {
+            applyTrustedBundledFileCrossOriginSettings(url);
+            loadUrl(url);
+        }
+    }
+
+    private boolean isLoadableUrl(String url) {
         if (_webView == null) {
             Log.w("InAppBrowser", "Cannot set URL - WebView is null");
-            return;
+            return false;
         }
 
         if (url == null || url.trim().isEmpty()) {
             Log.w("InAppBrowser", "Cannot set empty URL");
-            return;
+            return false;
         }
 
         if (BundledAssetSupport.isFileUrl(url) && !BundledAssetSupport.isTrustedBundledFileUrl(url)) {
             Log.e("InAppBrowser", "Rejected untrusted file URL");
-            return;
+            return false;
         }
+        return true;
+    }
 
-        applyTrustedBundledFileCrossOriginSettings(url);
-
+    private void loadUrl(String url) {
         try {
             if (loadHtmlDataUrlIfNeeded(url)) {
                 return;

@@ -6698,6 +6698,73 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         }
     }
 
+    /** Fails the next setUrl() once, when it changes the WebView settings after it copied the history. */
+    private static void failSetUrlOnSettings(TestPlugin plugin, WebViewDialog dialog, String url) {
+        UrlTrackingWebView view = (UrlTrackingWebView) dialog.getManagedWebView();
+        view.historyCopied = false;
+        view.rejectNextSettings = true;
+        TestCall call = setUrlCall(dialog.getInstanceId(), url);
+        plugin.setUrl(call);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(view.historyCopied);
+        assertFalse(view.rejectNextSettings);
+        assertTrue(call.rejection != null);
+        assertFalse(call.resolved);
+    }
+
+    @Test
+    public void setUrlRejectedBySettingsKeepsInitialUrlOfWebViewWithoutPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = dialogWithTrackedUrl(plugin.host, OWN_URL, null);
+        register(plugin, "other", other, true);
+        connectCallbacks(plugin, other);
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+
+        failSetUrlOnSettings(plugin, other, NEXT_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertEquals(OWN_URL, other.getOptions().getUrl());
+        assertNull(requestedUrl(plugin, "other"));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+        assertReactivatedOtherTargets(plugin, OWN_URL, NEXT_URL);
+
+        // The same request works once the settings do.
+        TestCall retry = setUrlCall("other", NEXT_URL);
+        plugin.setUrl(retry);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(retry.resolved);
+        assertTrue(other.hasPendingRequestedNavigation());
+        assertReactivatedOtherTargets(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void setUrlRejectedBySettingsKeepsEarlierPendingOne() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        // WebView reports the URL of a load before it commits.
+        ((UrlTrackingWebView) other.getManagedWebView()).trackedUrl = NEXT_URL;
+        failSetUrlOnSettings(plugin, other, NEWER_URL);
+        assertTrue(other.hasPendingRequestedNavigation());
+        assertEquals(NEXT_URL, other.getOptions().getUrl());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, NEWER_URL);
+        assertReactivatedOtherTargets(plugin, NEXT_URL, NEWER_URL);
+        startPage(other, NEXT_URL);
+        commitPage(other, NEXT_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertReactivatedOtherTargets(plugin, NEXT_URL, NEWER_URL);
+    }
+
+    @Test
+    public void setUrlRejectedBySettingsOfInactiveWebViewIsNoTargetOnceActivated() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = dialogWithTrackedUrl(plugin.host, OWN_URL, null);
+        register(plugin, "other", other, false);
+        failSetUrlOnSettings(plugin, other, NEXT_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        show(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
     @Test
     public void rejectedSetUrlKeepsNewerQueuedOne() throws Exception {
         TestPlugin plugin = pluginWithParent();
@@ -7303,13 +7370,25 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         }
 
         private boolean rejectCopy;
+        private boolean rejectNextSettings;
+        private boolean historyCopied;
 
         @Override
         public android.webkit.WebBackForwardList copyBackForwardList() {
             if (rejectCopy) {
                 throw new IllegalStateException("simulated failure applying navigation");
             }
+            historyCopied = true;
             return super.copyBackForwardList();
+        }
+
+        @Override
+        public android.webkit.WebSettings getSettings() {
+            if (rejectNextSettings) {
+                rejectNextSettings = false;
+                throw new IllegalStateException("simulated failure changing settings");
+            }
+            return super.getSettings();
         }
     }
 
