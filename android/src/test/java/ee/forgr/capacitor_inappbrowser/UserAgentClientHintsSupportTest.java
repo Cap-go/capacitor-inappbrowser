@@ -6,6 +6,7 @@ import static org.junit.Assert.assertSame;
 
 import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.UserAgentMetadata.BrandVersion;
+import java.util.ArrayList;
 import java.util.Arrays;
 import org.junit.Test;
 
@@ -306,8 +307,52 @@ public class UserAgentClientHintsSupportTest {
     }
 
     @Test
-    public void explicitEngineInExtensionOverridesStockEngine() {
+    public void repeatedSetUrlAlignmentUsesOriginalMetadataAfterEmptyFullVersion() {
+        UserAgentClientHintsSupport hints = new UserAgentClientHintsSupport(WEBVIEW_UA, metadata());
+        ArrayList<UserAgentMetadata> writes = new ArrayList<>();
+        hints.align("Firefox/", writes::add);
+        hints.align("Firefox/", writes::add);
+        assertEquals(1, writes.size());
+        assertEquals("", writes.get(0).getFullVersion());
+        hints.align(WEBVIEW_UA + " EdgA/132.0", writes::add);
+        assertEquals(brand("Chromium", "121", "121.0.1"), writes.get(1).getBrandVersionList().get(0));
+        hints.align("Firefox/", writes::add);
+        assertEquals(writes.get(0), writes.get(2));
+    }
+
+    @Test
+    public void skipsWritesForUnchangedMetadata() {
+        UserAgentClientHintsSupport hints = new UserAgentClientHintsSupport(WEBVIEW_UA, metadata());
+        ArrayList<UserAgentMetadata> writes = new ArrayList<>();
+        hints.align("MyApp/1", writes::add);
+        hints.align(WEBVIEW_UA + " Chrome/134.0 EdgA/", writes::add);
+        assertEquals(0, writes.size());
+    }
+
+    @Test
+    public void unversionedProductsNeverBorrowAnotherTokensVersion() {
+        for (String ua : new String[] {
+            "Chrome/131.0.0.0 EdgA/",
+            "Version/17.0 EdgiOS/ Safari/605.1.15",
+            "Version/4.0 Chrome/ Safari/537.36",
+            "Chrome/131.0.0.0 Firefox/"
+        }) {
+            assertNull(ua, UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
+            assertEquals(ua, "", UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), ua, WEBVIEW_UA).getFullVersion());
+        }
+    }
+
+    @Test
+    public void gluedExtensionDoesNotCreateATokenBoundary() {
+        assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(WEBVIEW_UA + "Chrome/134.0", WEBVIEW_UA));
         String ua = WEBVIEW_UA + "Chrome/134.0 EdgA/132.0";
+        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), ua, WEBVIEW_UA);
+        assertEquals(brand("Chromium", "121", "121.0.1"), result.getBrandVersionList().get(0));
+    }
+
+    @Test
+    public void explicitEngineInExtensionOverridesStockEngine() {
+        String ua = WEBVIEW_UA + " Chrome/134.0 EdgA/132.0";
         UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), ua, WEBVIEW_UA);
         assertEquals(brand("Chromium", "134", "134.0"), result.getBrandVersionList().get(0));
         assertEquals(brand("Microsoft Edge", "132", "132.0"), result.getBrandVersionList().get(2));

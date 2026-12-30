@@ -4,6 +4,7 @@ import androidx.webkit.UserAgentMetadata;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Maps a custom User-Agent string to the browser brand name used in Sec-CH-UA metadata.
@@ -11,18 +12,38 @@ import java.util.List;
  */
 final class UserAgentClientHintsSupport {
 
-    private UserAgentClientHintsSupport() {}
+    private final String defaultUserAgent;
+    private final UserAgentMetadata baseMetadata;
+    private String lastAlignedUserAgent;
+
+    UserAgentClientHintsSupport(String defaultUserAgent, UserAgentMetadata baseMetadata) {
+        this.defaultUserAgent = defaultUserAgent;
+        this.baseMetadata = baseMetadata;
+    }
+
+    // AndroidX cannot read back an empty full version. Always derive overrides from the original metadata.
+    void align(String userAgent, Consumer<UserAgentMetadata> writeMetadata) {
+        if (userAgent.equals(lastAlignedUserAgent)) {
+            return;
+        }
+        UserAgentMetadata aligned = buildAlignedUserAgentMetadata(baseMetadata, userAgent, defaultUserAgent);
+        if (aligned != baseMetadata) {
+            writeMetadata.accept(aligned);
+            lastAlignedUserAgent = userAgent;
+        }
+    }
 
     static UserAgentMetadata buildAlignedUserAgentMetadata(UserAgentMetadata current, String userAgent, String defaultUserAgent) {
         boolean extendingDefault = isExtendingDefault(userAgent, defaultUserAgent);
         boolean extendingWebViewDefault = extendingDefault && retainsAndroidWebViewClientHints(defaultUserAgent);
         String effectiveUa = extendingWebViewDefault ? stripDefaultUserAgent(userAgent, defaultUserAgent) : userAgent;
-        String product = clientHintBrandForUserAgent(effectiveUa);
-        if (product == null) {
+        Product match = matchProduct(effectiveUa);
+        if (match == null) {
             return current;
         }
 
-        String brandFullVersion = clientHintBrandFullVersionForUserAgent(effectiveUa);
+        String product = match.brand;
+        String brandFullVersion = match.version;
         if (extendingDefault && brandFullVersion == null) {
             return current;
         }
@@ -83,8 +104,8 @@ final class UserAgentClientHintsSupport {
                 Field field = UserAgentMetadata.Builder.class.getDeclaredField("mFullVersion");
                 field.setAccessible(true);
                 field.set(metadata, "");
-            } catch (ReflectiveOperationException failure) {
-                throw new IllegalStateException("Cannot clear WebView full version", failure);
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // Leave the full version unset if the private field changes or access is denied.
             }
         }
     }
@@ -98,7 +119,11 @@ final class UserAgentClientHintsSupport {
     }
 
     private static String stripDefaultUserAgent(String userAgent, String defaultUserAgent) {
-        return userAgent.replace(defaultUserAgent, " ");
+        // Mask the stock tokens without creating a token boundary for a glued suffix.
+        return userAgent.replace(
+            defaultUserAgent,
+            Character.isWhitespace(defaultUserAgent.charAt(defaultUserAgent.length() - 1)) ? " " : "#"
+        );
     }
 
     static String clientHintBrandForUserAgent(String userAgent, String defaultUserAgent) {
@@ -138,88 +163,59 @@ final class UserAgentClientHintsSupport {
         return "Chromium".equals(metadataBrand) && shouldAlignChromiumEngineVersions(userAgent);
     }
 
-    static String clientHintBrandForUserAgent(String userAgent) {
-        if (userAgent == null || userAgent.isEmpty()) {
+    private record Product(String brand, String version) {}
+
+    private static Product matchProduct(String userAgent) {
+        if (userAgent == null || userAgent.isEmpty() || retainsAndroidWebViewClientHints(userAgent)) {
             return null;
         }
-        if (retainsAndroidWebViewClientHints(userAgent)) {
-            return null;
+        if (hasToken(userAgent, "EdgA/")) {
+            return new Product("Microsoft Edge", versionAfterToken(userAgent, "EdgA/"));
         }
-        if (hasToken(userAgent, "EdgA/") || hasToken(userAgent, "Edg/")) {
-            return "Microsoft Edge";
+        if (hasToken(userAgent, "Edg/")) {
+            return new Product("Microsoft Edge", versionAfterToken(userAgent, "Edg/"));
         }
         if (hasToken(userAgent, "EdgiOS/")) {
-            return "Microsoft Edge";
+            return new Product("Microsoft Edge", versionAfterToken(userAgent, "EdgiOS/"));
         }
         if (hasToken(userAgent, "FxiOS/")) {
-            return "Firefox";
+            return new Product("Firefox", versionAfterToken(userAgent, "FxiOS/"));
         }
         if (hasToken(userAgent, "Firefox/")) {
-            return "Firefox";
+            return new Product("Firefox", versionAfterToken(userAgent, "Firefox/"));
         }
         if (hasToken(userAgent, "SamsungBrowser/")) {
-            return "Samsung Internet";
+            return new Product("Samsung Internet", versionAfterToken(userAgent, "SamsungBrowser/"));
         }
-        if (hasToken(userAgent, "OPR/") || hasToken(userAgent, "Opera/")) {
-            return "Opera";
+        if (hasToken(userAgent, "OPR/")) {
+            return new Product("Opera", versionAfterToken(userAgent, "OPR/"));
+        }
+        if (hasToken(userAgent, "Opera/")) {
+            return new Product("Opera", versionAfterToken(userAgent, "Opera/"));
         }
         if (hasToken(userAgent, "CriOS/")) {
-            return "Google Chrome";
-        }
-        if (hasToken(userAgent, "Chromium/")) {
-            return "Google Chrome";
+            return new Product("Google Chrome", versionAfterToken(userAgent, "CriOS/"));
         }
         if (hasToken(userAgent, "Chrome/")) {
-            return "Google Chrome";
+            return new Product("Google Chrome", versionAfterToken(userAgent, "Chrome/"));
+        }
+        if (hasToken(userAgent, "Chromium/")) {
+            return new Product("Google Chrome", versionAfterToken(userAgent, "Chromium/"));
         }
         if (hasToken(userAgent, "Safari/")) {
-            return "Safari";
+            return new Product("Safari", versionAfterToken(userAgent, "Version/"));
         }
         return null;
     }
 
-    /**
-     * Full version for the aligned browser brand, parsed from the custom UA (not WebView defaults).
-     */
+    static String clientHintBrandForUserAgent(String userAgent) {
+        Product product = matchProduct(userAgent);
+        return product == null ? null : product.brand;
+    }
+
     static String clientHintBrandFullVersionForUserAgent(String userAgent) {
-        if (userAgent == null || userAgent.isEmpty()) {
-            return null;
-        }
-        if (retainsAndroidWebViewClientHints(userAgent)) {
-            return null;
-        }
-        String version = versionAfterToken(userAgent, "EdgA/");
-        if (version == null) {
-            version = versionAfterToken(userAgent, "Edg/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "EdgiOS/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "FxiOS/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "Firefox/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "SamsungBrowser/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "OPR/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "Opera/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "CriOS/");
-        }
-        if (version == null) {
-            version = chromiumEngineFullVersionFromUserAgent(userAgent);
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "Version/");
-        }
-        return version;
+        Product product = matchProduct(userAgent);
+        return product == null ? null : product.version;
     }
 
     /**

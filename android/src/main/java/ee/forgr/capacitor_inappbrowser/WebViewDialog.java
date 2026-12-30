@@ -88,7 +88,6 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
-import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewAssetLoader;
@@ -384,7 +383,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private SwipeRefreshLayout swipeRefreshLayout;
     private boolean reloadFromGestureInProgress = false;
     private WebView _webView;
-    private String defaultUserAgent;
+    private UserAgentClientHintsSupport userAgentClientHints;
     private FullscreenWindowState nativeFullscreenWindow;
     private FullscreenWindowState mediaFullscreenWindow;
     private MaterialButton fullscreenExitButton;
@@ -3100,7 +3099,18 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
         this._webView = findViewById(R.id.browser_view);
         // Later setUrl calls reapply the override, so capture the original only once.
-        defaultUserAgent = _webView.getSettings().getUserAgentString();
+        WebSettings initialSettings = _webView.getSettings();
+        userAgentClientHints = null;
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                userAgentClientHints = new UserAgentClientHintsSupport(
+                    initialSettings.getUserAgentString(),
+                    WebSettingsCompat.getUserAgentMetadata(initialSettings)
+                );
+            }
+        } catch (Exception e) {
+            Log.w("InAppBrowser", "Could not capture default user agent client hints: " + e.getMessage());
+        }
 
         this.swipeRefreshLayout = findViewById(R.id.content_browser_layout);
         if (this.swipeRefreshLayout != null) {
@@ -5687,20 +5697,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     // WebView" brand, so servers that read client hints see a different browser than the custom
     // user agent names. When the custom UA matches a known browser, align the WebView brand entry.
     private void alignUserAgentClientHints(String userAgent) {
-        String clientHintBrand = UserAgentClientHintsSupport.clientHintBrandForUserAgent(userAgent, defaultUserAgent);
-        if (clientHintBrand == null) {
+        if (userAgentClientHints == null) {
             return;
         }
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
-            return;
-        }
-        WebSettings settings = _webView.getSettings();
         try {
-            UserAgentMetadata metadata = WebSettingsCompat.getUserAgentMetadata(settings);
-            WebSettingsCompat.setUserAgentMetadata(
-                settings,
-                UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata, userAgent, defaultUserAgent)
-            );
+            userAgentClientHints.align(userAgent, (metadata) -> WebSettingsCompat.setUserAgentMetadata(_webView.getSettings(), metadata));
         } catch (Exception e) {
             Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
         }
