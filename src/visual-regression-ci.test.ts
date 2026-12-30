@@ -259,8 +259,8 @@ case "$*" in
       echo "$((left - 1))" > "$WORKSPACE/polls-left"
     fi
     ;;
-  'exec-out screencap -p') printf screen ;;
-  'logcat -d -v threadtime') cat "$WORKSPACE/logcat-input" ;;
+  'exec-out screencap -p') echo capture >> "$WORKSPACE/events"; printf screen ;;
+  'logcat -d -v threadtime') echo capture >> "$WORKSPACE/events"; cat "$WORKSPACE/logcat-input" ;;
 esac
 `,
         // A clock that only sleep moves forward keeps the bounded wait instant.
@@ -318,6 +318,28 @@ exec "$@"
         expect(read('screenshot.png')).toBe('screen');
         expect(read('maestro-output.log')).toBe('maestro run 1\n');
         expect(read('logcat.txt')).toBe(`${keptLogcat.join('\n')}\n`);
+      });
+    });
+
+    it('skips the adb captures but keeps the Maestro output and status without a timeout command', () => {
+      withWorkspace((workspace) => {
+        // The system directories can have a timeout command, so link only the tools that the run needs.
+        const toolsDir = path.join(workspace.workspaceDir, 'tools');
+        mkdirSync(toolsDir);
+        for (const tool of 'sh env basename cat cp dirname grep ls mkdir mktemp rm tr wc'.split(' ')) {
+          const dir = ['/usr/bin', '/bin'].find((candidate) => existsSync(path.join(candidate, tool)));
+          symlinkSync(path.join(dir ?? '/bin', tool), path.join(toolsDir, tool));
+        }
+        rmSync(path.join(workspace.stubBinDir, 'timeout'));
+        const result = runAndroid(workspace, { FAIL_RUNS: '1', PATH: `${workspace.stubBinDir}:${toolsDir}` });
+        expect(result.status).toBe(7);
+        expect(result.stdout).toContain('Skipping the screenshot and logcat: no timeout command');
+        expect(result.stderr).not.toContain('not found');
+        const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
+        expect(readdirSync(dir)).toEqual(['maestro-output.log']);
+        expect(readFileSync(path.join(dir, 'maestro-output.log'), 'utf8')).toBe('maestro run 1\n');
+        const events = readFileSync(path.join(workspace.workspaceDir, 'events'), 'utf8');
+        expect(events).not.toContain('capture');
       });
     });
 

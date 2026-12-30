@@ -83,11 +83,7 @@ print_timeline() {
 
 # Keep a hung adb from using up the CI job time.
 bounded_adb() {
-  if command -v timeout >/dev/null 2>&1; then
-    timeout -k 2s 15s adb "$@" </dev/null
-  else
-    adb "$@" </dev/null
-  fi
+  timeout -k 2s 15s adb "$@" </dev/null
 }
 
 # Save the screen, the lifecycle and crash lines of logcat, and the Maestro output of a failed run.
@@ -107,6 +103,10 @@ save_android_diagnostics() {
     mkdir -p "$diagnostics_dir" || exit 0
     echo "Saving Android Maestro diagnostics to ${diagnostics_dir}"
     cp "$2" "${diagnostics_dir}/maestro-output.log"
+    if ! command -v timeout >/dev/null 2>&1; then
+      echo "Skipping the screenshot and logcat: no timeout command to bound adb"
+      exit 0
+    fi
     bounded_adb exec-out screencap -p >"${diagnostics_dir}/screenshot.png"
     # A line is: date time pid tid level tag: message
     bounded_adb logcat -d -v threadtime |
