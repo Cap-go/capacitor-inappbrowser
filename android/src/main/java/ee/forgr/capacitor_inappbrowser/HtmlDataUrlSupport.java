@@ -19,7 +19,14 @@ final class HtmlDataUrlSupport {
         return url != null && url.toLowerCase(Locale.ROOT).startsWith("data:");
     }
 
-    /** loadDataWithBaseURL() commits as a data: URL that ends where the content would start. */
+    /**
+     * What a commit of loadDataWithBaseURL() reports. WebView encodes the content itself, always as UTF-8 and base64, and leaves
+     * it out of the URL.
+     */
+    static String historyUrlOfHtml(String mimeType) {
+        return "data:" + (mimeType == null || mimeType.isEmpty() ? "text/html" : mimeType) + ";charset=utf-8" + BASE64_MARKER;
+    }
+
     static boolean isDataUrlWithoutContent(String url) {
         return isDataUrl(url) && url.indexOf(',') == url.length() - 1;
     }
