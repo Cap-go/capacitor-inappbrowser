@@ -65,6 +65,8 @@ final class PageLoadTracker {
         private int startOrder = 0;
         // Another page committed that this load may have been canceled for.
         private boolean doubtful = false;
+        // Another document committed since this load was requested.
+        private boolean survivedCommit = false;
 
         private Load(Document document, int request, boolean isReturn) {
             this.document = document;
@@ -112,6 +114,9 @@ final class PageLoadTracker {
     // What getUrl() reported at the latest commit, or null once it changed. Until then it says nothing about newer navigations,
     // because it may still lag behind.
     private String liveUrlAtCommit = null;
+    // Whether getUrl() reported the current document at its commit or since. Until then a change may be it catching up with
+    // earlier navigations.
+    private boolean liveUrlCaughtUp = false;
     private int starts = 0;
     private int latestBlankStart = 0;
 
@@ -180,6 +185,7 @@ final class PageLoadTracker {
             // An earlier load that may have been canceled needs evidence that it is the one.
             (candidate) ->
                 candidate.document.commitKey.equals(key) &&
+                !mayRepeatCurrentCommit(candidate, liveUrl) &&
                 (!candidate.doubtful || (candidate.isStarted() && candidate.document.isLive(liveUrl)))
         );
         Document document = load != null ? load.document : documentWithoutLoad(reportedUrl, key, liveUrl);
@@ -201,6 +207,13 @@ final class PageLoadTracker {
                 pending.doubtful = true;
             }
         }
+        for (Load pending : pendingLoads) {
+            pending.survivedCommit = true;
+        }
+        if (document != current) {
+            // A document that is only known from its commit was told apart by a blank live URL.
+            liveUrlCaughtUp = document.isLive(liveUrl) || (load == null && liveUrl.isEmpty());
+        }
         current = document;
         liveUrlAtCommit = liveUrl;
         return new Commit(pageUrl, load != null && !load.isReturn ? load : null);
@@ -209,6 +222,7 @@ final class PageLoadTracker {
     /** about:blank committed, so nothing that started before it will. It may be a late callback, so the document stays. */
     void recordBlankCommit(String liveUrl) {
         observeLiveUrl(liveUrl);
+        liveUrlCaughtUp |= liveUrl.isEmpty();
         forgetReturnsUntil(latestBlankStart);
     }
 
@@ -221,6 +235,19 @@ final class PageLoadTracker {
         if (!liveUrl.equals(liveUrlAtCommit)) {
             liveUrlAtCommit = null;
         }
+        liveUrlCaughtUp |= current != null && current.isLive(liveUrl);
+    }
+
+    /**
+     * Whether the commit may just as well be another one of the current document. That is so for a load that was already
+     * pending when that document committed, until its start or the live URL tells about it.
+     */
+    private boolean mayRepeatCurrentCommit(Load load, String liveUrl) {
+        if (!load.survivedCommit || load.isStarted() || !current.commitKey.equals(load.document.commitKey)) {
+            return false;
+        }
+        boolean isLiveUrlEvidence = liveUrlCaughtUp && !liveUrl.equals(liveUrlAtCommit) && !current.isLive(liveUrl);
+        return !isLiveUrlEvidence || !load.document.isLive(liveUrl);
     }
 
     private void forgetReturnsUntil(int startOrder) {
@@ -241,7 +268,8 @@ final class PageLoadTracker {
     /** Without a load or a start, this is a navigation within the current document, or one that only the live URL tells about. */
     private Document documentWithoutLoad(String reportedUrl, String key, String liveUrl) {
         boolean isCurrentKey = current != null && current.commitKey.equals(key);
-        if (isCurrentKey && (liveUrl.equals(liveUrlAtCommit) || current.isLive(liveUrl))) {
+        // While getUrl() lags behind the current document, a change of it says nothing about a newer navigation.
+        if (isCurrentKey && (!liveUrlCaughtUp || liveUrl.equals(liveUrlAtCommit) || current.isLive(liveUrl))) {
             return current;
         }
         for (Document document : committedDocuments) {

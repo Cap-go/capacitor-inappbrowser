@@ -5915,6 +5915,359 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
     }
 
+    private static TestCall openWebViewCall(String url, boolean hidden) {
+        JSObject data = new JSObject();
+        data.put("url", url);
+        data.put("hidden", hidden);
+        return new TestCall(data) {
+            @Override
+            public void resolve(JSObject result) {
+                super.resolve();
+            }
+        };
+    }
+
+    private static void prepareForOpenWebView(TestPlugin plugin) throws Exception {
+        plugin.host.setTheme(com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
+        plugin.bridge = bridgeWithWebView(plugin.host);
+    }
+
+    /** The only registered WebView that was opened with this URL. */
+    private static String idOfWebViewWithUrl(TestPlugin plugin, String url) throws Exception {
+        Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("webViewDialogs");
+        field.setAccessible(true);
+        String found = null;
+        for (Map.Entry<?, ?> entry : ((Map<?, ?>) field.get(plugin)).entrySet()) {
+            if (url.equals(((WebViewDialog) entry.getValue()).getOptions().getUrl())) {
+                assertNull(found);
+                found = (String) entry.getKey();
+            }
+        }
+        assertNotNull(found);
+        return found;
+    }
+
+    /** Clears without running the queued UI work, which holds the registration of an opened WebView. */
+    private static void assertClearCookiesBeforeUiWorkClearsOnly(TestPlugin plugin, String clearedUrl, String keptUrl) throws Exception {
+        CookieManager.getInstance().setCookie(clearedUrl, "session=target");
+        CookieManager.getInstance().setCookie(keptUrl, "session=other");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        // The cookies are cleared even if there is no registered WebView to run a script in.
+        assertEquals(activeWebViewId(plugin) != null ? null : "WebView is not initialized", clear.rejection);
+        assertEquals("session=other", CookieManager.getInstance().getCookie(keptUrl));
+        assertEquals("session=del", CookieManager.getInstance().getCookie(clearedUrl));
+    }
+
+    @Test
+    public void hiddenOpenWebViewKeepsActiveWebViewAsTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        prepareForOpenWebView(plugin);
+        TestCall open = openWebViewCall(OWN_URL, true);
+        runOnPluginThread(() -> plugin.openWebView(open));
+        assertNull(open.rejection);
+        assertEquals("parent", activeWebViewId(plugin));
+        assertEquals("parent", currentUrlWebViewId(plugin));
+        assertEquals(PARENT_URL, currentUrl(plugin));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, PARENT_URL, OWN_URL);
+        assertFalse(open.resolved);
+
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(open.resolved);
+        assertEquals("parent", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, OWN_URL);
+
+        String hidden = idOfWebViewWithUrl(plugin, OWN_URL);
+        assertTrue(plugin.getDialog(hidden).getOptions().isHidden());
+        assertFalse(plugin.getDialog(hidden).isActiveForBackNavigation());
+        show(plugin, hidden);
+        assertEquals(hidden, activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, PARENT_URL);
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, OWN_URL);
+    }
+
+    @Test
+    public void visibleOpenWebViewBecomesTargetBeforeAndAfterItsRegistration() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        prepareForOpenWebView(plugin);
+        TestCall open = openWebViewCall(OWN_URL, false);
+        runOnPluginThread(() -> plugin.openWebView(open));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, OWN_URL, PARENT_URL);
+        assertClearCookiesClearsOnly(plugin, OWN_URL, PARENT_URL);
+        assertEquals(idOfWebViewWithUrl(plugin, OWN_URL), activeWebViewId(plugin));
+    }
+
+    @Test
+    public void firstHiddenOpenWebViewIsTarget() throws Exception {
+        TestPlugin plugin = new TestPlugin(Robolectric.buildActivity(AppCompatActivity.class).get());
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(OWN_URL, true)));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, OWN_URL, NEXT_URL);
+        ShadowLooper.shadowMainLooper().idle();
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+        String first = idOfWebViewWithUrl(plugin, OWN_URL);
+        assertEquals(first, activeWebViewId(plugin));
+
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(NEXT_URL, true)));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, OWN_URL, NEXT_URL);
+        ShadowLooper.shadowMainLooper().idle();
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+        assertEquals(first, activeWebViewId(plugin));
+    }
+
+    @Test
+    public void hiddenOpenWebViewKeepsEarlierOpenThatIsNotRegisteredYet() throws Exception {
+        for (boolean firstHidden : new boolean[] { false, true }) {
+            TestPlugin plugin = new TestPlugin(Robolectric.buildActivity(AppCompatActivity.class).get());
+            prepareForOpenWebView(plugin);
+            runOnPluginThread(() -> {
+                plugin.openWebView(openWebViewCall(OWN_URL, firstHidden));
+                plugin.openWebView(openWebViewCall(NEXT_URL, true));
+            });
+            assertClearCookiesBeforeUiWorkClearsOnly(plugin, OWN_URL, NEXT_URL);
+            ShadowLooper.shadowMainLooper().idle();
+            assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+            assertEquals(idOfWebViewWithUrl(plugin, OWN_URL), activeWebViewId(plugin));
+        }
+    }
+
+    @Test
+    public void closingActiveWebViewMakesHiddenOpenWebViewTheTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(OWN_URL, true)));
+        // The active WebView is gone before the hidden one is registered.
+        unregister(plugin, "parent");
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals(idOfWebViewWithUrl(plugin, OWN_URL), activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, PARENT_URL);
+    }
+
+    /** Requests this data: URL and then NEXT_URL, and reports the start and the commit of the first one only. */
+    private static WebViewDialog parentWithLateDataCommit(TestPlugin plugin, String data, String history) throws Exception {
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        TestCall first = setUrlCall("parent", data);
+        TestCall second = setUrlCall("parent", NEXT_URL);
+        runOnPluginThread(() -> {
+            plugin.setUrl(first);
+            plugin.setUrl(second);
+        });
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(first.resolved && second.resolved);
+        assertEquals(NEXT_URL, currentUrl(plugin));
+        reportStart(parent, data);
+        reportHistory(parent, history);
+        assertTrue(parent.hasPendingRequestedNavigation());
+        assertEquals(NEXT_URL, parent.getOptions().getUrl());
+        assertEquals(history, parent.getLastCommittedUrl());
+        return parent;
+    }
+
+    private static void assertLateDataCommitKeepsNewerSetUrlAsTarget(String data, String history) throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithLateDataCommit(plugin, data, history);
+        // Right away, without activating the WebView again.
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        reportHistory(parent, history);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        // The late page is live now.
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = history;
+        reportHistory(parent, history);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        assertFalse(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void lateHtmlDataCommitKeepsNewerSetUrlAsTarget() throws Exception {
+        assertLateDataCommitKeepsNewerSetUrlAsTarget("data:text/html,<p>1</p>", "data:text/html,<p>1</p>");
+    }
+
+    @Test
+    public void lateTextDataCommitKeepsNewerSetUrlAsTarget() throws Exception {
+        assertLateDataCommitKeepsNewerSetUrlAsTarget("data:text/plain,1", "data:text/plain,1");
+    }
+
+    @Test
+    public void lateInlineHtmlCommitKeepsNewerSetUrlAsTargetRightAway() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", INLINE_HTML);
+        setUrlAndIdle(plugin, "parent", NEXT_URL);
+        reportStart(parent, "about:blank");
+        reportHistory(parent, HTML_HISTORY);
+        assertTrue(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void newerSetUrlIsTargetOnceItCommittedAfterReplacedDataUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithLateDataCommit(plugin, "data:text/html,<p>1</p>", "data:text/html,<p>1</p>");
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        assertEquals(NEXT_URL, parent.getLastCommittedUrl());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void repeatedInlineHtmlCommitDoesNotTakeBaseOfUnstartedDownloadPreview() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", INLINE_HTML);
+        loadDownloadPreview(parent);
+        startPage(parent, "about:blank");
+        for (int commit = 0; commit < 3; commit++) {
+            reportHistory(parent, HTML_HISTORY);
+            assertClearCookiesHasNoSite(plugin, PREVIEW_URL);
+        }
+        // The preview is still known once it starts.
+        reportStart(parent, PREVIEW_URL);
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesClearsOnly(plugin, PREVIEW_URL, PARENT_URL);
+    }
+
+    @Test
+    public void inlineHtmlThatBecomesLiveDoesNotTakeBaseOfUnstartedDownloadPreview() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", INLINE_HTML);
+        loadDownloadPreview(parent);
+        reportStart(parent, "about:blank");
+        reportHistory(parent, HTML_HISTORY);
+        // Both documents report about:blank, so this says nothing about the preview.
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = "about:blank";
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesHasNoSite(plugin, PREVIEW_URL);
+    }
+
+    @Test
+    public void downloadPreviewCommitsAsItsBaseOnceItStartsAfterInlineHtml() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", INLINE_HTML);
+        loadDownloadPreview(parent);
+        startPage(parent, "about:blank");
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesHasNoSite(plugin, PREVIEW_URL);
+        reportStart(parent, PREVIEW_URL);
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesClearsOnly(plugin, PREVIEW_URL, PARENT_URL);
+    }
+
+    @Test
+    public void unstartedHtmlCommitsAsItsBaseOnceOnlyItIsLive() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", INLINE_HTML);
+        loadHtmlWithBaseUrl(parent, NEXT_URL);
+        startPage(parent, "about:blank");
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesHasNoSite(plugin, NEXT_URL);
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = NEXT_URL;
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void historyReturnFromDownloadPreviewToInlineHtmlHasNoSite() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", INLINE_HTML);
+        startPage(parent, "about:blank");
+        reportHistory(parent, HTML_HISTORY);
+        loadDownloadPreview(parent);
+        reportStart(parent, PREVIEW_URL);
+        reportHistory(parent, HTML_HISTORY);
+        assertEquals(PREVIEW_URL, parent.getLastCommittedUrl());
+        reportStart(parent, "about:blank");
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesHasNoSite(plugin, PREVIEW_URL);
+    }
+
+    /** Returns to the proxy page from an ordinary one, which getUrl() keeps reporting, and then loads this data: URL. */
+    private static void assertDataUrlHasNoSiteAroundLiveUrlCatchUp(String mimeType, String data, boolean caughtUpBefore) throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL, mimeType, data);
+        UrlTrackingWebView view = (UrlTrackingWebView) parent.getManagedWebView();
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        reportStart(parent, PARENT_URL);
+        reportHistory(parent, data);
+        assertEquals(PARENT_URL, parent.getLastCommittedUrl());
+        if (caughtUpBefore) {
+            view.trackedUrl = PARENT_URL;
+        }
+        setUrlAndIdle(plugin, "parent", data);
+        reportStart(parent, data);
+        reportHistory(parent, data);
+        assertClearCookiesHasNoSite(plugin, PARENT_URL);
+        view.trackedUrl = PARENT_URL;
+        for (int commit = 0; commit < 2; commit++) {
+            reportHistory(parent, data);
+            assertClearCookiesHasNoSite(plugin, PARENT_URL);
+        }
+        view.trackedUrl = data;
+        reportHistory(parent, data);
+        assertClearCookiesHasNoSite(plugin, PARENT_URL);
+        // A start tells about a real return.
+        startPage(parent, PARENT_URL);
+        reportHistory(parent, data);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void directHtmlDataUrlHasNoSiteAfterLiveUrlCatchesUpWithProxyPage() throws Exception {
+        assertDataUrlHasNoSiteAroundLiveUrlCatchUp("text/html", HTML_HISTORY, false);
+    }
+
+    @Test
+    public void directTextDataUrlHasNoSiteAfterLiveUrlCatchesUpWithFailurePage() throws Exception {
+        assertDataUrlHasNoSiteAroundLiveUrlCatchUp("text/plain", FAILURE_HISTORY, false);
+    }
+
+    @Test
+    public void directDataUrlHasNoSiteIfLiveUrlCaughtUpBeforeIt() throws Exception {
+        assertDataUrlHasNoSiteAroundLiveUrlCatchUp("text/html", HTML_HISTORY, true);
+        assertDataUrlHasNoSiteAroundLiveUrlCatchUp("text/plain", FAILURE_HISTORY, true);
+    }
+
+    @Test
+    public void inlineHtmlHasNoSiteAfterLiveUrlCatchesUpWithProxyPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL);
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        reportStart(parent, PARENT_URL);
+        reportHistory(parent, HTML_HISTORY);
+        setUrlAndIdle(plugin, "parent", INLINE_HTML);
+        reportStart(parent, "about:blank");
+        reportHistory(parent, HTML_HISTORY);
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = PARENT_URL;
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesHasNoSite(plugin, PARENT_URL);
+    }
+
+    @Test
+    public void liveUrlAloneTellsAboutReturnOnceItReportedTheDataUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL);
+        setUrlAndIdle(plugin, "parent", HTML_HISTORY);
+        startPage(parent, HTML_HISTORY);
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesHasNoSite(plugin, PARENT_URL);
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = PARENT_URL;
+        reportHistory(parent, HTML_HISTORY);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
     /** Connects the dialog to the plugin the way openWebView() does through the options. */
     private static void connectCallbacks(TestPlugin plugin, WebViewDialog dialog) throws Exception {
         Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);

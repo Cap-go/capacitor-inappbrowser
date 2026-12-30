@@ -907,11 +907,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     /**
-     * Whether this live URL belongs only to a request that a newer setUrl() replaced, and never committed. The newer request
-     * may still redirect to the same URL, which then belongs to it. Main thread only.
+     * Whether this live URL belongs only to a request that a newer setUrl() replaced, even if it committed late. The newer
+     * request may still redirect to the same URL, which then belongs to it. Main thread only.
      */
     boolean isSupersededLiveUrl(String url) {
-        if (!hasPendingRequestedNavigation || !isUncommittedLiveUrl(url)) {
+        if (!hasPendingRequestedNavigation) {
             return false;
         }
         String canonical = BundledAssetSupport.canonicalHistoryUrl(CapgoInAppBrowserPlugin.usableUrl(url));
@@ -982,6 +982,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
         if (hasPendingBlankRequest || isStalePendingCallback(usable)) {
             lastCommittedUrl = usable;
+            if (hasPendingRequestedNavigation && !urlBeforePendingRequest.isEmpty() && !urlBeforePendingRequest.equals(usable)) {
+                // getUrl() may still report the page that this one replaced, which is no more the request than this one is.
+                supersededRequestUrls.add(BundledAssetSupport.canonicalHistoryUrl(urlBeforePendingRequest));
+            }
             urlBeforePendingRequest = usable;
             // The page before the request may also be the requested one. For a URL of a replaced request, a start or redirect
             // to another page proves nothing, because its own late commit looks the same.

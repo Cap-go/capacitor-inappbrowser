@@ -114,6 +114,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private long currentUrlPublications = 0;
     // Number of the plugin call publication that currentUrl still holds, or 0 after a navigation or sync replaced it.
     private long currentUrlPublication = 0;
+    // Number of openWebView() calls whose WebView is not registered yet.
+    private int pendingOpens = 0;
     // True when currentUrl came from a reported navigation or live WebView URL, false for options/requested fallbacks.
     private boolean currentUrlConfirmed = false;
     // Latest setUrl() of each registered WebView. It becomes the target only while its WebView is active, so requests for other
@@ -212,7 +214,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 if (webViewId.equals(activeWebViewId)) {
                     String usable = usableUrl(committedUrl);
                     if (!usable.isEmpty()) {
-                        updateCurrentUrl(usable, webViewId, true);
+                        syncCurrentUrlOnCommit(webViewId, dialog, usable);
                     }
                 }
             }
@@ -440,10 +442,6 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         };
     }
 
-    private WebViewDialog createManagedDialog(String webViewId, Options options) {
-        return createManagedDialog(webViewId, options, true);
-    }
-
     private WebViewDialog createManagedDialog(String webViewId, Options options, boolean makeActive) {
         if (fullscreenPaused) options.setFullscreen(false);
         WebViewDialog dialog = new WebViewDialog(
@@ -577,6 +575,19 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
+    /**
+     * Publishes the URL of an openWebView() call. A hidden WebView is not activated while another one is active, so its URL is
+     * only the target if it is the first one, counting those that are not registered yet.
+     */
+    private void publishOpenedUrl(String url, String webViewId, boolean hidden) {
+        synchronized (currentUrlLock) {
+            if (ActiveWebViewSupport.shouldActivateNewWebView(hidden, activeWebViewId != null || pendingOpens > 0)) {
+                setCurrentUrl(url, webViewId);
+            }
+            pendingOpens++;
+        }
+    }
+
     private long getCurrentUrlPublications() {
         synchronized (currentUrlLock) {
             return currentUrlPublications;
@@ -656,6 +667,22 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             currentUrlWebViewId = sourceWebViewId;
             currentUrlPublication = 0;
             currentUrlConfirmed = confirmed;
+        }
+    }
+
+    /**
+     * The active WebView committed a page. If its setUrl() is still pending afterwards, that was a late commit of an older
+     * navigation, so the requested URL stays the target.
+     */
+    private void syncCurrentUrlOnCommit(String id, WebViewDialog dialog, String committedUrl) {
+        synchronized (currentUrlLock) {
+            String requested = dialog != null && dialog.hasPendingRequestedNavigation() ? initialUrl(dialog) : "";
+            if (requested.isEmpty()) {
+                updateCurrentUrl(committedUrl, id, true);
+            } else if (currentUrl.isEmpty() || currentUrlConfirmed || !id.equals(currentUrlWebViewId)) {
+                // Otherwise it already is the request, a newer one, or a URL that it redirected to.
+                updateCurrentUrl(requested, id);
+            }
         }
     }
 
@@ -1956,12 +1983,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
 
         // Publish after all validation, so a rejected call leaves currentUrl unchanged, but before queuing the registration.
-        setCurrentUrl(options.getUrl(), webViewId);
+        publishOpenedUrl(options.getUrl(), webViewId, options.isHidden());
         this.getActivity().runOnUiThread(
             new Runnable() {
                 @Override
                 public void run() {
-                    WebViewDialog dialog = createManagedDialog(webViewId, options);
+                    synchronized (currentUrlLock) {
+                        pendingOpens--;
+                    }
+                    boolean makeActive = ActiveWebViewSupport.shouldActivateNewWebView(options.isHidden(), activeWebViewId != null);
+                    WebViewDialog dialog = createManagedDialog(webViewId, options, makeActive);
                     dialog.presentWebView();
                     if (options.isHidden()) {
                         dialog.setHidden(true);
