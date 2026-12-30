@@ -718,6 +718,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private volatile String lastCommittedUrl = "";
     private volatile boolean hasPendingRequestedNavigation = false;
     private volatile String urlBeforePendingRequest = "";
+    // Main thread only. Together they tell a requested navigation that ended on the page it started from apart from a late
+    // callback of that page.
+    private boolean pendingNavigationStarted = false;
+    private boolean pendingNavigationReturned = false;
     private AlertDialog backCloseConfirmDialog;
     private PermissionRequest pendingCameraLaunchPermissionRequest;
 
@@ -864,10 +868,48 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (isStalePendingCallback(usable)) {
             lastCommittedUrl = usable;
             urlBeforePendingRequest = usable;
+            pendingNavigationReturned = pendingNavigationStarted && isLiveUrl(usable);
             return;
         }
+        retirePendingRequestedNavigation();
+    }
+
+    private void retirePendingRequestedNavigation() {
         hasPendingRequestedNavigation = false;
         urlBeforePendingRequest = "";
+        pendingNavigationStarted = false;
+        pendingNavigationReturned = false;
+    }
+
+    private boolean isLiveUrl(String usableUrl) {
+        return usableUrl.equals(CapgoInAppBrowserPlugin.usableUrl(getUrl()));
+    }
+
+    /** A page other than the previous one started while it is the live URL, so the requested navigation is under way. */
+    private void recordPendingNavigationStart(String url) {
+        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
+        if (hasPendingRequestedNavigation && !usable.isEmpty() && !usable.equals(urlBeforePendingRequest) && isLiveUrl(usable)) {
+            pendingNavigationStarted = true;
+        }
+    }
+
+    /**
+     * WebView reports a start only for the final URL of a server redirect, so a redirect back to the previous page never
+     * starts another one. The redirect itself shows that the requested navigation is under way, because loadUrl() cancels
+     * older navigations.
+     */
+    private void recordPendingNavigationRedirect(WebResourceRequest request) {
+        if (hasPendingRequestedNavigation && request.isForMainFrame() && request.isRedirect()) {
+            pendingNavigationStarted = true;
+        }
+    }
+
+    /** Retires the request once its navigation finished on the page it started from. A late commit alone is not enough. */
+    private void recordPendingNavigationFinish(String url) {
+        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
+        if (pendingNavigationReturned && usable.equals(urlBeforePendingRequest) && isLiveUrl(usable)) {
+            retirePendingRequestedNavigation();
+        }
     }
 
     private void recordShownPage(String url) {
@@ -877,6 +919,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private void recordCommittedUrl(String url) {
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
         if (usable.isEmpty()) {
+            // The page that the requested navigation returned to was left before it finished.
+            if (pendingNavigationReturned && isLiveUrl(usable)) {
+                retirePendingRequestedNavigation();
+            }
             return;
         }
         lastCommittedUrl = usable;
@@ -5813,6 +5859,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             bundledAssetLoader = null;
             _options.setUrl(resolution.url);
             String requestedUrl = CapgoInAppBrowserPlugin.usableUrl(resolution.url);
+            if (!requestedUrl.isEmpty()) {
+                // Whatever an earlier pending request did says nothing about this one.
+                pendingNavigationStarted = false;
+                pendingNavigationReturned = false;
+            }
             if (!requestedUrl.isEmpty() && !hasPendingRequestedNavigation) {
                 urlBeforePendingRequest = CapgoInAppBrowserPlugin.usableUrl(getUrl());
                 hasPendingRequestedNavigation = true;
@@ -7087,6 +7138,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     Context context = view.getContext();
                     String url = request.getUrl().toString();
                     Log.d("InAppBrowser", "shouldOverrideUrlLoading: " + url);
+                    recordPendingNavigationRedirect(request);
 
                     if (HtmlDataUrlSupport.isDataUrl(url)) {
                         return false;
@@ -7756,6 +7808,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         return;
                     }
                     pendingCrossDocumentNavigation = true;
+                    recordPendingNavigationStart(url);
                     // The page-side blob producer dies with the old document, so finish or abort never arrive.
                     cancelBlobDownloadsFromReplacedDocument();
                     if (_options.getCallbacks() != null) {
@@ -7806,6 +7859,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         return;
                     }
                     pendingCrossDocumentNavigation = false;
+                    recordPendingNavigationFinish(url);
                     if (!isInitialized) {
                         isInitialized = true;
                         _webView.clearHistory();

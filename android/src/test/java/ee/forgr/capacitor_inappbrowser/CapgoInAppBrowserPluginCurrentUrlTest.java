@@ -2635,6 +2635,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     private static final String PARENT_URL = "https://parent.example/page";
+    private static final String OWN_URL = "https://own.example/page";
     private static final String NEXT_URL = "https://next.example/page";
 
     private static TestPlugin pluginWithParent() throws Exception {
@@ -2781,6 +2782,146 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         show(plugin, "other");
         assertEquals(ownUrl, currentUrl(plugin));
         assertClearCookiesClearsOnly(plugin, ownUrl, NEXT_URL);
+    }
+
+    @Test
+    public void redirectBackToOriginalThenBlank() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        String id = openPopup(plugin, plugin.getDialog("parent"));
+        WebViewDialog popup = plugin.getDialog(id);
+        String own = "https://own.example/page";
+        commitPage(popup, own);
+        plugin.setUrl(setUrlCall(id, NEXT_URL));
+        ShadowLooper.shadowMainLooper().idle();
+        WebView view = popup.getManagedWebView();
+        reportLiveUrl(view, NEXT_URL);
+        view.getWebViewClient().onPageStarted(view, NEXT_URL, null);
+        commitPage(popup, own);
+        view.getWebViewClient().onPageFinished(view, own);
+        ShadowLooper.shadowMainLooper().idle();
+        commitPage(popup, "about:blank");
+        assertEquals(own, popup.getLastCommittedUrl());
+        show(plugin, "parent");
+        show(plugin, id);
+        assertClearCookiesClearsOnly(plugin, own, NEXT_URL);
+    }
+
+    @Test
+    public void serverRedirectBackToOriginalRetiresPendingSetUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        WebView view = other.getManagedWebView();
+        // WebView reports no start for the requested URL here, only the redirect and then the final page.
+        view.getWebViewClient().shouldOverrideUrlLoading(view, mainFrameRequest(OWN_URL, true));
+        ((UrlTrackingWebView) view).trackedUrl = OWN_URL;
+        view.getWebViewClient().onPageStarted(view, OWN_URL, null);
+        commitPage(other, OWN_URL);
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+
+        commitPage(other, "about:blank");
+        assertReactivatedOtherTargets(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void redirectBackToOriginalRetiresPendingSetUrlOfOrdinaryWebView() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        WebView view = other.getManagedWebView();
+        startPage(other, NEXT_URL);
+        commitPage(other, OWN_URL);
+        assertTrue(other.hasPendingRequestedNavigation());
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertReactivatedOtherTargets(plugin, OWN_URL, NEXT_URL);
+
+        commitPage(other, "about:blank");
+        assertReactivatedOtherTargets(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void redirectBackToOriginalLeftForBlankBeforeItFinishedRetiresPendingSetUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        startPage(other, NEXT_URL);
+        commitPage(other, OWN_URL);
+        commitPage(other, "about:blank");
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertReactivatedOtherTargets(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void lateCallbacksOfOriginalBeforeRequestedNavigationStartsKeepPendingSetUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        WebView view = other.getManagedWebView();
+        // Once while getUrl() still reports the original page, once after it moved to the requested one.
+        for (String liveUrl : new String[] { OWN_URL, NEXT_URL }) {
+            ((UrlTrackingWebView) view).trackedUrl = liveUrl;
+            view.getWebViewClient().onPageStarted(view, OWN_URL, null);
+            view.getWebViewClient().doUpdateVisitedHistory(view, OWN_URL, false);
+            view.getWebViewClient().onPageFinished(view, OWN_URL);
+            assertTrue(other.hasPendingRequestedNavigation());
+        }
+        commitPage(other, "about:blank");
+        assertReactivatedOtherTargets(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void lateCallbacksOfOriginalBeforeRequestedNavigationFinishesKeepPendingSetUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        WebView view = other.getManagedWebView();
+        startPage(other, NEXT_URL);
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertTrue(other.hasPendingRequestedNavigation());
+        view.getWebViewClient().doUpdateVisitedHistory(view, OWN_URL, false);
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertTrue(other.hasPendingRequestedNavigation());
+
+        commitPage(other, NEXT_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+        assertEquals(NEXT_URL, other.getLastCommittedUrl());
+    }
+
+    @Test
+    public void newerSetUrlStaysPendingAfterOlderOneStarted() throws Exception {
+        String newerUrl = "https://newer.example/page";
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin);
+        WebView view = other.getManagedWebView();
+        startPage(other, NEXT_URL);
+        commitPage(other, OWN_URL);
+        plugin.setUrl(setUrlCall("other", newerUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        view.getWebViewClient().doUpdateVisitedHistory(view, OWN_URL, false);
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertTrue(other.hasPendingRequestedNavigation());
+
+        // The start of the older request arrives late and says nothing about the newer one.
+        ((UrlTrackingWebView) view).trackedUrl = newerUrl;
+        view.getWebViewClient().onPageStarted(view, NEXT_URL, null);
+        commitPage(other, OWN_URL);
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertTrue(other.hasPendingRequestedNavigation());
+
+        startPage(other, newerUrl);
+        commitPage(other, OWN_URL);
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        assertFalse(other.hasPendingRequestedNavigation());
+    }
+
+    @Test
+    public void sameUrlSetUrlKeepsItsPageAsTargetAfterBlank() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = otherWithPendingSetUrl(plugin, OWN_URL);
+        WebView view = other.getManagedWebView();
+        startPage(other, OWN_URL);
+        commitPage(other, OWN_URL);
+        view.getWebViewClient().onPageFinished(view, OWN_URL);
+        commitPage(other, "about:blank");
+        assertReactivatedOtherTargets(plugin, OWN_URL, NEXT_URL);
     }
 
     @Test
@@ -3196,6 +3337,42 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         webView.getWebViewClient().doUpdateVisitedHistory(webView, url, false);
     }
 
+    /** Reports the start of a page that is already the live URL. */
+    private static void startPage(WebViewDialog dialog, String url) {
+        WebView webView = dialog.getManagedWebView();
+        ((UrlTrackingWebView) webView).trackedUrl = url;
+        webView.getWebViewClient().onPageStarted(webView, url, null);
+    }
+
+    private static WebViewDialog otherWithPendingSetUrl(TestPlugin plugin) throws Exception {
+        return otherWithPendingSetUrl(plugin, NEXT_URL);
+    }
+
+    /** Registers an ordinary WebView that committed OWN_URL and then got a setUrl() call. */
+    private static WebViewDialog otherWithPendingSetUrl(TestPlugin plugin, String requestedUrl) throws Exception {
+        WebViewDialog other = dialogWithTrackedUrl(plugin.host, OWN_URL);
+        // Without a title, a page start sets one on the toolbar, which this dialog does not have.
+        other.getOptions().setTitle("Other");
+        register(plugin, "other", other, true);
+        connectCallbacks(plugin, other);
+        installWebViewClient(other);
+        // The page finish must not present the dialog, which has no browser layout here.
+        Field initialized = WebViewDialog.class.getDeclaredField("isInitialized");
+        initialized.setAccessible(true);
+        initialized.set(other, true);
+        commitPage(other, OWN_URL);
+        plugin.setUrl(setUrlCall("other", requestedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(other.hasPendingRequestedNavigation());
+        return other;
+    }
+
+    private static void assertReactivatedOtherTargets(TestPlugin plugin, String clearedUrl, String keptUrl) {
+        show(plugin, "parent");
+        show(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, clearedUrl, keptUrl);
+    }
+
     private static void navigateInactive(TestPlugin plugin, WebViewDialog dialog, String url) throws Exception {
         ((UrlTrackingWebView) dialog.getManagedWebView()).trackedUrl = url;
         reportNavigation(plugin, dialog.getInstanceId(), url);
@@ -3338,6 +3515,10 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     private static WebResourceRequest mainFrameRequest(String url) {
+        return mainFrameRequest(url, false);
+    }
+
+    private static WebResourceRequest mainFrameRequest(String url, boolean redirect) {
         Uri uri = Uri.parse(url);
         return new WebResourceRequest() {
             @Override
@@ -3352,7 +3533,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
             @Override
             public boolean isRedirect() {
-                return false;
+                return redirect;
             }
 
             @Override
