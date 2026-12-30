@@ -349,7 +349,44 @@ exec "$@"
           [String.raw`D/A: password='it\'s leak' user=kept`, "D/A: password='[REDACTED]' user=kept"],
           ['D/A: password="leak without end', 'D/A: password="[REDACTED]'],
           ['D/A: tokens=[leak, leak] user=kept', 'D/A: tokens=[REDACTED] user=kept'],
+          [
+            'D/H: {"name":"Authorization","value":"Basic leak"}, next',
+            'D/H: {"name":"Authorization","value":[REDACTED]',
+          ],
+          ['D/H: [{"value":"leak","name":"Cookie"},{"name":"Accept","value":"x"}]', 'D/H: [{"value":[REDACTED]'],
+          [
+            String.raw`D/H: "{\"name\":\"Authorization\",\"value\":\"Basic leak\"}"`,
+            String.raw`D/H: "{\"name\":\"Authorization\",\"value\":[REDACTED]`,
+          ],
+          [
+            String.raw`D/H: "{\\\"key\\\":\\\"x-api-key\\\",\\\"value\\\":\\\"leak\\\"}"`,
+            String.raw`D/H: "{\\\"key\\\":\\\"x-api-key\\\",\\\"value\\\":[REDACTED]`,
+          ],
+          ['D/H: [name=Authorization, value=Basic leak]', 'D/H: [name=Authorization, value=[REDACTED]'],
+          ['D/H: ["Authorization","Basic leak"]', 'D/H: ["Authorization"[REDACTED]'],
+          [
+            'D/H: {\nD/H:   "name": "Authorization",\nD/H:   "value": "Basic leak"\nD/H: }',
+            'D/H: {\nD/H:   "name": "Authorization",\nD/H:   "value": [REDACTED]\nD/H: }',
+          ],
+          [
+            'D/H: {\nD/H:   "value": "leak",\nD/H:   "name": "Cookie"\nD/H: }',
+            'D/H: {\nD/H:   "value": [REDACTED]\nD/H:   "name": "Cookie"\nD/H: }',
+          ],
+          ['D/H: {"name":"Accept","value":"kept"}', 'D/H: {"name":"Accept","value":"kept"}'],
+          [
+            'D/H: Cookie: [\nD/H:   "a=]leak",\nD/H:   "b=\\"]leak"\nD/H: ]\nD/H: kept',
+            'D/H: Cookie: [REDACTED]\nD/H: kept',
+          ],
+          ['D/H: tokens=["a]leak", "leak"] user=kept', 'D/H: tokens=[REDACTED] user=kept'],
+          [`D/H: Cookie: [\n${'D/H:   "a=leak",\n'.repeat(60)}D/H: ]\nD/H: kept`, 'D/H: Cookie: [REDACTED]\nD/H: kept'],
+          [
+            'D/H: {"value":[\nD/H:  "}]leak",\nD/H:  "leak"\nD/H: ],"name":"Cookie"}\nD/H: kept',
+            'D/H: {"value":[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED]\nD/H: kept',
+          ],
+          ['D/H: token=[B@1f2e3d\nD/H: kept', 'D/H: token=[REDACTED]\nD/H: kept'],
           ['D/A: last line', 'D/A: last line'],
+          // Nothing tells where the values of a list without an end stop.
+          ['D/H: Set-Cookie: ["a=leak",\nD/H:   "b=]leak",\nD/H:   "c=leak"', 'D/H: Set-Cookie: [REDACTED]\n'],
         ];
         writeFileSync(path.join(workspace.workspaceDir, 'logcat-input'), logcat.map(([raw]) => raw).join('\n'));
         writeFileSync(
@@ -360,6 +397,10 @@ exec "$@"
             password: 'a"leak',
             text: 'Prêt ✅\nCookie: a="leak"; b=leak\nkept',
             nested: JSON.stringify({ password: 'a"leak', user: 'kept' }),
+            named: JSON.stringify([{ name: 'Authorization', value: 'Basic leak' }]),
+            deeper: JSON.stringify({ body: JSON.stringify({ name: 'Authorization', value: 'Basic leak' }) }),
+            pretty: JSON.stringify({ value: ['leak'], name: 'Cookie' }, null, 2),
+            pair: { key: 'Authorization', value: 'leak' },
             bounds: [0, 1.5],
             enabled: true,
           }),
@@ -367,13 +408,18 @@ exec "$@"
         expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
         const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
         const read = (name: string) => readFileSync(path.join(dir, name), 'utf8');
-        expect(read('logcat.txt').split('\n')).toEqual(logcat.map(([, redacted]) => redacted));
+        expect(read('logcat.txt').split('\n')).toEqual(logcat.flatMap(([, redacted]) => redacted.split('\n')));
+        expect(read('maestro-debug/run_hierarchy.json')).not.toContain('leak');
         expect(JSON.parse(read('maestro-debug/run_hierarchy.json'))).toEqual({
           headers: { Authorization: '[REDACTED]', 'Set-Cookie': '[REDACTED]', Accept: 'kept' },
           list: [{ name: 'Cookie', value: '[REDACTED]' }],
           password: '[REDACTED]',
           text: 'Prêt ✅\nCookie: [REDACTED]\nkept',
           nested: '{"password":"[REDACTED]","user":"kept"}',
+          named: '[{"name":"Authorization","value":[REDACTED]',
+          deeper: String.raw`{"body":"{\"name\":\"Authorization\",\"value\":[REDACTED]`,
+          pretty: '{\n  "value": [REDACTED]\n[REDACTED]\n[REDACTED]\n  "name": "Cookie"\n}',
+          pair: { key: 'Authorization', value: '[REDACTED]' },
           bounds: [0, 1.5],
           enabled: true,
         });
@@ -456,6 +502,15 @@ exec "$@"
           });
         });
       }
+
+      it('does not sleep after a poll that reaches the limit', () => {
+        withWorkspace((workspace) => {
+          expect(runAndroid(workspace, { ACTIVITY_POLLS: '9', LIST_SECONDS: '20' }).status).toBe(1);
+          // The slow poll adds 20 lines, and every sleep adds one.
+          const slept = readFileSync(path.join(workspace.workspaceDir, 'slept'), 'utf8').trim().split('\n');
+          expect(slept).toHaveLength(20);
+        });
+      });
 
       it('caps every adb call by the time left', () => {
         withWorkspace((workspace) => {

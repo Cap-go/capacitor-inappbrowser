@@ -89,33 +89,71 @@ redact_secrets() {
     my $secret = qr/token|password|passwd|secret|api[_-]?key/i;
     my $header = qr/cookies?|authorization/i;
     my $mask = "[REDACTED]";
+    my $key = qr/(?:($header)(?:[ _-]?headers?)?|$secret[\w-]*)[\\"\x27]*[ \t]*[:=][ \t]*/i;
+    # What Java prints for an array, such as [B@1f2e3d. It has no closing bracket.
+    my $java_array = qr/\[+(?:[BCDFIJSZ]|L[\w.\$]+;)@[0-9a-f]+/;
+    # Move pos to the end of the list or object that starts there. Brackets in quoted values do not
+    # count. Return false if the text ends first; the next call then goes on with the next text.
+    sub skip_list {
+      my ($text, $state) = @_;
+      while ($$text =~ /\G[^\[\]{}"\x27\\]*(?:(\\*)(["\x27])|\\+|([\[\]{}]))/gc) {
+        my ($slashes, $quote, $bracket) = ($1, $2, $3);
+        if (defined $quote) {
+          my $n = length $slashes;
+          my $before = substr $$text, 0, pos($$text) - $n - 1;
+          if (my $open = $state->{quote}) {
+            my $more = $n - $open->[0];
+            $state->{quote} = undef
+              if $quote eq $open->[1] && $more >= 0 && $more % (2 * ($open->[0] + 1)) == 0;
+          } elsif ($before =~ /(?:\A|[\s\[{(,:=])\z/) {
+            $state->{quote} = [$n, $quote];
+          }
+        } elsif (defined $bracket && !$state->{quote}) {
+          $state->{end} //= $bracket eq "[" ? "]" : "}";
+          my $start = $state->{end} eq "]" ? "[" : "{";
+          $state->{depth}++ if $bracket eq $start;
+          return 1 if $bracket eq $state->{end} && --$state->{depth} <= 0;
+        }
+      }
+      pos($$text) = length $$text;
+      return 0;
+    }
     sub redact_text {
       my @lines = split /(?<=\n)/, $_[0];
       my $out = "";
       while (@lines) {
         my $line = shift @lines;
         if ($line =~ /$secret|$header|bearer/i) {
-          # A list can go on for some lines, so add them up to its end.
-          if ($line =~ /[:=][ \t]*\[[^\]]*\z/) {
-            my ($last) = grep { $_ < @lines && $lines[$_] =~ /\]/ } 0 .. 49;
-            $line .= join "", splice(@lines, 0, $last + 1) if defined $last;
+          # Replace a list that goes on after this line by an empty one. If it never ends, that
+          # drops the rest of the text, because nothing tells where the secret values stop.
+          while ($line =~ /$key(?=\[)(?!$java_array)/g) {
+            my $start = pos $line;
+            my %state;
+            next if skip_list(\$line, \%state);
+            my $rest = "\n";
+            while (@lines) {
+              my $next = shift @lines;
+              pos($next) = 0;
+              if (skip_list(\$next, \%state)) {
+                $rest = substr $next, pos $next;
+                last;
+              }
+            }
+            $line = substr($line, 0, $start) . "[]" . $rest;
           }
           $line = redact_match($line);
         }
         $out .= $line;
       }
-      return $out;
+      return redact_named($out);
     }
     sub redact_match {
       my ($text) = @_;
       my $out = "";
       pos($text) = 0;
-      while ($text =~ /\G(.*?((?:($header)(?:[ _-]?headers?)?|$secret[\w-]*)[\\"\x27]*[ \t]*[:=][ \t]*|bearer[ \t]+))/gcis) {
+      while ($text =~ /\G(.*?(?:$key|bearer[ \t]+))/gcis) {
         $out .= $1;
-        my $is_header = defined $3;
-        my $list = qr/\[[^\]]*\]/;
-        if ($is_header) {
-          $text =~ /\G$list/gc;
+        if (defined $2) {
           $text =~ /\G[^\n]*/gc;
           $out .= $mask;
         } elsif ($text =~ /\G(\\*)(["\x27])/gc) {
@@ -126,18 +164,61 @@ redact_secrets() {
           my $escaped = 2 * ($n + 1);
           $text =~ /\G[^\n]*?(?<!\\)(?=\\{$n}(?:\\{$escaped})*$quote)/gc or $text =~ /\G[^\n]*/gc;
           $out .= "$slashes$quote$mask";
-        } elsif ($text =~ /\G$list/gc or $text =~ /\G[^\s,;&"}\]]+/gc) {
+        } elsif ($text =~ /\G$java_array/gc) {
+          $out .= $mask;
+        } elsif ($text =~ /\G(?=\[)/gc) {
+          skip_list(\$text, {});
+          $out .= $mask;
+        } elsif ($text =~ /\G[^\s,;&"}\]]+/gc) {
           $out .= $mask;
         }
       }
       return $out . substr($text, pos($text) // 0);
     }
+    # Mask the value of a name and value pair, such as {"name":"Authorization","value":"Basic x"},
+    # up to the line end. The value can come first, and the pair can be spread over some lines.
+    sub redact_named {
+      my @lines = split /(?<=\n)/, $_[0];
+      my $names = qr/[\w-]*(?:$secret|$header)[\w-]*/;
+      my $named = qr/\\*["\x27]$names\\*["\x27](?![ \t]*[:=])|\b(?:name|key|header)\\*["\x27]?[ \t]*[:=][ \t]*$names/i;
+      my $value_key = qr/values?\\*["\x27]?[ \t]*[:=][ \t]*/i;
+      my $bare = sub { my ($line) = @_; $line =~ s/(\\*["\x27]).*?\1//g; return $line };
+      for my $i (0 .. $#lines) {
+        next unless $lines[$i] =~ /$secret|$header/ && $lines[$i] =~ /^(.*?$named)(.*)/;
+        my ($before, $after) = ($1, $2);
+        # Look for the value from the opening to the closing brace around the name.
+        my ($first, $last) = ($i, $i);
+        if ($bare->($before) !~ /\{/) {
+          $first-- while $first > 0 && $i - $first < 20 && ($first == $i || $bare->($lines[$first]) !~ /\{/);
+        }
+        if ($bare->($after) !~ /\}/) {
+          $last++ while $last < $#lines && $last - $i < 20 && ($last == $i || $bare->($lines[$last]) !~ /\}/);
+        }
+        for (my $j = $first; $j <= $last; $j++) {
+          if ($lines[$j] =~ /^.*?$value_key/g) {
+            my $start = pos $lines[$j];
+            my %state;
+            my $open = $lines[$j] =~ /\G(?=[\[{])(?!$java_array)/gc && !skip_list(\$lines[$j], \%state);
+            substr($lines[$j], $start) =~ s/^[^\n]*/$mask/;
+            while ($open && $j < $#lines) {
+              $j++;
+              pos($lines[$j]) = 0;
+              $open = !skip_list(\$lines[$j], \%state);
+              $lines[$j] =~ s/^[^\n]+/$mask/;
+            }
+          } elsif ($j == $i && $after =~ /[^\s,]/) {
+            $lines[$j] =~ s/^\Q$before\E[^\n]*/$before$mask/;
+          }
+        }
+      }
+      return join "", @lines;
+    }
     sub redact_json {
       my ($value) = @_;
       if (ref $value eq "HASH") {
-        my $name = $value->{name} // "";
+        my $name = join " ", map { $value->{$_} // "" } qw(name key header);
         for my $key (keys %$value) {
-          my $hide = $key =~ /$secret|$header/ || ($key eq "value" && $name =~ /$secret|$header/);
+          my $hide = $key =~ /$secret|$header/ || ($key =~ /^values?$/i && $name =~ /$secret|$header/);
           $value->{$key} = $hide ? $mask : redact_json($value->{$key});
         }
       } elsif (ref $value eq "ARRAY") {
@@ -230,8 +311,9 @@ stop_previous_android_app() {
       return 0
     else
       stop_problem="its activities were only gone after the limit"
-      break
     fi
+    # The limit is reached, so do not sleep past it.
+    [ "$(date +%s)" -lt "$stop_deadline" ] || break
     sleep 1
   done
   echo "ERROR: ${app_id} was not fully stopped within ${stop_limit_seconds}s before the Maestro flow: ${stop_problem}" >&2
