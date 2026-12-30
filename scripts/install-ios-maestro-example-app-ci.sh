@@ -36,9 +36,39 @@ log_phase() {
   phase_started_at="$now"
 }
 
+tmp_root="${TMPDIR:-/tmp}"
+tmp_root="${tmp_root%/}"
+tmp_root="${tmp_root:-/}"
+
+bootstatus_log=""
+bootstatus_poll_dir=""
+bootstatus_pid=""
+warmup_log="$(mktemp "${tmp_root}/maestro-ios-warmup.XXXXXX")"
+exported_warmup_log=0
+cleanup() {
+  # Bash 3.2 read -t can leave a pending SIGALRM when SIGTERM triggers EXIT.
+  trap '' ALRM
+  if [ -n "$bootstatus_pid" ] && kill -0 "$bootstatus_pid" 2>/dev/null; then
+    kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
+    kill -KILL "$bootstatus_pid" 2>/dev/null || true
+  fi
+  exec 3>&- 4>&- 2>/dev/null || true
+  if [ -n "$bootstatus_log" ]; then
+    rm -f "$bootstatus_log" || true
+  fi
+  if [ -n "$bootstatus_poll_dir" ]; then
+    rm -rf "$bootstatus_poll_dir" || true
+  fi
+  if [ "$exported_warmup_log" -eq 0 ] && [ -n "$warmup_log" ]; then
+    rm -f "$warmup_log" || true
+  fi
+}
+trap cleanup EXIT
+
 # Warm the Maestro CLI (JVM and jar files) and xcodebuild in the background while the simulator
 # boots. Maestro starts both when it runs, and a cold start of each is slow on a fresh CI VM.
-# This never blocks the script; the timings land in /tmp/maestro-ios-warmup.log.
+# This never blocks the script; the timings land in a private log passed via GITHUB_ENV.
+exec 3>"$warmup_log"
 (
   timed() {
     started="$(date +%s)"
@@ -51,40 +81,20 @@ log_phase() {
     timed "$maestro_bin" --version
   fi
   timed xcodebuild -version
-) >/tmp/maestro-ios-warmup.log 2>&1 &
+) >&3 2>&1 3>&- &
+exec 3>&-
 
 # Boot the simulator. An earlier workflow step may already have called
 # start-ios-maestro-simulator-boot-ci.sh so artifact download can overlap boot.
-early_boot_mark="/tmp/maestro-ios-early-boot-${IOS_SIMULATOR_UDID}"
-if [ -f "$early_boot_mark" ]; then
+if [ "${MAESTRO_IOS_EARLY_BOOT_UDID:-}" = "$IOS_SIMULATOR_UDID" ]; then
   log_phase "simctl boot (already started)"
 else
   bash "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/boot-ios-simulator-if-needed-ci.sh" "$IOS_SIMULATOR_UDID"
   log_phase "simctl boot"
 fi
-bootstatus_log=""
-bootstatus_poll_dir=""
-bootstatus_pid=""
-cleanup_bootstatus() {
-  # Bash 3.2 read -t can leave a pending SIGALRM when SIGTERM triggers EXIT.
-  trap '' ALRM
-  if [ -n "${bootstatus_pid:-}" ] && kill -0 "$bootstatus_pid" 2>/dev/null; then
-    kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
-    kill -KILL "$bootstatus_pid" 2>/dev/null || true
-  fi
-  exec 3>&- 4>&- 2>/dev/null || true
-  if [ -n "${bootstatus_log:-}" ]; then
-    rm -f "$bootstatus_log" || true
-  fi
-  if [ -n "${bootstatus_poll_dir:-}" ]; then
-    rm -rf "$bootstatus_poll_dir" || true
-  fi
-}
-trap cleanup_bootstatus EXIT
-
 fail_bootstatus() {
   echo "$1" >&2
-  if [ -n "${bootstatus_log:-}" ] && [ -r "$bootstatus_log" ]; then
+  if [ -f "$bootstatus_log" ] && [ -s "$bootstatus_log" ]; then
     tail -n 10 "$bootstatus_log" >&2 || true
   fi
   exit "$2"
@@ -125,7 +135,7 @@ run_bootstatus_with_deadline() {
   fi
 
   # Use a private file: a fixed /tmp path could be a planted symlink that this step would truncate.
-  bootstatus_log="$(mktemp "${TMPDIR:-/tmp}/maestro-ios-bootstatus.XXXXXX")" || {
+  bootstatus_log="$(mktemp "${tmp_root}/maestro-ios-bootstatus.XXXXXX")" || {
     status=$?
     echo "bootstatus wait setup failed: could not create log file (status $status)" >&2
     exit "$status"
@@ -137,7 +147,7 @@ run_bootstatus_with_deadline() {
 
   # Use a private FIFO opened read-write so `read -t` sleeps in-process without external sleep
   # forks and cannot hit EOF prematurely.
-  bootstatus_poll_dir="$(mktemp -d "${TMPDIR:-/tmp}/maestro-ios-poll.XXXXXX")" || {
+  bootstatus_poll_dir="$(mktemp -d "${tmp_root}/maestro-ios-poll.XXXXXX")" || {
     status=$?
     exec 3>&-
     echo "bootstatus wait setup failed: could not create poll directory (status $status)" >&2
@@ -248,4 +258,9 @@ log_phase "simctl install"
 if [ "${OPEN_SIMULATOR_APP:-0}" = "1" ]; then
   open -a Simulator --args -CurrentDeviceUDID "$IOS_SIMULATOR_UDID"
   log_phase "open Simulator"
+fi
+
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "MAESTRO_IOS_WARMUP_LOG=$warmup_log" >>"$GITHUB_ENV"
+  exported_warmup_log=1
 fi

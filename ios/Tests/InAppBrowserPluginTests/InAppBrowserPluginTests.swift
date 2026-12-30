@@ -259,9 +259,9 @@ final class InAppBrowserPluginTests: XCTestCase {
     }
 
     func testSafeAreaLayoutPinsWebViewToSideSafeAreaWithSafeTopMargin() {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
-        let view = UIView(frame: window.bounds)
-        window.addSubview(view)
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        let view = UIView(frame: container.bounds)
+        container.addSubview(view)
 
         let safe = WebViewSafeAreaLayoutSupport.horizontalAnchors(in: view, enabledSafeTopMargin: true)
         XCTAssertTrue(safe.leading === view.safeAreaLayoutGuide.leadingAnchor)
