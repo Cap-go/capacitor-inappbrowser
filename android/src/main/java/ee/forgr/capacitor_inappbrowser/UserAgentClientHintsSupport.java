@@ -1,6 +1,7 @@
 package ee.forgr.capacitor_inappbrowser;
 
 import androidx.webkit.UserAgentMetadata;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -13,37 +14,46 @@ final class UserAgentClientHintsSupport {
     private UserAgentClientHintsSupport() {}
 
     static UserAgentMetadata buildAlignedUserAgentMetadata(UserAgentMetadata current, String userAgent, String defaultUserAgent) {
-        String product = clientHintBrandForUserAgent(userAgent);
+        boolean extendingDefault = isExtendingDefault(userAgent, defaultUserAgent);
+        boolean extendingWebViewDefault = extendingDefault && retainsAndroidWebViewClientHints(defaultUserAgent);
+        String effectiveUa = extendingWebViewDefault ? stripDefaultUserAgent(userAgent, defaultUserAgent) : userAgent;
+        String product = clientHintBrandForUserAgent(effectiveUa);
         if (product == null) {
             return current;
         }
 
-        String brandFullVersion = clientHintBrandFullVersionForUserAgent(userAgent);
-        boolean chromium = shouldAlignChromiumEngineVersions(userAgent);
+        String brandFullVersion = clientHintBrandFullVersionForUserAgent(effectiveUa);
+        if (extendingDefault && brandFullVersion == null) {
+            return current;
+        }
+        boolean chromiumAlignedFromEffective = shouldAlignChromiumEngineVersions(effectiveUa);
+        boolean keepChromium = chromiumAlignedFromEffective || (extendingWebViewDefault && isChromiumFamilyExtension(effectiveUa));
         List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
         for (UserAgentMetadata.BrandVersion brand : current.getBrandVersionList()) {
-            if ("Chromium".equals(brand.getBrand()) && !chromium) {
+            boolean engine = "Chromium".equals(brand.getBrand());
+            if (engine && !keepChromium) {
                 continue;
             }
-            if (isClientHintBrandVersionTarget(brand.getBrand(), userAgent, product)) {
-                boolean engine = "Chromium".equals(brand.getBrand());
-                String version = engine ? chromiumEngineFullVersionFromUserAgent(userAgent) : brandFullVersion;
-                UserAgentMetadata.BrandVersion.Builder builder = new UserAgentMetadata.BrandVersion.Builder(brand);
-                if (!engine) {
-                    builder.setBrand(product);
+            if (isClientHintBrandVersionTarget(brand.getBrand(), effectiveUa, product)) {
+                String version = engine ? chromiumEngineFullVersionFromUserAgent(effectiveUa) : brandFullVersion;
+                if (version == null) {
+                    if (!extendingDefault) {
+                        continue;
+                    }
+                } else {
+                    brand = new UserAgentMetadata.BrandVersion.Builder(brand)
+                        .setBrand(engine ? brand.getBrand() : product)
+                        .setMajorVersion(majorVersionFromFull(version))
+                        .setFullVersion(version)
+                        .build();
                 }
-                if (version != null) {
-                    builder.setMajorVersion(majorVersionFromFull(version)).setFullVersion(version);
-                }
-                brand = builder.build();
             }
             brands.add(brand);
         }
 
-        boolean extendingDefault = defaultUserAgent != null && !defaultUserAgent.isEmpty() && userAgent.contains(defaultUserAgent);
         UserAgentMetadata.Builder metadata;
         if (extendingDefault) {
-            metadata = new UserAgentMetadata.Builder(current);
+            metadata = new UserAgentMetadata.Builder(current).setFullVersion(brandFullVersion);
         } else {
             // A fresh builder avoids the feature-gated setFormFactors call. With AndroidX WebKit 1.15.0,
             // unspecified form factors inherit WebView defaults.
@@ -55,11 +65,56 @@ final class UserAgentClientHintsSupport {
                 .setArchitecture("")
                 .setBitness(UserAgentMetadata.BITNESS_DEFAULT)
                 .setWow64(false);
-        }
-        if (brandFullVersion != null) {
-            metadata.setFullVersion(brandFullVersion);
+            setReplacementFullVersion(metadata, brandFullVersion);
         }
         return metadata.setBrandVersionList(brands).build();
+    }
+
+    private static void setReplacementFullVersion(UserAgentMetadata.Builder metadata, String brandFullVersion) {
+        try {
+            metadata.setFullVersion(brandFullVersion != null ? brandFullVersion : "");
+        } catch (IllegalArgumentException ex) {
+            if (brandFullVersion != null) {
+                throw ex;
+            }
+            // WebKit 1.15 rejects the empty string that Chromium needs to clear its default.
+            // Keep this builder field in consumer-rules.pro until the setter accepts it.
+            try {
+                Field field = UserAgentMetadata.Builder.class.getDeclaredField("mFullVersion");
+                field.setAccessible(true);
+                field.set(metadata, "");
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException("Cannot clear WebView full version", failure);
+            }
+        }
+    }
+
+    private static boolean isExtendingDefault(String userAgent, String defaultUserAgent) {
+        return defaultUserAgent != null && !defaultUserAgent.isEmpty() && userAgent != null && userAgent.contains(defaultUserAgent);
+    }
+
+    private static boolean isExtendingWebViewDefault(String userAgent, String defaultUserAgent) {
+        return isExtendingDefault(userAgent, defaultUserAgent) && retainsAndroidWebViewClientHints(defaultUserAgent);
+    }
+
+    private static String stripDefaultUserAgent(String userAgent, String defaultUserAgent) {
+        return userAgent.replace(defaultUserAgent, " ");
+    }
+
+    static String clientHintBrandForUserAgent(String userAgent, String defaultUserAgent) {
+        return clientHintBrandForUserAgent(
+            isExtendingWebViewDefault(userAgent, defaultUserAgent) ? stripDefaultUserAgent(userAgent, defaultUserAgent) : userAgent
+        );
+    }
+
+    private static boolean isChromiumFamilyExtension(String ua) {
+        return (
+            shouldAlignChromiumEngineVersions(ua) ||
+            hasToken(ua, "EdgA/") ||
+            hasToken(ua, "Edg/") ||
+            hasToken(ua, "SamsungBrowser/") ||
+            hasToken(ua, "OPR/")
+        );
     }
 
     static boolean retainsAndroidWebViewClientHints(String userAgent) {

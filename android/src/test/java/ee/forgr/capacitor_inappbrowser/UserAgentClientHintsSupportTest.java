@@ -2,6 +2,7 @@ package ee.forgr.capacitor_inappbrowser;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 
 import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.UserAgentMetadata.BrandVersion;
@@ -249,9 +250,67 @@ public class UserAgentClientHintsSupportTest {
     }
 
     @Test
-    public void replacementWithoutProductVersionLeavesFullVersionUnset() {
-        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), "Safari/604.1", "Default");
-        assertNull(result.getFullVersion());
+    public void replacementWithoutProductVersionClearsFullVersionAndOmitsUnversionedBrand() {
+        for (String ua : new String[] { "Safari/604.1", "Chrome/", "Firefox/" }) {
+            UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), ua, "Default");
+            assertEquals(ua, "", result.getFullVersion());
+            assertEquals(ua, Arrays.asList(brand("Not A Brand", "99", "99.0")), result.getBrandVersionList());
+        }
+    }
+
+    private static final String WEBVIEW_UA =
+        "Mozilla/5.0 (Linux; Android 14; Example Build/ABC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/121.0.1 Mobile Safari/537.36";
+
+    @Test
+    public void extendingWebViewWithEdgeKeepsEngineAndDeviceDetails() {
+        String ua = WEBVIEW_UA + " EdgA/132.0.2957.100";
+        assertEquals("Microsoft Edge", UserAgentClientHintsSupport.clientHintBrandForUserAgent(ua, WEBVIEW_UA));
+        UserAgentMetadata current = metadata();
+        UserAgentMetadata expected = new UserAgentMetadata.Builder(current)
+            .setFullVersion("132.0.2957.100")
+            .setBrandVersionList(
+                Arrays.asList(
+                    brand("Chromium", "121", "121.0.1"),
+                    brand("Not A Brand", "99", "99.0"),
+                    brand("Microsoft Edge", "132", "132.0.2957.100")
+                )
+            )
+            .build();
+        assertEquals(expected, UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(current, ua, WEBVIEW_UA));
+    }
+
+    @Test
+    public void extendingWebViewWithFirefoxDropsChromiumAndKeepsDeviceDetails() {
+        String ua = WEBVIEW_UA + " Firefox/133.0";
+        UserAgentMetadata current = metadata();
+        UserAgentMetadata expected = new UserAgentMetadata.Builder(current)
+            .setFullVersion("133.0")
+            .setBrandVersionList(Arrays.asList(brand("Not A Brand", "99", "99.0"), brand("Firefox", "133", "133.0")))
+            .build();
+        assertEquals(expected, UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(current, ua, WEBVIEW_UA));
+    }
+
+    @Test
+    public void appTokensAndAdditionalWebViewMarkersLeaveHintsUnchanged() {
+        UserAgentMetadata current = metadata();
+        for (String ua : new String[] { WEBVIEW_UA + " MyApp/1.0", WEBVIEW_UA + " EdgA/132.0; wv)" }) {
+            assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(ua, WEBVIEW_UA));
+            assertSame(current, UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(current, ua, WEBVIEW_UA));
+        }
+    }
+
+    @Test
+    public void unversionedWebViewExtensionLeavesHintsUnchanged() {
+        UserAgentMetadata current = metadata();
+        assertSame(current, UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(current, WEBVIEW_UA + " EdgA/", WEBVIEW_UA));
+    }
+
+    @Test
+    public void explicitEngineInExtensionOverridesStockEngine() {
+        String ua = WEBVIEW_UA + "Chrome/134.0 EdgA/132.0";
+        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), ua, WEBVIEW_UA);
+        assertEquals(brand("Chromium", "134", "134.0"), result.getBrandVersionList().get(0));
+        assertEquals(brand("Microsoft Edge", "132", "132.0"), result.getBrandVersionList().get(2));
     }
 
     @Test

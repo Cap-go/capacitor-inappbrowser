@@ -5687,7 +5687,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     // WebView" brand, so servers that read client hints see a different browser than the custom
     // user agent names. When the custom UA matches a known browser, align the WebView brand entry.
     private void alignUserAgentClientHints(String userAgent) {
-        String clientHintBrand = UserAgentClientHintsSupport.clientHintBrandForUserAgent(userAgent);
+        String clientHintBrand = UserAgentClientHintsSupport.clientHintBrandForUserAgent(userAgent, defaultUserAgent);
         if (clientHintBrand == null) {
             return;
         }
