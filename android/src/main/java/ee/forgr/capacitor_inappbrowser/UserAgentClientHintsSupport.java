@@ -16,9 +16,7 @@ final class UserAgentClientHintsSupport {
         if (userAgent == null || retainsAndroidWebViewClientHints(userAgent)) {
             return false;
         }
-        return userAgent.contains("Chrome/")
-            || userAgent.contains("Chromium/")
-            || userAgent.contains("CriOS/");
+        return userAgent.contains("Chrome/") || userAgent.contains("Chromium/") || userAgent.contains("CriOS/");
     }
 
     static boolean isClientHintBrandVersionTarget(String metadataBrand, String userAgent, String clientHintBrand) {
