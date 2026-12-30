@@ -384,6 +384,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private boolean reloadFromGestureInProgress = false;
     private WebView _webView;
     private UserAgentClientHintsSupport userAgentClientHints;
+    private boolean customUserAgentApplied;
     private FullscreenWindowState nativeFullscreenWindow;
     private FullscreenWindowState mediaFullscreenWindow;
     private MaterialButton fullscreenExitButton;
@@ -3100,6 +3101,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         this._webView = findViewById(R.id.browser_view);
         // Later setUrl calls reapply the override, so capture the original only once.
         WebSettings initialSettings = _webView.getSettings();
+        customUserAgentApplied = false;
         userAgentClientHints = null;
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
@@ -5686,10 +5688,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
 
         String userAgent = resolveWebViewUserAgent();
-        if (!TextUtils.isEmpty(userAgent)) {
-            _webView.getSettings().setUserAgentString(userAgent);
-            alignUserAgentClientHints(userAgent);
+        boolean hasCustomUserAgent = !TextUtils.isEmpty(userAgent);
+        if (hasCustomUserAgent || customUserAgentApplied) {
+            _webView.getSettings().setUserAgentString(hasCustomUserAgent ? userAgent : null);
+            customUserAgentApplied = hasCustomUserAgent;
         }
+        alignUserAgentClientHints(userAgent);
     }
 
     // WebView sends user agent client hints (Sec-CH-UA and related headers) on every request,
@@ -6155,12 +6159,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         applyTrustedBundledFileCrossOriginSettings(url);
 
         try {
+            applyWebViewUserAgent();
             if (loadHtmlDataUrlIfNeeded(url)) {
                 return;
             }
 
             Map<String, String> requestHeaders = buildRequestHeadersExcludingUserAgent();
-            applyWebViewUserAgent();
             _webView.loadUrl(url, requestHeaders);
         } catch (Exception e) {
             Log.e("InAppBrowser", "Error setting URL: " + e.getMessage());

@@ -4,11 +4,12 @@ import androidx.webkit.UserAgentMetadata;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
  * Maps a custom User-Agent string to the browser brand name used in Sec-CH-UA metadata.
- * Returns null when the UA does not match a known browser, so client hints are left unchanged.
+ * Unmapped user agents use the original WebView metadata.
  */
 final class UserAgentClientHintsSupport {
 
@@ -23,17 +24,23 @@ final class UserAgentClientHintsSupport {
 
     // AndroidX cannot read back an empty full version. Always derive overrides from the original metadata.
     void align(String userAgent, Consumer<UserAgentMetadata> writeMetadata) {
-        if (userAgent.equals(lastAlignedUserAgent)) {
+        if (Objects.equals(userAgent, lastAlignedUserAgent)) {
             return;
         }
         UserAgentMetadata aligned = buildAlignedUserAgentMetadata(baseMetadata, userAgent, defaultUserAgent);
         if (aligned != baseMetadata) {
             writeMetadata.accept(aligned);
             lastAlignedUserAgent = userAgent;
+        } else if (lastAlignedUserAgent != null) {
+            writeMetadata.accept(baseMetadata);
+            lastAlignedUserAgent = null;
         }
     }
 
     static UserAgentMetadata buildAlignedUserAgentMetadata(UserAgentMetadata current, String userAgent, String defaultUserAgent) {
+        if (Objects.equals(userAgent, defaultUserAgent)) {
+            return current;
+        }
         boolean extendingDefault = isExtendingDefault(userAgent, defaultUserAgent);
         boolean extendingWebViewDefault = extendingDefault && retainsAndroidWebViewClientHints(defaultUserAgent);
         String effectiveUa = extendingWebViewDefault ? stripDefaultUserAgent(userAgent, defaultUserAgent) : userAgent;

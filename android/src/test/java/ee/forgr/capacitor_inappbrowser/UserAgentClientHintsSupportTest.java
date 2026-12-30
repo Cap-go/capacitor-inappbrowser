@@ -325,8 +325,69 @@ public class UserAgentClientHintsSupportTest {
         UserAgentClientHintsSupport hints = new UserAgentClientHintsSupport(WEBVIEW_UA, metadata());
         ArrayList<UserAgentMetadata> writes = new ArrayList<>();
         hints.align("MyApp/1", writes::add);
+        hints.align("Mozilla/5.0 (Android; wv) Chrome/131", writes::add);
+        hints.align(WEBVIEW_UA, writes::add);
+        hints.align(null, writes::add);
+        hints.align("", writes::add);
         hints.align(WEBVIEW_UA + " Chrome/134.0 EdgA/", writes::add);
         assertEquals(0, writes.size());
+    }
+
+    @Test
+    public void restoresBaseOnceAndAllowsTheSameOverrideAgain() {
+        UserAgentMetadata base = metadata();
+        String chrome = "Chrome/131.0.6778.73";
+        for (String ua : new String[] {
+            "MyApp/1.0",
+            "Mozilla/5.0 (Android; wv) Chrome/131",
+            WEBVIEW_UA,
+            WEBVIEW_UA + " MyApp/1.0",
+            WEBVIEW_UA + " EdgA/",
+            null,
+            "",
+            "   "
+        }) {
+            UserAgentClientHintsSupport hints = new UserAgentClientHintsSupport(WEBVIEW_UA, base);
+            ArrayList<UserAgentMetadata> writes = new ArrayList<>();
+            hints.align(chrome, writes::add);
+            hints.align(ua, writes::add);
+            assertEquals(ua, 2, writes.size());
+            assertSame(ua, base, writes.get(1));
+            hints.align("MyApp/1.0", writes::add);
+            hints.align(WEBVIEW_UA, writes::add);
+            assertEquals(ua, 2, writes.size());
+            hints.align(chrome, writes::add);
+            assertEquals(ua, 3, writes.size());
+            assertEquals(ua, "131.0.6778.73", writes.get(0).getFullVersion());
+            assertEquals(ua, writes.get(0), writes.get(2));
+        }
+    }
+
+    @Test
+    public void restoresDefaultEvenWhenItContainsAnUnmarkedBrowserToken() {
+        UserAgentMetadata base = metadata();
+        UserAgentClientHintsSupport hints = new UserAgentClientHintsSupport("Chrome/121", base);
+        ArrayList<UserAgentMetadata> writes = new ArrayList<>();
+        hints.align("Chrome/121", writes::add);
+        hints.align("Chrome/131", writes::add);
+        hints.align("Chrome/121", writes::add);
+        assertEquals(2, writes.size());
+        assertSame(base, writes.get(1));
+    }
+
+    @Test
+    public void switchesBetweenOverridesWithoutDuplicateWrites() {
+        UserAgentClientHintsSupport hints = new UserAgentClientHintsSupport(WEBVIEW_UA, metadata());
+        ArrayList<UserAgentMetadata> writes = new ArrayList<>();
+        hints.align("Chrome/131", writes::add);
+        hints.align("Chrome/131", writes::add);
+        hints.align("Firefox/133", writes::add);
+        hints.align("Chrome/131", writes::add);
+        hints.align("Chrome/131", writes::add);
+        assertEquals(3, writes.size());
+        assertEquals(brand("Google Chrome", "131", "131"), writes.get(0).getBrandVersionList().get(2));
+        assertEquals(brand("Firefox", "133", "133"), writes.get(1).getBrandVersionList().get(1));
+        assertEquals(writes.get(0), writes.get(2));
     }
 
     @Test
