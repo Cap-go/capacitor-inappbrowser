@@ -139,6 +139,39 @@ public class BundledAssetSupportTest {
     }
 
     @Test
+    public void canonicalHistoryUrlTreatsPlainAndEncodedFormsAsEquivalent() {
+        String[][] forms = {
+            { "https://next.example/page?q=\u00e9", "https://next.example/page?q=%C3%A9" },
+            { "https://next.example/page?q=a b&c=\"d\"", "https://next.example/page?q=a%20b&c=%22d%22" },
+            { "https://next.example/page?q=it's", "https://next.example/page?q=it%27s" },
+            { "https://next.example/page?q=<{|}>", "https://next.example/page?q=%3C{|}%3E" },
+            { "https://next.example/page#\u00e9 top", "https://next.example/page#%C3%A9%20top" },
+            { "https://next.example/caf\u00e9 bar?q=1", "https://next.example/caf%C3%A9%20bar?q=1" },
+            { "https:\\\\next.example\\a\\b?q=1", "https://next.example/a/b?q=1" },
+            { "https://user:secret@NEXT.example:443?q=1", "https://next.example/?q=1" }
+        };
+        for (String[] form : forms) {
+            assertEquals(BundledAssetSupport.canonicalHistoryUrl(form[1]), BundledAssetSupport.canonicalHistoryUrl(form[0]));
+        }
+        assertEquals("https://next.example/page?q=%C3%A9", BundledAssetSupport.canonicalHistoryUrl(forms[0][0]));
+    }
+
+    @Test
+    public void canonicalHistoryUrlKeepsDifferentUrlsApart() {
+        String[][] urls = {
+            { "https://next.example/page?q=\u00e9", "https://next.example/page?q=e" },
+            { "https://next.example/page?q=a+b", "https://next.example/page?q=a%20b" },
+            { "https://next.example/page?q=1", "https://next.example/page" },
+            { "https://next_a.example/page", "https://next_b.example/page" },
+            { "data:text/html,first", "data:text/html,second" }
+        };
+        for (String[] url : urls) {
+            assertFalse(url[0], BundledAssetSupport.historyUrlsEquivalent(url[0], url[1]));
+        }
+        assertEquals("https://next.example/page?q=100%25", BundledAssetSupport.canonicalHistoryUrl("https://next.example/page?q=100%"));
+    }
+
+    @Test
     public void keepsSameHostHttpsRemoteWithCustomAndroidScheme() {
         BundledAssetSupport.LocalConfig localConfig = new BundledAssetSupport.LocalConfig("myapp", "portal.example.com");
         String remoteUrl = "https://portal.example.com/auth/signin?state=example";

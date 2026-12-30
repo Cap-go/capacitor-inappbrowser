@@ -716,6 +716,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private volatile boolean isDismissing = false;
     private volatile boolean hasShownPage = false;
     private volatile String lastCommittedUrl = "";
+    // Set when the WebView was registered before it had a page.
+    private volatile boolean expectsFirstCommit = false;
     private volatile boolean hasPendingRequestedNavigation = false;
     // True from an explicit setUrl("about:blank") until a blank page commits. getUrl() may still report a canceled request.
     private volatile boolean hasPendingBlankRequest = false;
@@ -831,6 +833,15 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     String getLastCommittedUrl() {
         return lastCommittedUrl;
+    }
+
+    void expectFirstCommit() {
+        expectsFirstCommit = true;
+    }
+
+    /** Whether the WebView was registered without a page and has not committed one since, so its live URL proves nothing. */
+    boolean isFirstLoadUncommitted() {
+        return expectsFirstCommit && lastCommittedUrl.isEmpty();
     }
 
     /** Whether this live URL belongs to a request that is pending, or that about:blank is replacing, and never committed. */
@@ -952,9 +963,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     /**
      * WebView reports a start only for the final URL of a server redirect, so a redirect back to the previous page never
-     * starts another one. The redirect itself shows that the requested navigation is under way, because loadUrl() cancels
-     * older navigations. Without a redirect the current page navigates on its own, because loadUrl() is not reported here, so a
-     * commit of that URL no longer belongs to a replaced request.
+     * starts another one. The request may commit as any URL it redirects to, because loadUrl() cancels older navigations. A
+     * redirect to another page says nothing about a late commit of the previous one. Without a redirect the current page
+     * navigates on its own, because loadUrl() is not reported here, so a commit of that URL no longer belongs to a replaced
+     * request. Only for navigations that were not blocked.
      */
     private void recordPendingNavigationOverride(WebResourceRequest request) {
         if (!hasPendingRequestedNavigation || !request.isForMainFrame()) {
@@ -962,10 +974,16 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
         String canonical = BundledAssetSupport.canonicalHistoryUrl(request.getUrl().toString());
         if (request.isRedirect()) {
-            pendingNavigationStarted = true;
             pendingRequestUrls.add(canonical);
         } else {
             supersededRequestUrls.remove(canonical);
+        }
+    }
+
+    /** An intent URL was refused, so its fallback is loaded in place of the pending request. */
+    private void recordPendingNavigationFallback(String url) {
+        if (hasPendingRequestedNavigation) {
+            pendingRequestUrls.add(BundledAssetSupport.canonicalHistoryUrl(url));
         }
     }
 
@@ -7192,10 +7210,17 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (view == null || _webView == null) {
                         return false;
                     }
+                    boolean overridden = overrideNavigation(view, request);
+                    if (!overridden) {
+                        recordPendingNavigationOverride(request);
+                    }
+                    return overridden;
+                }
+
+                private boolean overrideNavigation(WebView view, WebResourceRequest request) {
                     Context context = view.getContext();
                     String url = request.getUrl().toString();
                     Log.d("InAppBrowser", "shouldOverrideUrlLoading: " + url);
-                    recordPendingNavigationOverride(request);
 
                     if (HtmlDataUrlSupport.isDataUrl(url)) {
                         return false;
@@ -7283,6 +7308,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                                                 if (isDismissing || _webView == null || _webView != view) {
                                                     return;
                                                 }
+                                                recordPendingNavigationFallback(loadFallbackUrl);
                                                 _webView.loadUrl(loadFallbackUrl);
                                             });
                                             if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {

@@ -2,6 +2,7 @@ package ee.forgr.capacitor_inappbrowser;
 
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.icu.text.IDNA;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebResourceResponse;
 import androidx.webkit.WebViewAssetLoader;
@@ -18,8 +19,18 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class BundledAssetSupport {
+
+    // Scheme, authority, path, query and fragment of a URL with an authority, also when java.net.URI would reject it.
+    private static final Pattern HIERARCHICAL_URL = Pattern.compile(
+        "([a-z][a-z0-9+.-]*)://([^/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern AUTHORITY = Pattern.compile("(?:.*@)?(.*?)(?::(\\d*))?", Pattern.DOTALL);
+    private static final Pattern WEB_SCHEME = Pattern.compile("https?:.*", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     static final class LocalConfig {
 
@@ -459,34 +470,87 @@ final class BundledAssetSupport {
             return "";
         }
 
-        String trimmed = url.trim();
+        // WebView drops tabs and line breaks anywhere in a URL.
+        String trimmed = url.trim().replaceAll("[\\t\\r\\n]", "");
         if (trimmed.isEmpty()) {
             return "";
         }
 
-        try {
-            URI uri = URI.create(trimmed);
-            String scheme = uri.getScheme();
-            if (scheme == null) {
-                return trimmed;
-            }
+        Matcher parts = HIERARCHICAL_URL.matcher(WEB_SCHEME.matcher(trimmed).matches() ? slashesOfWebUrl(trimmed) : trimmed);
+        if (!parts.matches()) {
+            return trimmed;
+        }
 
-            String host = normalizeHost(uri.getHost());
-            int port = uri.getPort();
-            String authority = port == -1 || port == defaultPort(scheme) ? host : host + ":" + port;
-            String path = normalizeHistoryPath(uri.getPath());
-            StringBuilder builder = new StringBuilder();
-            builder.append(scheme.toLowerCase(Locale.ROOT)).append("://").append(authority).append(path);
-            if (uri.getRawQuery() != null) {
-                builder.append('?').append(uri.getRawQuery());
+        String scheme = parts.group(1).toLowerCase(Locale.ROOT);
+        Matcher authority = AUTHORITY.matcher(parts.group(2));
+        if (!authority.matches()) {
+            return trimmed;
+        }
+        try {
+            StringBuilder builder = new StringBuilder(scheme).append("://").append(asciiHost(authority.group(1)));
+            String port = authority.group(2);
+            if (port != null && !port.isEmpty() && Integer.parseInt(port) != defaultPort(scheme)) {
+                builder.append(':').append(Integer.parseInt(port));
             }
-            if (uri.getRawFragment() != null) {
-                builder.append('#').append(uri.getRawFragment());
+            builder.append(normalizeHistoryPath(URI.create("https://canonical" + percentEncode(parts.group(3))).getPath()));
+            if (parts.group(4) != null) {
+                builder.append(percentEncode(parts.group(4)));
+            }
+            if (parts.group(5) != null) {
+                builder.append('#').append(percentEncode(parts.group(5).substring(1)));
             }
             return builder.toString();
         } catch (IllegalArgumentException error) {
             return trimmed;
         }
+    }
+
+    /** WebView reads a backslash before the query of an http(s) URL as a slash. */
+    private static String slashesOfWebUrl(String url) {
+        int end = 0;
+        while (end < url.length() && url.charAt(end) != '?' && url.charAt(end) != '#') {
+            end++;
+        }
+        return url.substring(0, end).replace('\\', '/') + url.substring(end);
+    }
+
+    /** Host the way WebView reports it: lower case, and an internationalized name in its ASCII (punycode) form. */
+    private static String asciiHost(String host) {
+        String decoded = host;
+        if (host.indexOf('%') >= 0) {
+            try {
+                decoded = URLDecoder.decode(host.replace("+", "%2B"), StandardCharsets.UTF_8.name());
+            } catch (IOException | IllegalArgumentException error) {
+                return normalizeHost(host);
+            }
+        }
+        for (int index = 0; index < decoded.length(); index++) {
+            if (decoded.charAt(index) > 0x7F) {
+                StringBuilder ascii = new StringBuilder();
+                IDNA.Info info = new IDNA.Info();
+                // The same nontransitional UTS #46 processing as Chromium.
+                IDNA.getUTS46Instance(IDNA.CHECK_BIDI | IDNA.NONTRANSITIONAL_TO_ASCII).nameToASCII(decoded, ascii, info);
+                return normalizeHost(info.hasErrors() ? decoded : ascii.toString());
+            }
+        }
+        return normalizeHost(decoded);
+    }
+
+    /**
+     * Encodes what WebView encodes in a URL, and what java.net.URI does not accept. Existing escapes stay as they are, so the
+     * plain and the encoded form of a URL give the same result.
+     */
+    private static String percentEncode(String part) {
+        StringBuilder builder = new StringBuilder();
+        for (byte value : part.getBytes(StandardCharsets.UTF_8)) {
+            int unsigned = value & 0xFF;
+            if (unsigned <= 0x20 || unsigned >= 0x7F || "\"'<>[\\]^`{|}".indexOf(unsigned) >= 0) {
+                builder.append(String.format(Locale.ROOT, "%%%02X", unsigned));
+            } else {
+                builder.append((char) unsigned);
+            }
+        }
+        return builder.toString().replaceAll("%(?![0-9A-Fa-f]{2})", "%25");
     }
 
     /** Port that WebView leaves out of the URLs it reports, or -1 when the scheme has none. */
