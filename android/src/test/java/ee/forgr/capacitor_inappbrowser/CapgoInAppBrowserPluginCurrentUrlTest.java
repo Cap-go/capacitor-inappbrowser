@@ -6044,6 +6044,258 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertClearCookiesClearsOnly(plugin, OWN_URL, PARENT_URL);
     }
 
+    private static void runOnPluginThreadUnchecked(Runnable calls) {
+        try {
+            runOnPluginThread(calls);
+        } catch (InterruptedException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static void assertNoPendingOpens(TestPlugin plugin) throws Exception {
+        Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("pendingOpens");
+        field.setAccessible(true);
+        assertEquals(Collections.emptySet(), field.get(plugin));
+    }
+
+    /** Creating the dialog reads the bridge, so the next open fails there. Runs on the main thread. */
+    private static void failNextDialogCreation(TestPlugin plugin, Runnable before) {
+        plugin.onNextGetBridge = () -> {
+            before.run();
+            throw new IllegalStateException("creation failed");
+        };
+    }
+
+    private static void idleExpectingFailedCreation() {
+        try {
+            ShadowLooper.shadowMainLooper().idle();
+        } catch (RuntimeException error) {
+            Throwable cause = error;
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            assertEquals("creation failed", cause.getMessage());
+            return;
+        }
+        throw new AssertionError("The creation did not fail");
+    }
+
+    @Test
+    public void hiddenOpenWebViewDuringFirstRegistrationKeepsFirstOneAsTarget() throws Exception {
+        for (boolean firstHidden : new boolean[] { false, true }) {
+            TestPlugin plugin = new TestPlugin(Robolectric.buildActivity(AppCompatActivity.class).get());
+            prepareForOpenWebView(plugin);
+            runOnPluginThread(() -> plugin.openWebView(openWebViewCall(OWN_URL, firstHidden)));
+            plugin.onNextGetBridge = () -> runOnPluginThreadUnchecked(() -> plugin.openWebView(openWebViewCall(NEXT_URL, true)));
+            ShadowLooper.shadowMainLooper().idle();
+            assertEquals(idOfWebViewWithUrl(plugin, OWN_URL), activeWebViewId(plugin));
+            assertTrue(plugin.getDialog(idOfWebViewWithUrl(plugin, NEXT_URL)).getOptions().isHidden());
+            assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+            assertNoPendingOpens(plugin);
+        }
+    }
+
+    @Test
+    public void visibleOpenWebViewDuringFirstRegistrationBecomesTarget() throws Exception {
+        TestPlugin plugin = new TestPlugin(Robolectric.buildActivity(AppCompatActivity.class).get());
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(OWN_URL, false)));
+        plugin.onNextGetBridge = () -> runOnPluginThreadUnchecked(() -> plugin.openWebView(openWebViewCall(NEXT_URL, false)));
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals(idOfWebViewWithUrl(plugin, NEXT_URL), activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+        assertNoPendingOpens(plugin);
+    }
+
+    @Test
+    public void failedFirstOpenWebViewLeavesNoTargetAndLetsHiddenOneBecomeIt() throws Exception {
+        TestPlugin plugin = new TestPlugin(Robolectric.buildActivity(AppCompatActivity.class).get());
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(OWN_URL, false)));
+        failNextDialogCreation(plugin, () -> {});
+        idleExpectingFailedCreation();
+        assertNoPendingOpens(plugin);
+        assertNull(activeWebViewId(plugin));
+        assertClearCookiesRejectsAndKeeps(plugin, OWN_URL);
+
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(NEXT_URL, true)));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, NEXT_URL, OWN_URL);
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals(idOfWebViewWithUrl(plugin, NEXT_URL), activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+        assertNoPendingOpens(plugin);
+    }
+
+    @Test
+    public void hiddenOpenWebViewDuringFailedFirstCreationBecomesTarget() throws Exception {
+        TestPlugin plugin = new TestPlugin(Robolectric.buildActivity(AppCompatActivity.class).get());
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(OWN_URL, false)));
+        failNextDialogCreation(plugin, () -> runOnPluginThreadUnchecked(() -> plugin.openWebView(openWebViewCall(NEXT_URL, true))));
+        idleExpectingFailedCreation();
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals(idOfWebViewWithUrl(plugin, NEXT_URL), activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+        assertNoPendingOpens(plugin);
+    }
+
+    @Test
+    public void failedOpenWebViewReturnsTargetToActiveWebView() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(OWN_URL, false)));
+        failNextDialogCreation(plugin, () -> {});
+        idleExpectingFailedCreation();
+        assertNoPendingOpens(plugin);
+        assertEquals("parent", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, OWN_URL);
+    }
+
+    @Test
+    public void failedOpenWebViewKeepsNewerPublication() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> {
+            plugin.openWebView(openWebViewCall(OWN_URL, false));
+            plugin.setUrl(setUrlCall("parent", NEXT_URL));
+        });
+        failNextDialogCreation(plugin, () -> {});
+        idleExpectingFailedCreation();
+        assertNoPendingOpens(plugin);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void openWebViewThatCannotBeQueuedLeavesNoReservation() throws Exception {
+        TestPlugin plugin = new TestPlugin(Robolectric.buildActivity(AppCompatActivity.class).get());
+        prepareForOpenWebView(plugin);
+        plugin.activityUnavailable = true;
+        AtomicBoolean failed = new AtomicBoolean();
+        runOnPluginThread(() -> {
+            try {
+                plugin.openWebView(openWebViewCall(OWN_URL, false));
+            } catch (RuntimeException error) {
+                failed.set(true);
+            }
+        });
+        plugin.activityUnavailable = false;
+        assertTrue(failed.get());
+        assertNoPendingOpens(plugin);
+        assertClearCookiesRejectsAndKeeps(plugin, OWN_URL);
+
+        runOnPluginThread(() -> plugin.openWebView(openWebViewCall(NEXT_URL, true)));
+        assertClearCookiesBeforeUiWorkClearsOnly(plugin, NEXT_URL, OWN_URL);
+        ShadowLooper.shadowMainLooper().idle();
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void repeatedCommitBeforeQueuedSetUrlAppliesKeepsItAsTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        TestCall next = setUrlCall("parent", NEXT_URL);
+        runOnPluginThread(() -> plugin.setUrl(next));
+        reportHistory(parent, PARENT_URL);
+        // Until the call reaches the WebView, the page it still shows is the target.
+        assertEquals(PARENT_URL, currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(next.resolved);
+        assertTrue(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void lateDataCommitBeforeQueuedSetUrlAppliesKeepsItAsTarget() throws Exception {
+        for (String data : new String[] { "data:text/html,<p>late</p>", "data:text/plain,late" }) {
+            TestPlugin plugin = pluginWithParent();
+            WebViewDialog parent = parentWithCommittedPage(plugin);
+            setUrlAndIdle(plugin, "parent", data);
+            reportStart(parent, data);
+            TestCall next = setUrlCall("parent", NEXT_URL);
+            runOnPluginThread(() -> plugin.setUrl(next));
+            reportHistory(parent, data);
+            ShadowLooper.shadowMainLooper().idle();
+            assertTrue(next.resolved);
+            assertTrue(parent.hasPendingRequestedNavigation());
+            assertEquals(NEXT_URL, parent.getOptions().getUrl());
+            assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        }
+    }
+
+    @Test
+    public void commitBeforeQueuedSetUrlAppliesKeepsNewestSetUrlAsTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        runOnPluginThread(() -> {
+            plugin.setUrl(setUrlCall("parent", OWN_URL));
+            plugin.setUrl(setUrlCall("parent", NEXT_URL));
+        });
+        reportHistory(parent, PARENT_URL);
+        // Until the call reaches the WebView, the page it still shows is the target.
+        assertEquals(PARENT_URL, currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void commitBeforeQueuedSetUrlAppliesKeepsNewerOpenWebViewAsTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        prepareForOpenWebView(plugin);
+        runOnPluginThread(() -> {
+            plugin.setUrl(setUrlCall("parent", NEXT_URL));
+            plugin.openWebView(openWebViewCall(OWN_URL, false));
+        });
+        reportHistory(parent, PARENT_URL);
+        // Until the call reaches the WebView, the page it still shows is the target.
+        assertEquals(PARENT_URL, currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals(idOfWebViewWithUrl(plugin, OWN_URL), activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void commitBeforeQueuedSetUrlAppliesDoesNotOutliveActivationOfAnotherWebView() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL), false);
+        runOnPluginThread(() -> {
+            plugin.show(callWithId("other"));
+            plugin.setUrl(setUrlCall("parent", NEXT_URL));
+        });
+        reportHistory(parent, PARENT_URL);
+        // Until the call reaches the WebView, the page it still shows is the target.
+        assertEquals(PARENT_URL, currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals("other", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+        reportHistory(parent, PARENT_URL);
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void commitBeforeQueuedBlankSetUrlAppliesReturnsTargetToCommittedPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        TestCall blank = setUrlCall("parent", "about:blank");
+        runOnPluginThread(() -> plugin.setUrl(blank));
+        reportHistory(parent, PARENT_URL);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(blank.resolved);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
     /** Requests this data: URL and then NEXT_URL, and reports the start and the commit of the first one only. */
     private static WebViewDialog parentWithLateDataCommit(TestPlugin plugin, String data, String history) throws Exception {
         WebViewDialog parent = parentWithCommittedPage(plugin);
@@ -6802,6 +7054,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         private Context context;
         private Runnable onNextGetBridge;
         private Bridge bridge;
+        private boolean activityUnavailable;
 
         TestPlugin(AppCompatActivity host) {
             this.host = host;
@@ -6842,7 +7095,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
         @Override
         public AppCompatActivity getActivity() {
-            return host;
+            return activityUnavailable ? null : host;
         }
     }
 }

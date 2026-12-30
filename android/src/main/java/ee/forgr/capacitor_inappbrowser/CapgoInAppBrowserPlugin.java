@@ -45,10 +45,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -114,8 +116,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private long currentUrlPublications = 0;
     // Number of the plugin call publication that currentUrl still holds, or 0 after a navigation or sync replaced it.
     private long currentUrlPublication = 0;
-    // Number of openWebView() calls whose WebView is not registered yet.
-    private int pendingOpens = 0;
+    // Ids of openWebView() calls whose WebView is not registered yet. Guarded by currentUrlLock.
+    private final Set<String> pendingOpens = new HashSet<>();
     // True when currentUrl came from a reported navigation or live WebView URL, false for options/requested fallbacks.
     private boolean currentUrlConfirmed = false;
     // Latest setUrl() of each registered WebView. It becomes the target only while its WebView is active, so requests for other
@@ -581,10 +583,23 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
      */
     private void publishOpenedUrl(String url, String webViewId, boolean hidden) {
         synchronized (currentUrlLock) {
-            if (ActiveWebViewSupport.shouldActivateNewWebView(hidden, activeWebViewId != null || pendingOpens > 0)) {
+            if (ActiveWebViewSupport.shouldActivateNewWebView(hidden, activeWebViewId != null || !pendingOpens.isEmpty())) {
                 setCurrentUrl(url, webViewId);
             }
-            pendingOpens++;
+            pendingOpens.add(webViewId);
+        }
+    }
+
+    /**
+     * Ends an openWebView() call once its WebView is registered or could not be. Later calls for the same id do nothing. A URL
+     * published for a WebView that was never registered gives way to the target of the active one.
+     */
+    private void finishPendingOpen(String webViewId) {
+        synchronized (currentUrlLock) {
+            boolean failed = pendingOpens.remove(webViewId) && registeredDialog(webViewId) == null;
+            if (failed && webViewId.equals(currentUrlWebViewId)) {
+                syncCurrentUrlOnRemoval(webViewId, false);
+            }
         }
     }
 
@@ -615,11 +630,18 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    /** Marks a setUrl() call as handed to its WebView, unless a newer call for the same WebView replaced it. */
+    /**
+     * Marks a setUrl() call as handed to its WebView, unless a newer call for the same WebView replaced it. A page that committed
+     * while the call was queued became the target of the active WebView, so the requested URL takes over again, unless a newer
+     * publication is current.
+     */
     private void markUrlRequestApplied(String id, long publication) {
         synchronized (currentUrlLock) {
             UrlRequest request = urlRequests.get(id);
             if (request != null && request.publication == publication) {
+                if (id.equals(activeWebViewId) && queuedUrlRequest(id) != null && currentUrlPublication < publication) {
+                    updateCurrentUrl(request, id);
+                }
                 request.applied = true;
             }
         }
@@ -1984,22 +2006,31 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
         // Publish after all validation, so a rejected call leaves currentUrl unchanged, but before queuing the registration.
         publishOpenedUrl(options.getUrl(), webViewId, options.isHidden());
-        this.getActivity().runOnUiThread(
-            new Runnable() {
-                @Override
-                public void run() {
-                    synchronized (currentUrlLock) {
-                        pendingOpens--;
-                    }
-                    boolean makeActive = ActiveWebViewSupport.shouldActivateNewWebView(options.isHidden(), activeWebViewId != null);
-                    WebViewDialog dialog = createManagedDialog(webViewId, options, makeActive);
-                    dialog.presentWebView();
-                    if (options.isHidden()) {
-                        dialog.setHidden(true);
+        try {
+            this.getActivity().runOnUiThread(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        WebViewDialog dialog;
+                        try {
+                            boolean makeActive = ActiveWebViewSupport.shouldActivateNewWebView(options.isHidden(), activeWebViewId != null);
+                            dialog = createManagedDialog(webViewId, options, makeActive);
+                        } finally {
+                            // Only now, so a hidden open during the creation does not count as the first WebView.
+                            finishPendingOpen(webViewId);
+                        }
+                        dialog.presentWebView();
+                        if (options.isHidden()) {
+                            dialog.setHidden(true);
+                        }
                     }
                 }
-            }
-        );
+            );
+        } catch (RuntimeException e) {
+            // The registration may never have been queued.
+            finishPendingOpen(webViewId);
+            throw e;
+        }
     }
 
     @NonNull
