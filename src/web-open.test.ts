@@ -70,6 +70,22 @@ describe('openWebView on web', () => {
     expect(mockWindow.location.href).toBe('https://example.com/page');
   });
 
+  for (const method of ['open', 'openWebView'] as const) {
+    it(`${method} rejects and closes the blank window when navigation throws`, async () => {
+      const error = new DOMException('Invalid URL', 'SyntaxError');
+      Object.defineProperty(mockWindow.location, 'href', {
+        set() {
+          throw error;
+        },
+      });
+      globalThis.open = mock(() => mockWindow as unknown as Window);
+
+      await expect(browser[method]({ url: 'https://[' })).rejects.toBe(error);
+      expect(mockWindow.closed).toBe(true);
+      expect(globalThis.setInterval).not.toHaveBeenCalled();
+    });
+  }
+
   it('closes the newest open tracked window when close() has no id', async () => {
     await browser.openWebView({ url: 'https://example.com/a' });
     await browser.openWebView({ url: 'https://example.com/b' });

@@ -3,6 +3,9 @@ package ee.forgr.capacitor_inappbrowser;
 import com.getcapacitor.JSObject;
 
 public interface WebViewCallbacks {
+    /** Drops plugin registration when openWebView fails without a user close. */
+    default void releaseManagedWebViewRegistration() {}
+
     public void urlChangeEvent(String url);
 
     public void closeEvent(String url);
