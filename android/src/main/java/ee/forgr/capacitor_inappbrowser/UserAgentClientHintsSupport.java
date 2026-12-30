@@ -18,6 +18,7 @@ final class UserAgentClientHintsSupport {
             return current;
         }
 
+        String brandFullVersion = clientHintBrandFullVersionForUserAgent(userAgent);
         boolean chromium = shouldAlignChromiumEngineVersions(userAgent);
         List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
         for (UserAgentMetadata.BrandVersion brand : current.getBrandVersionList()) {
@@ -26,9 +27,7 @@ final class UserAgentClientHintsSupport {
             }
             if (isClientHintBrandVersionTarget(brand.getBrand(), userAgent, product)) {
                 boolean engine = "Chromium".equals(brand.getBrand());
-                String version = engine
-                    ? chromiumEngineFullVersionFromUserAgent(userAgent)
-                    : clientHintBrandFullVersionForUserAgent(userAgent);
+                String version = engine ? chromiumEngineFullVersionFromUserAgent(userAgent) : brandFullVersion;
                 UserAgentMetadata.BrandVersion.Builder builder = new UserAgentMetadata.BrandVersion.Builder(brand);
                 if (!engine) {
                     builder.setBrand(product);
@@ -41,22 +40,26 @@ final class UserAgentClientHintsSupport {
             brands.add(brand);
         }
 
-        // Match Chromium's low-entropy-only rule for a replacement UA. A fresh builder
-        // leaves form factors empty even on WebViews without the form-factor setter.
-        if (defaultUserAgent != null && !defaultUserAgent.isEmpty() && userAgent.contains(defaultUserAgent)) {
-            return new UserAgentMetadata.Builder(current).setBrandVersionList(brands).build();
+        boolean extendingDefault = defaultUserAgent != null && !defaultUserAgent.isEmpty() && userAgent.contains(defaultUserAgent);
+        UserAgentMetadata.Builder metadata;
+        if (extendingDefault) {
+            metadata = new UserAgentMetadata.Builder(current);
+        } else {
+            // A fresh builder avoids the feature-gated setFormFactors call. With AndroidX WebKit 1.15.0,
+            // unspecified form factors inherit WebView defaults.
+            metadata = new UserAgentMetadata.Builder()
+                .setPlatform(current.getPlatform())
+                .setMobile(current.isMobile())
+                .setModel("")
+                .setPlatformVersion("")
+                .setArchitecture("")
+                .setBitness(UserAgentMetadata.BITNESS_DEFAULT)
+                .setWow64(false);
         }
-        return new UserAgentMetadata.Builder()
-            .setBrandVersionList(brands)
-            .setPlatform(current.getPlatform())
-            .setMobile(current.isMobile())
-            .setModel("")
-            .setPlatformVersion("")
-            .setArchitecture("")
-            .setBitness(UserAgentMetadata.BITNESS_DEFAULT)
-            .setWow64(false)
-            .setFullVersion(null)
-            .build();
+        if (brandFullVersion != null) {
+            metadata.setFullVersion(brandFullVersion);
+        }
+        return metadata.setBrandVersionList(brands).build();
     }
 
     static boolean retainsAndroidWebViewClientHints(String userAgent) {

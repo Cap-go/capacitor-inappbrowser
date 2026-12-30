@@ -242,10 +242,32 @@ public class UserAgentClientHintsSupportTest {
             assertEquals(UserAgentMetadata.BITNESS_DEFAULT, result.getBitness());
             assertEquals(false, result.isWow64());
             assertEquals(true, result.getFormFactors().isEmpty());
-            assertNull(result.getFullVersion());
+            assertEquals("132.1", result.getFullVersion());
             assertEquals("Android", result.getPlatform());
             assertEquals(false, result.isMobile());
         }
+    }
+
+    @Test
+    public void replacementWithoutProductVersionLeavesFullVersionUnset() {
+        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), "Safari/604.1", "Default");
+        assertNull(result.getFullVersion());
+    }
+
+    @Test
+    public void extendingDefaultWithEdgeOverridesFullVersionAndPreservesDeviceDetails() {
+        UserAgentMetadata current = metadata();
+        String defaultUserAgent = "Chrome/121.0.1";
+        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(
+            current,
+            defaultUserAgent + " EdgA/132.1",
+            defaultUserAgent
+        );
+        assertEquals("132.1", result.getFullVersion());
+        assertEquals(
+            new UserAgentMetadata.Builder(current).setBrandVersionList(result.getBrandVersionList()).setFullVersion("132.1").build(),
+            result
+        );
     }
 
     @Test
