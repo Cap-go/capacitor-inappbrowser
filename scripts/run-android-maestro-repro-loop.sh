@@ -17,6 +17,9 @@ while :; do
   echo "[repro] repetition ${repetition} starts $(($(date +%s) - job_started_at))s into the job"
   sh "$script_dir/run-android-maestro-visual-regression.sh"
   status=$?
+  # Shows whether the kill timer still fires, even when it hits no process and the run passes.
+  kill_timers="$(timeout -k 2s 15s adb logcat -d </dev/null 2>/dev/null | grep -c 'Destroy timeout of remove-task')"
+  echo "[repro] remove-task kill timers fired so far: ${kill_timers}"
   elapsed=$(($(date +%s) - job_started_at))
   if [ "$status" -ne 0 ]; then
     echo "[repro] repetition ${repetition} failed with status ${status} at ${elapsed}s; stopping"

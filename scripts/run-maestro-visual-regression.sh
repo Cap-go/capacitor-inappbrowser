@@ -134,9 +134,38 @@ save_android_diagnostics() {
   return 0
 }
 
+# Repro only, do not merge: stop the app and wait until Android has dropped its activities.
+# When launchApp clearState runs "pm clear" on a visible app, Android 14 arms a 1s "remove-task"
+# timer that the death of the old process does not cancel. When it fires, it kills every process of
+# the package, including the one launchApp just started. Without a live activity it is not armed.
+stop_previous_android_app() {
+  bounded_adb shell am force-stop "$app_id" || true
+  polls=0
+  while [ "$polls" -lt 10 ]; do
+    activities="$(bounded_adb shell dumpsys activity activities)" || activities=""
+    case "$activities" in
+      *"ACTIVITY MANAGER ACTIVITIES"*) ;;
+      *)
+        echo "[repro] cannot read the activity list; continuing"
+        return 0
+        ;;
+    esac
+    if ! printf '%s\n' "$activities" | grep "Hist " | grep -qF " ${app_id}/"; then
+      echo "[repro] previous ${app_id} activities are gone after ${polls} waits"
+      return 0
+    fi
+    polls=$((polls + 1))
+    sleep 1
+  done
+  echo "[repro] previous ${app_id} activities are still there after ${polls} waits; continuing"
+}
+
 run_flow() {
   set +e
   rm -rf "$debug_dir"
+  if [ "$platform" = "android" ]; then
+    stop_previous_android_app
+  fi
   maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
@@ -197,6 +226,7 @@ if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
   safe_area_flow_path=".maestro/safe-area-814-android.yaml"
   safe_area_log_file="${run_tmp_dir}/safe-area-814.log"
   set +e
+  stop_previous_android_app
   maestro_cmd test --debug-output "$safe_area_maestro_output" -e "APP_ID=${app_id}" -e "SCREENSHOT_PATH=${safe_area_after_maestro}" "$safe_area_flow_path" >"$safe_area_log_file" 2>&1
   safe_area_status=$?
   set -e

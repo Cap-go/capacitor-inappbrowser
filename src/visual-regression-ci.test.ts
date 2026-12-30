@@ -74,6 +74,8 @@ exit 0
 `,
   );
   chmodSync(stubMaestro, 0o755);
+  // Keep the real adb and any attached device out of these tests.
+  writeFileSync(path.join(stubBinDir, 'adb'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   chmodSync(path.join(workspaceDir, 'scripts', 'run-maestro-visual-regression.sh'), 0o755);
 
   return { workspaceDir, stubLogPath, stubBinDir, emptyHome };
@@ -210,6 +212,7 @@ describe('visual regression CI wiring (issue #722)', () => {
       const stubs = {
         maestro: `#!/usr/bin/env sh
 echo run >> "$WORKSPACE/maestro-runs"
+echo maestro >> "$WORKSPACE/events"
 run="$(grep -c run "$WORKSPACE/maestro-runs")"
 prev=""
 for arg in "$@"; do
@@ -229,6 +232,21 @@ exit 0
         adb: `#!/usr/bin/env sh
 if [ -n "\${FAIL_CAPTURE:-}" ] && [ "$1" != wait-for-device ]; then exit 42; fi
 case "$*" in
+  'shell am force-stop app.capgo.inappbrowser')
+    echo force-stop >> "$WORKSPACE/events"
+    echo "\${ACTIVITY_POLLS:-0}" > "$WORKSPACE/polls-left"
+    ;;
+  'shell dumpsys activity activities')
+    echo dumpsys >> "$WORKSPACE/events"
+    echo 'ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)'
+    # Only a history entry means that the activity still exists.
+    echo '  mLastPausedActivity: ActivityRecord{1 u0 app.capgo.inappbrowser/.MainActivity t12}'
+    left="$(cat "$WORKSPACE/polls-left")"
+    if [ "$left" -gt 0 ]; then
+      echo '        * Hist  #0: ActivityRecord{1 u0 app.capgo.inappbrowser/.MainActivity t12 f}}'
+      echo "$((left - 1))" > "$WORKSPACE/polls-left"
+    fi
+    ;;
   'exec-out screencap -p') printf screen ;;
   'logcat -d')
     echo 'I/App: ready'
@@ -238,6 +256,7 @@ case "$*" in
     ;;
 esac
 `,
+        sleep: '#!/bin/sh\nexit 0\n',
         // macOS has no timeout command.
         timeout: '#!/bin/sh\nif [ "$1" = -k ]; then shift 2; fi\nshift\nexec "$@"\n',
       };
@@ -356,6 +375,29 @@ esac
         // A file in the way makes the diagnostics directory impossible to create.
         writeFileSync(path.join(workspace.workspaceDir, 'maestro-artifacts'), '');
         expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+      });
+    });
+
+    describe('previous app removal (repro only, do not merge)', () => {
+      const events = (workspaceDir: string) =>
+        readFileSync(path.join(workspaceDir, 'events'), 'utf8').trim().split('\n').join(' ');
+
+      it('waits until the previous activities are gone before each flow', () => {
+        withWorkspace((workspace) => {
+          const result = runAndroid(workspace, { ACTIVITY_POLLS: '2' });
+          expect(result.status).toBe(0);
+          expect(result.stdout).toContain('activities are gone after 2 waits');
+          const flow = 'force-stop dumpsys dumpsys dumpsys maestro';
+          expect(events(workspace.workspaceDir)).toBe(`${flow} ${flow}`);
+        });
+      });
+
+      it('runs the flow after a bounded wait when an activity never goes away', () => {
+        withWorkspace((workspace) => {
+          const result = runAndroid(workspace, { ACTIVITY_POLLS: '99', FAIL_RUNS: '1' });
+          expect(result.status).toBe(7);
+          expect(events(workspace.workspaceDir)).toBe(`force-stop${' dumpsys'.repeat(10)} maestro`);
+        });
       });
     });
 
