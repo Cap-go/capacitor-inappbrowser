@@ -184,6 +184,161 @@ describe('visual regression CI wiring (issue #722)', () => {
     });
   });
 
+  describe('Android failure diagnostics (stub maestro and adb)', () => {
+    const diagnosticsRoot = path.join('maestro-artifacts', 'android-diagnostics');
+
+    // FAIL_RUNS lists the Maestro runs that fail, by their number in this workspace.
+    const setupAndroidWorkspace = () => {
+      const workspace = createWorkspace();
+      const { workspaceDir, stubBinDir } = workspace;
+      copyTree(
+        ['scripts/run-android-maestro-with-retry.sh', 'scripts/run-android-maestro-visual-regression.sh'],
+        workspaceDir,
+      );
+      writeFileSync(baselinePath(workspaceDir, 'android'), Buffer.alloc(600, 1));
+      mkdirSync(path.join(workspaceDir, 'tmp'));
+      const stubs = {
+        maestro: `#!/usr/bin/env sh
+echo run >> "$WORKSPACE/maestro-runs"
+run="$(grep -c run "$WORKSPACE/maestro-runs")"
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--debug-output" ]; then
+    mkdir -p "$arg/.maestro/tests/run"
+    printf '%s\\n' '{"hierarchy":"tree '"$run"'","token":"json-secret","text":"kept"}' > "$arg/.maestro/tests/run/commands-(a:b).json"
+    printf png > "$arg/.maestro/tests/run/screenshot-failed.png"
+  fi
+  prev="$arg"
+done
+echo "maestro run $run"
+case " \${FAIL_RUNS:-} " in *" $run "*) exit 7 ;; esac
+exit 0
+`,
+        adb: `#!/usr/bin/env sh
+if [ -n "\${FAIL_CAPTURE:-}" ] && [ "$1" != wait-for-device ]; then exit 42; fi
+case "$*" in
+  'exec-out screencap -p') printf screen ;;
+  'logcat -d')
+    echo 'I/App: ready'
+    echo 'D/Http: Authorization: Bearer header-secret'
+    echo 'D/Http: GET /?access_token=query-secret&page=2'
+    echo 'D/Http: {"password": "quoted secret", "user": "kept"}'
+    ;;
+esac
+`,
+        // macOS has no timeout command.
+        timeout: '#!/bin/sh\nif [ "$1" = -k ]; then shift 2; fi\nshift\nexec "$@"\n',
+      };
+      for (const [name, content] of Object.entries(stubs)) {
+        writeFileSync(path.join(stubBinDir, name), content, { mode: 0o755 });
+      }
+      writeFileSync(path.join(workspaceDir, 'scripts', 'wait-android-system-ready.sh'), 'exit 0\n');
+      return workspace;
+    };
+
+    const runAndroid = (
+      { workspaceDir, stubBinDir, emptyHome }: ReturnType<typeof createWorkspace>,
+      extraEnv: Record<string, string>,
+      args = ['run-android-maestro-visual-regression.sh'],
+    ) =>
+      spawnSync('sh', [path.join('scripts', args[0]), ...args.slice(1)], {
+        cwd: workspaceDir,
+        env: {
+          HOME: emptyHome,
+          PATH: `${stubBinDir}:/usr/bin:/bin`,
+          TMPDIR: path.join(workspaceDir, 'tmp'),
+          WORKSPACE: workspaceDir,
+          ...extraEnv,
+        },
+        encoding: 'utf8',
+      });
+    const withRetry = ['run-android-maestro-with-retry.sh', 'run-android-maestro-visual-regression.sh'];
+
+    const withWorkspace = (check: (workspace: ReturnType<typeof createWorkspace>) => void) => {
+      const workspace = setupAndroidWorkspace();
+      try {
+        check(workspace);
+        expect(readdirSync(path.join(workspace.workspaceDir, 'tmp'))).toEqual([]);
+      } finally {
+        rmSync(workspace.workspaceDir, { recursive: true, force: true });
+      }
+    };
+
+    it('saves redacted diagnostics of a failing attempt before cleanup', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+        const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
+        const read = (name: string) => readFileSync(path.join(dir, name), 'utf8');
+        expect(read('screenshot.png')).toBe('screen');
+        expect(read('maestro-output.log')).toBe('maestro run 1\n');
+        expect(read('logcat.txt')).toBe(
+          [
+            'I/App: ready',
+            'D/Http: Authorization: [REDACTED]',
+            'D/Http: GET /?access_token=[REDACTED]&page=2',
+            'D/Http: {"password": "[REDACTED]", "user": "kept"}',
+            '',
+          ].join('\n'),
+        );
+        // upload-artifact skips hidden files and rejects names with a colon.
+        expect(readdirSync(path.join(dir, 'maestro-debug')).sort()).toEqual([
+          'run_commands-(a_b).json',
+          'run_screenshot-failed.png',
+        ]);
+        expect(JSON.parse(read('maestro-debug/run_commands-(a_b).json'))).toEqual({
+          hierarchy: 'tree 1',
+          token: '[REDACTED]',
+          text: 'kept',
+        });
+      });
+    });
+
+    it('keeps the diagnostics of a first attempt that the retry hides', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1' }, withRetry).status).toBe(0);
+        const root = path.join(workspace.workspaceDir, diagnosticsRoot);
+        expect(readdirSync(root)).toEqual(['1-visual-regression-assert']);
+        const log = path.join(root, '1-visual-regression-assert', 'maestro-output.log');
+        expect(readFileSync(log, 'utf8')).toBe('maestro run 1\n');
+      });
+    });
+
+    it('does not overwrite the first attempt when the retry fails too', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1 2' }, withRetry).status).toBe(7);
+        for (const attempt of [1, 2]) {
+          const dir = path.join(workspace.workspaceDir, diagnosticsRoot, `${attempt}-visual-regression-assert`);
+          expect(readFileSync(path.join(dir, 'maestro-output.log'), 'utf8')).toBe(`maestro run ${attempt}\n`);
+        }
+      });
+    });
+
+    it('keeps the Maestro exit status when capture commands fail', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1', FAIL_CAPTURE: '1' }).status).toBe(7);
+        const log = path.join(
+          workspace.workspaceDir,
+          diagnosticsRoot,
+          '1-visual-regression-assert',
+          'maestro-output.log',
+        );
+        expect(readFileSync(log, 'utf8')).toBe('maestro run 1\n');
+      });
+      withWorkspace((workspace) => {
+        // A file in the way makes the diagnostics directory impossible to create.
+        writeFileSync(path.join(workspace.workspaceDir, 'maestro-artifacts'), '');
+        expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+      });
+    });
+
+    it('writes no diagnostics when the run passes', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, {}, withRetry).status).toBe(0);
+        expect(existsSync(path.join(workspace.workspaceDir, diagnosticsRoot))).toBe(false);
+      });
+    });
+  });
+
   describe('iOS Maestro runs hide the Android SDK environment', () => {
     const iosUdid = 'E532DC3C-15C7-4959-93EC-4FB8FC0D4585';
     const androidEnv = {

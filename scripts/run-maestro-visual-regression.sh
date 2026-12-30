@@ -81,17 +81,68 @@ print_timeline() {
   fi
 }
 
+# Mask values that follow Authorization, token, password, secret or API key names.
+redact_secrets() {
+  LC_ALL=C sed -E \
+    -e 's/(authorization["\\]*[[:space:]]*[:=][[:space:]]*\\*")([^"\\]|\\[^"])*/\1[REDACTED]/Ig' \
+    -e 's/(authorization[[:space:]]*[:=][[:space:]]*)[^"[:space:]]([^"\\]|\\[^"])*/\1[REDACTED]/Ig' \
+    -e 's/(bearer[[:space:]]+)[A-Za-z0-9._~+\/=-]+/\1[REDACTED]/Ig' \
+    -e 's/((token|password|passwd|secret|api[_-]?key)[A-Za-z0-9_-]*["\\]*[[:space:]]*[:=][[:space:]]*\\*")([^"\\]|\\[^"])*/\1[REDACTED]/Ig' \
+    -e 's/((token|password|passwd|secret|api[_-]?key)[A-Za-z0-9_-]*[[:space:]]*[:=][[:space:]]*)[^],;&"}[:space:]]+/\1[REDACTED]/Ig'
+}
+
+# Keep a hung adb from using up the CI job time.
+bounded_adb() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 2s 15s adb "$@" </dev/null
+  else
+    adb "$@" </dev/null
+  fi
+}
+
+# Save what a failed Android attempt left behind before the EXIT trap deletes it.
+# Best effort: it runs in a subshell and always returns 0, so it never changes the job result.
+save_android_diagnostics() {
+  (
+    set +e
+    flow_name="$(basename "$1" .yaml)"
+    attempt_log="$2"
+    attempt_debug_dir="$3"
+    diagnostics_root="maestro-artifacts/android-diagnostics"
+    # The retry runs this script again, so use the first number that is not taken yet.
+    attempt=1
+    while ls -d "${diagnostics_root}/${attempt}-"* >/dev/null 2>&1; do
+      attempt=$((attempt + 1))
+    done
+    diagnostics_dir="${diagnostics_root}/${attempt}-${flow_name}"
+    mkdir -p "${diagnostics_dir}/maestro-debug" || exit 0
+    echo "Saving Android Maestro diagnostics to ${diagnostics_dir}"
+    bounded_adb exec-out screencap -p >"${diagnostics_dir}/screenshot.png" || true
+    bounded_adb logcat -d | redact_secrets >"${diagnostics_dir}/logcat.txt" || true
+    redact_secrets <"$attempt_log" >"${diagnostics_dir}/maestro-output.log" || true
+    # Maestro writes to a hidden .maestro directory, and its file names can hold characters that
+    # upload-artifact rejects. It skips hidden files too, so flatten and rename the files.
+    find "$attempt_debug_dir" -type f | while IFS= read -r debug_file; do
+      debug_name="$(printf '%s' "${debug_file#"$attempt_debug_dir"/}" | sed 's#^\.maestro/tests/##' | LC_ALL=C tr '/":<>|*?\\\r' '[_*]')"
+      case "$debug_name" in
+        *.png | *.jpg | *.mp4) cp "$debug_file" "${diagnostics_dir}/maestro-debug/${debug_name}" ;;
+        *) redact_secrets <"$debug_file" >"${diagnostics_dir}/maestro-debug/${debug_name}" ;;
+      esac
+    done
+  ) || true
+  return 0
+}
+
 run_flow() {
   set +e
-  if [ "$platform" = "ios" ]; then
-    rm -rf "$debug_dir"
-    maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
-  else
-    maestro_cmd test -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
-  fi
+  rm -rf "$debug_dir"
+  maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   print_timeline
+  if [ "$platform" = "android" ] && [ "$status" -ne 0 ]; then
+    save_android_diagnostics "$flow_path" "$log_file" "$debug_dir"
+  fi
   return "$status"
 }
 
