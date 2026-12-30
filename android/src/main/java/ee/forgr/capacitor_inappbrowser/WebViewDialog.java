@@ -846,6 +846,18 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return before.isEmpty() || !before.equals(usable);
     }
 
+    /**
+     * Whether this live URL belongs only to a request that a newer setUrl() replaced, and never committed. The newer request
+     * may still redirect to the same URL, which then belongs to it. Main thread only.
+     */
+    boolean isSupersededLiveUrl(String url) {
+        if (!hasPendingRequestedNavigation || !isUncommittedLiveUrl(url)) {
+            return false;
+        }
+        String canonical = BundledAssetSupport.canonicalHistoryUrl(CapgoInAppBrowserPlugin.usableUrl(url));
+        return supersededRequestUrls.contains(canonical) && !pendingRequestUrls.contains(canonical);
+    }
+
     /** Whether a URL was requested through setUrl() and has not committed yet. The options already hold that URL. */
     boolean hasPendingRequestedNavigation() {
         return hasPendingRequestedNavigation;
@@ -901,8 +913,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (hasPendingBlankRequest || isStalePendingCallback(usable)) {
             lastCommittedUrl = usable;
             urlBeforePendingRequest = usable;
-            // The page before the request may also be the requested one.
-            boolean reached = pendingNavigationStarted || pendingRequestUrls.contains(BundledAssetSupport.canonicalHistoryUrl(usable));
+            // The page before the request may also be the requested one. For a URL of a replaced request, a start or redirect
+            // to another page proves nothing, because its own late commit looks the same.
+            String canonical = BundledAssetSupport.canonicalHistoryUrl(usable);
+            boolean reached =
+                pendingRequestUrls.contains(canonical) || (pendingNavigationStarted && !supersededRequestUrls.contains(canonical));
             pendingNavigationReturned = hasPendingRequestedNavigation && reached && isLiveUrl(usable);
             return;
         }

@@ -128,6 +128,17 @@ public class BundledAssetSupportTest {
     }
 
     @Test
+    public void canonicalHistoryUrlDropsOnlyTheDefaultPortOfTheScheme() {
+        assertEquals("https://next.example/page", BundledAssetSupport.canonicalHistoryUrl("https://next.example:443/page"));
+        assertEquals("http://next.example/page?q=1#top", BundledAssetSupport.canonicalHistoryUrl("HTTP://next.example:80/page?q=1#top"));
+        assertEquals("https://next.example:80/page", BundledAssetSupport.canonicalHistoryUrl("https://next.example:80/page"));
+        assertEquals("http://next.example:443/page", BundledAssetSupport.canonicalHistoryUrl("http://next.example:443/page"));
+        assertEquals("https://next.example:8443/page", BundledAssetSupport.canonicalHistoryUrl("https://next.example:8443/page"));
+        assertEquals("http://next.example:8080/page", BundledAssetSupport.canonicalHistoryUrl("http://next.example:8080/page"));
+        assertEquals("myapp://next.example:443/page", BundledAssetSupport.canonicalHistoryUrl("myapp://next.example:443/page"));
+    }
+
+    @Test
     public void keepsSameHostHttpsRemoteWithCustomAndroidScheme() {
         BundledAssetSupport.LocalConfig localConfig = new BundledAssetSupport.LocalConfig("myapp", "portal.example.com");
         String remoteUrl = "https://portal.example.com/auth/signin?state=example";

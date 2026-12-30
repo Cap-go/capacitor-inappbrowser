@@ -609,6 +609,14 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         if (url.isEmpty() || (uncommitted && !webViewDialog.hasPendingRequestedNavigation())) {
             return false;
         }
+        if (webViewDialog.isSupersededLiveUrl(url)) {
+            // getUrl() still reports a request that a newer setUrl() replaced, so the newer one is the target. Its own
+            // publication, or an even newer one of this WebView, is already current.
+            if (currentUrlPublication == 0 || !activeWebViewId.equals(currentUrlWebViewId)) {
+                updateCurrentUrl(initialUrl(webViewDialog), activeWebViewId);
+            }
+            return true;
+        }
         updateCurrentUrl(url, activeWebViewId, !uncommitted);
         return true;
     }
@@ -778,16 +786,23 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
     }
 
-    /** Returns currentUrl to the active WebView if the exited one supplied it, since a URL requested there can no longer load. */
+    /**
+     * Returns currentUrl to the active WebView if the exited one supplied it, since a URL requested there can no longer load.
+     * Without a fallback, a page that was reported stays the target, and a URL that was only requested gives way to the last
+     * page the active WebView committed, or to none.
+     */
     private void syncCurrentUrlOnRendererExit(String exitedId) {
         synchronized (currentUrlLock) {
             if (webViewDialog == null || !exitedId.equals(currentUrlWebViewId) || syncCurrentUrlFromLiveUrl()) {
                 return;
             }
-            // Without a fallback, keep the URL until the exited WebView is closed. An active popup without its own URL shares
-            // the origin and cookies its opener had, and no closeEvent told the app that the exited WebView is gone. A URL that
-            // was only requested from the opener is dropped, because the popup never shared its origin.
-            syncCurrentUrlFromFallback();
+            // Without a fallback, keep a reported URL until the exited WebView is closed. An active popup without its own URL
+            // shares the origin and cookies its opener had, and no closeEvent told the app that the exited WebView is gone. A
+            // URL that was only requested from the opener is dropped, because the popup never shared its origin.
+            if (!syncCurrentUrlFromFallback() && !currentUrlConfirmed) {
+                String committed = webViewDialog.getLastCommittedUrl();
+                updateCurrentUrl(committed, activeWebViewId, !committed.isEmpty());
+            }
         }
     }
 

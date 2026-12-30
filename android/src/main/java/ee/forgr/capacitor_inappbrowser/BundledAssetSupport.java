@@ -473,7 +473,7 @@ final class BundledAssetSupport {
 
             String host = normalizeHost(uri.getHost());
             int port = uri.getPort();
-            String authority = port == -1 ? host : host + ":" + port;
+            String authority = port == -1 || port == defaultPort(scheme) ? host : host + ":" + port;
             String path = normalizeHistoryPath(uri.getPath());
             StringBuilder builder = new StringBuilder();
             builder.append(scheme.toLowerCase(Locale.ROOT)).append("://").append(authority).append(path);
@@ -487,6 +487,14 @@ final class BundledAssetSupport {
         } catch (IllegalArgumentException error) {
             return trimmed;
         }
+    }
+
+    /** Port that WebView leaves out of the URLs it reports, or -1 when the scheme has none. */
+    private static int defaultPort(String scheme) {
+        if ("https".equalsIgnoreCase(scheme)) {
+            return 443;
+        }
+        return "http".equalsIgnoreCase(scheme) ? 80 : -1;
     }
 
     private static String normalizeHistoryPath(String path) {
