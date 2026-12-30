@@ -82,14 +82,83 @@ print_timeline() {
   fi
 }
 
-# Mask values that follow Authorization, token, password, secret or API key names.
+# Mask cookies, authorization headers, tokens, passwords, secrets and API keys. A JSON document is
+# masked by key and stays valid. In other text, cookie and authorization values go up to the line end.
 redact_secrets() {
-  LC_ALL=C sed -E \
-    -e 's/(authorization["\\]*[[:space:]]*[:=][[:space:]]*\\*")([^"\\]|\\[^"])*/\1[REDACTED]/Ig' \
-    -e 's/(authorization[[:space:]]*[:=][[:space:]]*)[^"[:space:]]([^"\\]|\\[^"])*/\1[REDACTED]/Ig' \
-    -e 's/(bearer[[:space:]]+)[A-Za-z0-9._~+\/=-]+/\1[REDACTED]/Ig' \
-    -e 's/((token|password|passwd|secret|api[_-]?key)[A-Za-z0-9_-]*["\\]*[[:space:]]*[:=][[:space:]]*\\*")([^"\\]|\\[^"])*/\1[REDACTED]/Ig' \
-    -e 's/((token|password|passwd|secret|api[_-]?key)[A-Za-z0-9_-]*[[:space:]]*[:=][[:space:]]*)[^],;&"}[:space:]]+/\1[REDACTED]/Ig'
+  LC_ALL=C perl -e '
+    use strict; use warnings;
+    my $secret = qr/token|password|passwd|secret|api[_-]?key/i;
+    my $header = qr/cookies?|authorization/i;
+    my $mask = "[REDACTED]";
+    sub redact_text {
+      my @lines = split /(?<=\n)/, $_[0];
+      my $out = "";
+      while (@lines) {
+        my $line = shift @lines;
+        if ($line =~ /$secret|$header|bearer/i) {
+          # A list can go on for some lines, so add them up to its end.
+          if ($line =~ /[:=][ \t]*\[[^\]]*\z/) {
+            my ($last) = grep { $_ < @lines && $lines[$_] =~ /\]/ } 0 .. 49;
+            $line .= join "", splice(@lines, 0, $last + 1) if defined $last;
+          }
+          $line = redact_match($line);
+        }
+        $out .= $line;
+      }
+      return $out;
+    }
+    sub redact_match {
+      my ($text) = @_;
+      my $out = "";
+      pos($text) = 0;
+      while ($text =~ /\G(.*?((?:($header)(?:[ _-]?headers?)?|$secret[\w-]*)[\\"\x27]*[ \t]*[:=][ \t]*|bearer[ \t]+))/gcis) {
+        $out .= $1;
+        my $is_header = defined $3;
+        my $list = qr/\[[^\]]*\]/;
+        if ($is_header) {
+          $text =~ /\G$list/gc;
+          $text =~ /\G[^\n]*/gc;
+          $out .= $mask;
+        } elsif ($text =~ /\G(\\*)(["\x27])/gc) {
+          # In a string opened by N backslashes and a quote, a quote only closes it after N
+          # backslashes, or after N plus a multiple of 2(N+1) when escaped backslashes precede it.
+          my ($slashes, $quote) = ($1, $2);
+          my $n = length $slashes;
+          my $escaped = 2 * ($n + 1);
+          $text =~ /\G[^\n]*?(?<!\\)(?=\\{$n}(?:\\{$escaped})*$quote)/gc or $text =~ /\G[^\n]*/gc;
+          $out .= "$slashes$quote$mask";
+        } elsif ($text =~ /\G$list/gc or $text =~ /\G[^\s,;&"}\]]+/gc) {
+          $out .= $mask;
+        }
+      }
+      return $out . substr($text, pos($text) // 0);
+    }
+    sub redact_json {
+      my ($value) = @_;
+      if (ref $value eq "HASH") {
+        my $name = $value->{name} // "";
+        for my $key (keys %$value) {
+          my $hide = $key =~ /$secret|$header/ || ($key eq "value" && $name =~ /$secret|$header/);
+          $value->{$key} = $hide ? $mask : redact_json($value->{$key});
+        }
+      } elsif (ref $value eq "ARRAY") {
+        $_ = redact_json($_) for @$value;
+      } elsif (defined $value && !ref $value) {
+        my $copy = $value;
+        my $redacted = redact_text($copy);
+        return $redacted if $redacted ne $copy;
+      }
+      return $value;
+    }
+    local $/;
+    my $input = <STDIN> // "";
+    my ($json, $data);
+    if ($input =~ /^\s*[\[{]/) {
+      $json = eval { require JSON::PP; JSON::PP->new->utf8->canonical->pretty->max_depth(100000) };
+      $data = eval { $json->decode($input) } if $json;
+    }
+    print ref $data ? $json->encode(redact_json($data)) : redact_text($input);
+  '
 }
 
 # Keep a hung adb from using up the CI job time.
@@ -141,28 +210,46 @@ save_android_diagnostics() {
 stop_previous_android_app() {
   stop_limit_seconds=20
   stop_deadline=$(($(date +%s) + stop_limit_seconds))
-  if ! bounded_adb shell am force-stop "$app_id"; then
+  if ! adb_before_deadline shell am force-stop "$app_id"; then
     echo "ERROR: could not force-stop ${app_id} before the Maestro flow" >&2
     return 1
   fi
-  while :; do
-    activities="$(bounded_adb shell dumpsys activity activities)" || activities=""
+  stop_problem="the Android activity list could not be read"
+  while [ "$(date +%s)" -lt "$stop_deadline" ]; do
+    activities="$(adb_before_deadline shell dumpsys activity activities)" || activities=""
     # The launcher always has an entry, so a list without any entry was not read correctly.
     activity_entries="$(printf '%s\n' "$activities" | grep -E '\* Hist +#')" || activity_entries=""
     if [ -z "$activity_entries" ]; then
-      stop_problem="the Android activity list could not be read"
+      # A last read that the limit cut off says nothing new, so keep the earlier problem.
+      if [ "$(date +%s)" -lt "$stop_deadline" ]; then
+        stop_problem="the Android activity list could not be read"
+      fi
     elif printf '%s\n' "$activity_entries" | grep -F " ${app_id}/"; then
       stop_problem="its activities are still present"
-    else
+    elif [ "$(date +%s)" -lt "$stop_deadline" ]; then
       echo "Previous ${app_id} activities are gone; starting the Maestro flow"
       return 0
-    fi
-    if [ "$(date +%s)" -ge "$stop_deadline" ]; then
-      echo "ERROR: ${app_id} was not fully stopped within ${stop_limit_seconds}s before the Maestro flow: ${stop_problem}" >&2
-      return 1
+    else
+      stop_problem="its activities were only gone after the limit"
+      break
     fi
     sleep 1
   done
+  echo "ERROR: ${app_id} was not fully stopped within ${stop_limit_seconds}s before the Maestro flow: ${stop_problem}" >&2
+  return 1
+}
+
+# Run adb for at most the time left until stop_deadline.
+adb_before_deadline() {
+  adb_seconds_left=$((stop_deadline - $(date +%s)))
+  if [ "$adb_seconds_left" -le 0 ]; then
+    return 124
+  fi
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -s KILL "${adb_seconds_left}s" adb "$@" </dev/null
+  else
+    adb "$@" </dev/null
+  fi
 }
 
 run_flow() {
