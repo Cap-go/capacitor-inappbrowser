@@ -145,7 +145,34 @@ export function attachDeepLinkPreventedRegressionHarness() {
     const preventedEvents = [];
     let webViewId = null;
     let deepLinkListener = null;
+    let pageLoadedListener = null;
     let timeoutId = null;
+    let closePromise = null;
+
+    const closeOpenWebView = async () => {
+      if (!webViewId) {
+        return;
+      }
+      closePromise ??= InAppBrowser.close({ id: webViewId });
+      await closePromise;
+      webViewId = null;
+    };
+
+    const cleanupWebView = async () => {
+      try {
+        await closeOpenWebView();
+      } catch {
+        // Preserve the single cleanup retry without changing the regression result.
+        closePromise = null;
+        await closeOpenWebView().catch(() => {});
+      }
+    };
+
+    const removePageListener = async () => {
+      const listener = pageLoadedListener;
+      pageLoadedListener = null;
+      await listener?.remove().catch(() => {});
+    };
 
     const timeoutPromise = new Promise((_, reject) => {
       timeoutId = globalThis.setTimeout(() => {
@@ -159,15 +186,18 @@ export function attachDeepLinkPreventedRegressionHarness() {
       }
 
       deepLinkListener = await InAppBrowser.addListener("deepLinkPrevented", (event) => {
-        preventedEvents.push(event);
+        if (isActiveRun() && (!event.id || event.id === webViewId)) {
+          preventedEvents.push(event);
+        }
       });
 
       if (!isActiveRun()) {
+        await deepLinkListener.remove().catch(() => {});
         return;
       }
 
       const pageLoadedGate = createBrowserPageLoadedGate();
-      const pageLoadedListener = await InAppBrowser.addListener("browserPageLoaded", (event) => {
+      pageLoadedListener = await InAppBrowser.addListener("browserPageLoaded", (event) => {
         pageLoadedGate.noteBrowserPageLoaded(event);
       });
 
@@ -186,11 +216,18 @@ export function attachDeepLinkPreventedRegressionHarness() {
           enabledSafeBottomMargin: true,
           preventDeeplink: true,
         });
+        if (!id) {
+          throw new Error("Missing WebView id");
+        }
         webViewId = id;
+        if (!isActiveRun()) {
+          await cleanupWebView();
+          return;
+        }
         pageLoadedGate.finishOpenWebView(id);
         await waitUntil(() => pageLoadedGate.isPageLoaded() || !isActiveRun(), 15_000);
       } finally {
-        await pageLoadedListener.remove().catch(() => {});
+        await removePageListener();
       }
 
       if (!isActiveRun()) {
@@ -202,12 +239,7 @@ export function attachDeepLinkPreventedRegressionHarness() {
         code: "document.getElementById('deeplink-link').click();",
       });
 
-      await waitUntil(
-        () =>
-          !isActiveRun() ||
-          preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL),
-        15_000,
-      );
+      await waitUntil(() => !isActiveRun() || preventedEvents.some((event) => event.url === CUSTOM_SCHEME_URL), 15_000);
 
       if (!isActiveRun()) {
         return;
@@ -220,13 +252,18 @@ export function attachDeepLinkPreventedRegressionHarness() {
         code: "document.getElementById('https-link').click();",
       });
 
+      if (!isActiveRun()) {
+        return;
+      }
       const stableCount = await waitForStableCount(() => preventedEvents.length, 500, 12_000);
+      if (!isActiveRun()) {
+        return;
+      }
       if (stableCount !== eventCountBeforeHttps) {
         throw new Error("deepLinkPrevented fired for ordinary https navigation");
       }
 
-      await InAppBrowser.close({ id: webViewId });
-      webViewId = null;
+      await closeOpenWebView();
 
       if (!isActiveRun()) {
         return;
@@ -239,38 +276,23 @@ export function attachDeepLinkPreventedRegressionHarness() {
       setStatus(EVENT_OK_STATUS, successDetails);
     };
 
-    const closeOpenWebView = async () => {
-      if (!webViewId) {
-        return;
-      }
-      const id = webViewId;
-      try {
-        await InAppBrowser.close({ id });
-        webViewId = null;
-      } catch {
-        // keep webViewId so finally can retry close after a rejected native cleanup
-      }
-    };
-
-    const workPromise = work();
     try {
-      await Promise.race([workPromise, timeoutPromise]);
+      await Promise.race([work(), timeoutPromise]);
     } catch (error) {
       if (isActiveRun()) {
         const message = error instanceof Error ? error.message : String(error);
         setStatus("Deep link prevented regression failed", message);
       }
       activeRegressionGeneration++;
-      await closeOpenWebView();
+      void cleanupWebView();
       throw error;
     } finally {
       if (timeoutId !== null) {
         globalThis.clearTimeout(timeoutId);
       }
-      await workPromise.catch(() => {});
-      await closeOpenWebView();
+      void removePageListener();
       if (deepLinkListener) {
-        await deepLinkListener.remove().catch(() => {});
+        void deepLinkListener.remove().catch(() => {});
       }
       runButton.disabled = false;
       syncMaestroNativeRunning(false);
