@@ -211,6 +211,7 @@ for arg in "$@"; do
   if [ "$prev" = "--debug-output" ]; then
     mkdir -p "$arg/.maestro/tests/run"
     printf '%s\\n' '{"hierarchy":"tree '"$run"'","token":"json-secret","text":"kept"}' > "$arg/.maestro/tests/run/commands-(a:b).json"
+    [ ! -e "$WORKSPACE/hierarchy.json" ] || cp "$WORKSPACE/hierarchy.json" "$arg/.maestro/tests/run/"
     printf png > "$arg/.maestro/tests/run/screenshot-failed.png"
   fi
   prev="$arg"
@@ -235,6 +236,8 @@ case "$*" in
       fails) exit 1 ;;
       unknown) echo 'some other output'; exit 0 ;;
     esac
+    # A slow answer moves the stubbed clock forward.
+    [ -z "\${LIST_SECONDS:-}" ] || seq "$LIST_SECONDS" >> "$WORKSPACE/slept"
     echo '${launcherActivity}'
     # Only a history entry means that the activity still exists.
     echo '  mLastPausedActivity: ActivityRecord{2 u0 app.capgo.inappbrowser/.MainActivity t12}'
@@ -246,6 +249,7 @@ case "$*" in
     ;;
   'exec-out screencap -p') printf screen ;;
   'logcat -d')
+    if [ -e "$WORKSPACE/logcat-input" ]; then cat "$WORKSPACE/logcat-input"; exit 0; fi
     echo 'I/App: ready'
     echo 'D/Http: Authorization: Bearer header-secret'
     echo 'D/Http: GET /?access_token=query-secret&page=2'
@@ -257,7 +261,12 @@ esac
         sleep: '#!/bin/sh\necho "$1" >> "$WORKSPACE/slept"\n',
         date: '#!/bin/sh\necho "$(($(/bin/date +%s) + $(cat "$WORKSPACE/slept" 2>/dev/null | wc -l)))"\n',
         // macOS has no timeout command.
-        timeout: '#!/bin/sh\nif [ "$1" = -k ]; then shift 2; fi\nshift\nexec "$@"\n',
+        timeout: `#!/bin/sh
+case "$1" in -k | -s) shift 2 ;; esac
+echo "$1 $4" >> "$WORKSPACE/adb-limits"
+shift
+exec "$@"
+`,
       };
       for (const [name, content] of Object.entries(stubs)) {
         writeFileSync(path.join(stubBinDir, name), content, { mode: 0o755 });
@@ -323,6 +332,54 @@ esac
       });
     });
 
+    it('redacts cookies, authorization lists and quoted values with escaped quotes', () => {
+      withWorkspace((workspace) => {
+        const logcat = [
+          ['D/Http: Cookie: a=leak1; b="leak2"; c=leak3', 'D/Http: Cookie: [REDACTED]'],
+          ['D/Http: Set-Cookie: sid=leak; Path=/, x=leak', 'D/Http: Set-Cookie: [REDACTED]'],
+          ['D/Http: {Cookie=[a=leak, b=le]ak], n=1}', 'D/Http: {Cookie=[REDACTED]'],
+          ['D/Http: {"authorization":["Bearer leak","Basic leak"],"n":2}', 'D/Http: {"authorization":[REDACTED]'],
+          ['D/Http: Authorization: Digest u="leak", r="leak"', 'D/Http: Authorization: [REDACTED]'],
+          ['D/Http: "Authorization": [\n  "leak",\n  "leak"\n], next', 'D/Http: "Authorization": [REDACTED]'],
+          [String.raw`D/A: {"password":"a\"leak\\","user":"kept"}`, 'D/A: {"password":"[REDACTED]\\\\","user":"kept"}'],
+          [
+            String.raw`D/A: "{\"password\":\"a\\\"leak\",\"user\":\"kept\"}"`,
+            String.raw`D/A: "{\"password\":\"[REDACTED]\",\"user\":\"kept\"}"`,
+          ],
+          [String.raw`D/A: password='it\'s leak' user=kept`, "D/A: password='[REDACTED]' user=kept"],
+          ['D/A: password="leak without end', 'D/A: password="[REDACTED]'],
+          ['D/A: tokens=[leak, leak] user=kept', 'D/A: tokens=[REDACTED] user=kept'],
+          ['D/A: last line', 'D/A: last line'],
+        ];
+        writeFileSync(path.join(workspace.workspaceDir, 'logcat-input'), logcat.map(([raw]) => raw).join('\n'));
+        writeFileSync(
+          path.join(workspace.workspaceDir, 'hierarchy.json'),
+          JSON.stringify({
+            headers: { Authorization: ['leak', 'leak'], 'Set-Cookie': 'a=leak', Accept: 'kept' },
+            list: [{ name: 'Cookie', value: 'leak' }],
+            password: 'a"leak',
+            text: 'Prêt ✅\nCookie: a="leak"; b=leak\nkept',
+            nested: JSON.stringify({ password: 'a"leak', user: 'kept' }),
+            bounds: [0, 1.5],
+            enabled: true,
+          }),
+        );
+        expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+        const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
+        const read = (name: string) => readFileSync(path.join(dir, name), 'utf8');
+        expect(read('logcat.txt').split('\n')).toEqual(logcat.map(([, redacted]) => redacted));
+        expect(JSON.parse(read('maestro-debug/run_hierarchy.json'))).toEqual({
+          headers: { Authorization: '[REDACTED]', 'Set-Cookie': '[REDACTED]', Accept: 'kept' },
+          list: [{ name: 'Cookie', value: '[REDACTED]' }],
+          password: '[REDACTED]',
+          text: 'Prêt ✅\nCookie: [REDACTED]\nkept',
+          nested: '{"password":"[REDACTED]","user":"kept"}',
+          bounds: [0, 1.5],
+          enabled: true,
+        });
+      });
+    });
+
     it('keeps the diagnostics of a first attempt that the retry hides', () => {
       withWorkspace((workspace) => {
         expect(runAndroid(workspace, { FAIL_RUNS: '1' }, withRetry).status).toBe(0);
@@ -384,6 +441,7 @@ esac
         ['activities stay present', { ACTIVITY_POLLS: '999' }, 'within 20s before the Maestro flow: its activities'],
         ['the activity list cannot be read', { ACTIVITY_LIST: 'fails' }, 'activity list could not be read'],
         ['the activity list has no entries', { ACTIVITY_LIST: 'unknown' }, 'activity list could not be read'],
+        ['its activities go after the limit', { LIST_SECONDS: '25' }, 'activities were only gone after the limit'],
         ['the app cannot be stopped', { FORCE_STOP_STATUS: '1' }, 'could not force-stop app.capgo.inappbrowser'],
       ] as const) {
         it(`fails without running Maestro when ${name}`, () => {
@@ -398,6 +456,19 @@ esac
           });
         });
       }
+
+      it('caps every adb call by the time left', () => {
+        withWorkspace((workspace) => {
+          expect(runAndroid(workspace, { ACTIVITY_POLLS: '3' }).status).toBe(0);
+          const limits = readFileSync(path.join(workspace.workspaceDir, 'adb-limits'), 'utf8').trim().split('\n');
+          expect(limits.slice(0, 5).map((line) => line.split(' ')[1])).toEqual(['am', ...Array(4).fill('dumpsys')]);
+          const seconds = limits.slice(0, 5).map((line) => Number.parseInt(line, 10));
+          expect(seconds[0]).toBeLessThanOrEqual(20);
+          for (const poll of [2, 3, 4]) {
+            expect(seconds[poll]).toBeLessThan(seconds[poll - 1]);
+          }
+        });
+      });
 
       it('does not touch adb on iOS', () => {
         withWorkspace((workspace) => {
