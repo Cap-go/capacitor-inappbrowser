@@ -23,8 +23,13 @@ record_flow_path=".maestro/visual-regression-record.yaml"
 
 maestro_bin="${HOME}/.maestro/bin/maestro"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
-log_file="/tmp/maestro-${platform}-visual-regression.log"
-debug_dir="/tmp/maestro-${platform}-visual-regression-debug"
+tmp_root="${TMPDIR:-/tmp}"
+tmp_root="${tmp_root%/}"
+tmp_root="${tmp_root:-/}"
+run_tmp_dir="$(mktemp -d "${tmp_root}/maestro-${platform}-visual-regression.XXXXXX")"
+trap 'rm -rf "$run_tmp_dir" || true' EXIT
+log_file="${run_tmp_dir}/maestro.log"
+debug_dir="${run_tmp_dir}/debug"
 
 if [ ! -x "$maestro_bin" ]; then
   maestro_bin="$(command -v maestro || true)"
@@ -36,15 +41,18 @@ if [ -z "$maestro_bin" ] || [ ! -x "$maestro_bin" ]; then
 fi
 
 if [ -f "$baseline_image" ]; then
-  baseline_for_maestro="$(CDPATH= cd -- "$(dirname "$baseline_image")" && pwd)/$(basename "$baseline_image")"
+  baseline_for_maestro="$(CDPATH='' cd -- "$(dirname "$baseline_image")" && pwd)/$(basename "$baseline_image")"
 else
   baseline_for_maestro="$(pwd)/${baseline_image}"
 fi
 
 # On iOS, target the simulator chosen by the workflow so Maestro never picks another booted device.
+# Maestro lists Android devices before every run, even with --udid. Without the SDK variables its
+# avdmanager and emulator lookups fail at once instead of starting those tools during an iOS run.
 maestro_cmd() {
   if [ "$platform" = "ios" ] && [ -n "${IOS_SIMULATOR_UDID:-}" ]; then
-    "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
+    env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u ANDROID_SDK_HOME -u ANDROID_SDK -u ANDROID \
+      "$maestro_bin" --udid "$IOS_SIMULATOR_UDID" "$@"
   else
     "$maestro_bin" "$@"
   fi
@@ -60,7 +68,9 @@ print_timeline() {
     return 0
   fi
   echo "[timing] Maestro step timeline (${platform}):"
-  cat /tmp/maestro-ios-warmup.log 2>/dev/null || true
+  if [ -n "${MAESTRO_IOS_WARMUP_LOG:-}" ] && [ -f "$MAESTRO_IOS_WARMUP_LOG" ] && [ ! -L "$MAESTRO_IOS_WARMUP_LOG" ]; then
+    cat "$MAESTRO_IOS_WARMUP_LOG" 2>/dev/null || true
+  fi
   head -n 1 "$run_log" | cut -c1-150
   grep -E 'Selected device|runSingle|Install XCUITest runner|Launch app|Tap on|Assert|Run visual-regression|Apply configuration (COMPLETED|FAILED)' "$run_log" \
     | grep -v 'metadata' | grep -vE 'Apply configuration|RUNNING' | sed -e 's/ \[ *[A-Z]*\] / /' | cut -c1-150 || true
@@ -73,13 +83,12 @@ print_timeline() {
 
 run_flow() {
   set +e
-  debug_args=""
   if [ "$platform" = "ios" ]; then
     rm -rf "$debug_dir"
-    debug_args="--debug-output $debug_dir"
+    maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  else
+    maestro_cmd test -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   fi
-  # shellcheck disable=SC2086
-  maestro_cmd test $debug_args -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   print_timeline

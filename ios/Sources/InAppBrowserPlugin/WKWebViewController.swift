@@ -2968,7 +2968,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
         }
 
         // Apply only when presented; hidden startup must not change the host's system bars.
-        if pendingStartupFullscreen && UIApplication.shared.applicationState == .active {
+        if pendingStartupFullscreen && browserFullscreen.isApplicationActive() {
             setBrowserFullscreen(true)
         }
 
