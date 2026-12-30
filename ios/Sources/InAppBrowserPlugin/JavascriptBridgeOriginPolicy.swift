@@ -113,7 +113,8 @@ public enum JavascriptBridgeOriginPolicy: Equatable {
     }
 
     static func origin(from securityOrigin: WKSecurityOrigin) -> String? {
-        guard let schemeValue = securityOrigin.value(forKey: "protocol") as? String else {
+        let schemeValue = securityOrigin.`protocol`
+        guard !schemeValue.isEmpty else {
             return nil
         }
         return origin(scheme: schemeValue, host: securityOrigin.host, securityOriginPort: Int(securityOrigin.port))

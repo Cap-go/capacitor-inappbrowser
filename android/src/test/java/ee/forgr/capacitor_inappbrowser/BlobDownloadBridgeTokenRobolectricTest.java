@@ -78,6 +78,25 @@ public class BlobDownloadBridgeTokenRobolectricTest {
     }
 
     @Test
+    public void startBlobDownloadWithoutProducerGenerationIsIgnored() throws Exception {
+        JSONObject payload = startPayload(blobDownloadToken());
+        payload.remove("producerGeneration");
+        callBridge("startBlobDownload", payload);
+
+        assertEquals(0, blobDownloadSessions().size());
+    }
+
+    @Test
+    public void startBlobDownloadFromReplacedDocumentIsIgnored() throws Exception {
+        // The producer was injected before a page replacement bumped the generation.
+        JSONObject payload = startPayload(blobDownloadToken());
+        blobProducerGeneration().incrementAndGet();
+        callBridge("startBlobDownload", payload);
+
+        assertEquals(0, blobDownloadSessions().size());
+    }
+
+    @Test
     public void injectedScriptTokenStartsAndAbortsSession() throws Exception {
         String token = blobDownloadToken();
         callBridge("startBlobDownload", startPayload(token));
@@ -175,7 +194,8 @@ public class BlobDownloadBridgeTokenRobolectricTest {
             .put("sessionId", "session-1")
             .put("fileName", "a.txt")
             .put("mimeType", "text/plain")
-            .put("size", 2);
+            .put("size", 2)
+            .put("producerGeneration", blobProducerGeneration().get());
         if (token != null) {
             payload.put("token", token);
         }
@@ -192,6 +212,12 @@ public class BlobDownloadBridgeTokenRobolectricTest {
         Field field = WebViewDialog.class.getDeclaredField("blobDownloadToken");
         field.setAccessible(true);
         return (String) field.get(dialog);
+    }
+
+    private java.util.concurrent.atomic.AtomicInteger blobProducerGeneration() throws Exception {
+        Field field = WebViewDialog.class.getDeclaredField("blobProducerGeneration");
+        field.setAccessible(true);
+        return (java.util.concurrent.atomic.AtomicInteger) field.get(dialog);
     }
 
     @SuppressWarnings("unchecked")
@@ -254,10 +280,27 @@ public class BlobDownloadBridgeTokenRobolectricTest {
         public void screenshotTaken(JSObject screenshot) {}
 
         @Override
-        public void downloadCompleted(String sourceUrl, String fileName, String mimeType, String path, String localUrl, String handledBy) {}
+        public void downloadStarted(String downloadId, String sourceUrl) {}
 
         @Override
-        public void downloadFailed(String sourceUrl, String fileName, String mimeType, String error) {
+        public void downloadProgress(String downloadId, long bytesReceived, long bytesExpected, String fileName) {}
+
+        @Override
+        public void downloadCancelled(String downloadId, String sourceUrl) {}
+
+        @Override
+        public void downloadCompleted(
+            String downloadId,
+            String sourceUrl,
+            String fileName,
+            String mimeType,
+            String path,
+            String localUrl,
+            String handledBy
+        ) {}
+
+        @Override
+        public void downloadFailed(String downloadId, String sourceUrl, String fileName, String mimeType, String error) {
             failedCount++;
         }
 

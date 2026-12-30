@@ -71,4 +71,21 @@ final class BlobDownloadSupportTests: XCTestCase {
 
         XCTAssertThrowsError(try BlobDownloadSupport.openWriteHandle(at: fileURL))
     }
+
+    /// Only a start carrying the producer's injection generation for the live document is accepted.
+    func testIsCurrentDocumentRequiresMatchingGeneration() {
+        XCTAssertTrue(BlobDownloadSupport.isCurrentDocument(payloadGeneration: NSNumber(value: 3), currentGeneration: 3))
+        XCTAssertFalse(BlobDownloadSupport.isCurrentDocument(payloadGeneration: NSNumber(value: 2), currentGeneration: 3))
+        XCTAssertFalse(BlobDownloadSupport.isCurrentDocument(payloadGeneration: nil, currentGeneration: 0))
+        XCTAssertFalse(BlobDownloadSupport.isCurrentDocument(payloadGeneration: "3", currentGeneration: 3))
+    }
+
+    /// A document replacement cancels sessions from older documents and keeps the ones started by the new document.
+    func testSessionIdsFromReplacedDocumentKeepsNewDocumentSessions() {
+        let sessions = ["old-a": 0, "old-b": 1, "new": 2]
+
+        XCTAssertEqual(BlobDownloadSupport.sessionIdsFromReplacedDocument(sessions, currentGeneration: 2), ["old-a", "old-b"])
+        XCTAssertEqual(BlobDownloadSupport.sessionIdsFromReplacedDocument(sessions, currentGeneration: 0), [])
+        XCTAssertEqual(BlobDownloadSupport.sessionIdsFromReplacedDocument([:], currentGeneration: 5), [])
+    }
 }

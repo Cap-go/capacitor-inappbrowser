@@ -184,7 +184,12 @@ export class InAppBrowserWeb extends WebPlugin implements InAppBrowserPlugin {
     if (this.hasHeaders(headers)) {
       console.warn(WEB_HEADERS_UNSUPPORTED_MESSAGE);
     }
-    win.location.href = url;
+    try {
+      win.location.href = url;
+    } catch (error) {
+      win.close();
+      throw error;
+    }
   }
 
   clearAllCookies(): Promise<any> {
@@ -202,14 +207,13 @@ export class InAppBrowserWeb extends WebPlugin implements InAppBrowserPlugin {
     return Promise.resolve();
   }
 
-  open(options: OpenOptions): Promise<any> {
+  async open(options: OpenOptions): Promise<any> {
     const opened = globalThis.open('', '_blank');
     if (!opened) {
-      return Promise.reject(new Error('Popup blocked'));
+      throw new Error('Popup blocked');
     }
     opened.opener = null;
-    opened.location.href = options.url;
-    return Promise.resolve();
+    this.navigateOpenedWindow(opened, options.url);
   }
 
   clearCookies(options: ClearCookieOptions): Promise<any> {
@@ -221,9 +225,9 @@ export class InAppBrowserWeb extends WebPlugin implements InAppBrowserPlugin {
     return Promise.resolve(options);
   }
 
-  openWebView(options: OpenWebViewOptions): Promise<any> {
+  async openWebView(options: OpenWebViewOptions): Promise<any> {
     if (options.fullscreen) {
-      return Promise.reject(this.unimplemented('Fullscreen is only supported by native openWebView presentations.'));
+      throw this.unimplemented('Fullscreen is only supported by native openWebView presentations.');
     }
     const { popup = false, width, height } = options.web ?? {};
     const features = popup
@@ -231,9 +235,10 @@ export class InAppBrowserWeb extends WebPlugin implements InAppBrowserPlugin {
       : '';
     const opened = globalThis.open('', '_blank', features);
     if (!opened) {
-      return Promise.reject(new Error('Popup blocked'));
+      throw new Error('Popup blocked');
     }
 
+    this.navigateOpenedWindow(opened, options.url, options.headers);
     const id = `web-${++this.webViewCounter}`;
     const timer = globalThis.setInterval(() => this.watchClosed(id), 500);
     const origin = this.resolveTargetOrigin(options.url);
@@ -245,11 +250,10 @@ export class InAppBrowserWeb extends WebPlugin implements InAppBrowserPlugin {
       origin,
       captureConsoleLogs,
     });
-    this.navigateOpenedWindow(opened, options.url, options.headers);
     if (captureConsoleLogs) {
       this.scheduleConsoleCapture(id);
     }
-    return Promise.resolve({ id });
+    return { id };
   }
 
   executeScript({ code }: { code: string }): Promise<any> {
@@ -326,6 +330,10 @@ export class InAppBrowserWeb extends WebPlugin implements InAppBrowserPlugin {
 
   updateDimensions(_options: DimensionOptions): Promise<void> {
     console.log('updateDimensions', _options);
+    return Promise.resolve();
+  }
+
+  cancelDownload(_options: { downloadId: string }): Promise<void> {
     return Promise.resolve();
   }
 

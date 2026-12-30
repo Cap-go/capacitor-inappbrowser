@@ -1,6 +1,51 @@
 import UIKit
 import WebKit
 
+struct BrowserPresentationEnvironment {
+    typealias PresentHandler = (
+        UINavigationController,
+        UIViewController,
+        Bool,
+        @escaping (Bool) -> Void
+    ) -> Void
+    typealias DismissHandler = (UINavigationController, Bool, (() -> Void)?) -> Void
+
+    var isPresented: (UINavigationController) -> Bool = {
+        $0.presentingViewController != nil
+    }
+    var hasPresentedChild: (UIViewController) -> Bool = {
+        $0.presentedViewController != nil
+    }
+    var isInWindow: (UIViewController) -> Bool = {
+        $0.viewIfLoaded?.window != nil
+    }
+    var present: PresentHandler = { navigationController, presenter, animated, completion in
+        let top = BlankTargetNavigationSupport.topPresenter(from: presenter)
+        guard top.presentedViewController == nil else {
+            print("[InAppBrowser] Skipping present; presenter already has a presented VC")
+            completion(false)
+            return
+        }
+        top.present(navigationController, animated: animated) {
+            completion(true)
+        }
+    }
+    var dismiss: DismissHandler = { navigationController, animated, completion in
+        navigationController.dismiss(animated: animated, completion: completion)
+    }
+
+    func isVisibleFrontmost(
+        controller: WKWebViewController,
+        navigation: UINavigationController
+    ) -> Bool {
+        isPresented(navigation)
+            && !hasPresentedChild(navigation)
+            && !hasPresentedChild(controller)
+            && isInWindow(controller)
+            && controller.capableWebView?.superview === controller.viewIfLoaded
+    }
+}
+
 struct BrowserFullscreenState {
     var enabled = false
     var pendingStartup = false
@@ -10,6 +55,7 @@ struct BrowserFullscreenState {
     var exitButtonTop: NSLayoutConstraint?
     var exitButtonTrailing: NSLayoutConstraint?
     var applyingLayout = false
+    var isApplicationActive: () -> Bool = { UIApplication.shared.applicationState == .active }
 }
 
 struct BrowserFullscreenBaseline {
@@ -114,12 +160,14 @@ extension WKWebViewController {
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
             configuration.baseForegroundColor = .label
             let button = UIButton(configuration: configuration)
-            button.accessibilityLabel = NSLocalizedString("Exit fullscreen", comment: "Browser fullscreen exit button")
-            button.accessibilityHint = NSLocalizedString("Restores the browser controls", comment: "Browser fullscreen exit hint")
+            button.accessibilityLabel = PluginLocalization.string("Exit fullscreen")
+            button.accessibilityHint = PluginLocalization.string("Restores the browser controls")
             button.accessibilityIdentifier = "inappbrowser.exitFullscreen"
             button.isPointerInteractionEnabled = true
             button.translatesAutoresizingMaskIntoConstraints = false
-            button.addTarget(self, action: #selector(exitBrowserFullscreen), for: .touchUpInside)
+            button.addAction(UIAction { [weak self] _ in
+                self?.exitBrowserFullscreen()
+            }, for: .touchUpInside)
             view.addSubview(button)
             let top = button.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
             let trailing = button.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor)

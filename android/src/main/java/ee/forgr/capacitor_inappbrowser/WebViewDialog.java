@@ -107,6 +107,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -142,6 +143,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
@@ -251,20 +253,52 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     private static class BlobDownloadSession {
 
+        private final String downloadId;
         private final File outputFile;
         private final String sourceUrl;
         private final String mimeType;
         private final FileOutputStream outputStream;
         private final long expectedSize;
+        private final int producerGeneration;
+        private final ManagedDownloadSupport.EndingGuard endingGuard = new ManagedDownloadSupport.EndingGuard();
+        private volatile boolean cancelRequested;
+        private volatile long lastProgressEmitMs;
         private long bytesWritten;
 
-        private BlobDownloadSession(File outputFile, String sourceUrl, String mimeType, FileOutputStream outputStream, long expectedSize) {
+        private BlobDownloadSession(
+            String downloadId,
+            File outputFile,
+            String sourceUrl,
+            String mimeType,
+            FileOutputStream outputStream,
+            long expectedSize,
+            int producerGeneration
+        ) {
+            this.downloadId = downloadId;
             this.outputFile = outputFile;
             this.sourceUrl = sourceUrl;
             this.mimeType = mimeType;
             this.outputStream = outputStream;
             this.expectedSize = expectedSize;
+            this.producerGeneration = producerGeneration;
             this.bytesWritten = 0L;
+        }
+    }
+
+    private static final class ManagedHttpDownloadSession {
+
+        private final String downloadId;
+        private final ManagedDownloadSupport.EndingGuard endingGuard = new ManagedDownloadSupport.EndingGuard();
+        private volatile boolean cancelRequested;
+        private volatile String sourceUrl;
+        private volatile String fileName;
+        private volatile long bytesExpected = -1L;
+        private volatile long bytesReceived;
+        private volatile long lastProgressEmitMs;
+        private volatile HttpURLConnection connection;
+
+        private ManagedHttpDownloadSession(String downloadId) {
+            this.downloadId = downloadId;
         }
     }
 
@@ -606,6 +640,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean cookieFlushScheduled = new AtomicBoolean(false);
     private final Map<String, BlobDownloadSession> blobDownloadSessions = new ConcurrentHashMap<>();
+    private final Map<String, ManagedHttpDownloadSession> managedHttpDownloads = new ConcurrentHashMap<>();
+    // Incremented when the main document is replaced so in-flight blob producers from the old page can be cancelled.
+    private final AtomicInteger blobProducerGeneration = new AtomicInteger();
+    // Blob sessions that were cancelled natively; late abort calls from the page producer are ignored for them.
+    private final java.util.Set<String> cancelledBlobSessionIds = ConcurrentHashMap.newKeySet();
     // Only the blob download script injected into the main frame knows this token. Iframes can call
     // the same @JavascriptInterface methods, and the main-frame origin check does not stop them.
     private final String blobDownloadToken = UUID.randomUUID().toString();
@@ -1147,6 +1186,35 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         openWebViewResolved = true;
     }
 
+    private void releaseManagedWebViewRegistrationIfNeeded() {
+        if (_options == null || _options.getCallbacks() == null) {
+            return;
+        }
+        _options.getCallbacks().releaseManagedWebViewRegistration();
+    }
+
+    private void dismissAfterFailedOpenWebViewIfNeeded() {
+        if (isDismissing) {
+            return;
+        }
+        mainHandler.post(
+            new Runnable() {
+                @Override
+                public void run() {
+                    if (!isDismissing) {
+                        dismiss();
+                    }
+                }
+            }
+        );
+    }
+
+    private void finalizeFailedOpenWebView(String message) {
+        rejectOpenWebViewIfNeeded(message);
+        releaseManagedWebViewRegistrationIfNeeded();
+        dismissAfterFailedOpenWebViewIfNeeded();
+    }
+
     // Add this class to provide safer JavaScript interface
     private class JavaScriptInterface {
 
@@ -1259,7 +1327,20 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             }
 
             executorService.execute(() -> {
+                String downloadId = UUID.randomUUID().toString();
+                String sourceUrl = jsonPayload.optString("sourceUrl", null);
+                // Track the legacy download like an HTTP one so cancelDownload and a browser close can find it.
+                final ManagedHttpDownloadSession legacySession = new ManagedHttpDownloadSession(downloadId);
+                legacySession.sourceUrl = sourceUrl;
+                ManagedDownloadSupport.EndingGuard endingGuard = legacySession.endingGuard;
+                managedHttpDownloads.put(downloadId, legacySession);
+                String mimeType = null;
+                String fileName = null;
                 try {
+                    // Start first so every validation failure below is reported as started then failed.
+                    endingGuard.markStarted();
+                    notifyDownloadStarted(downloadId, sourceUrl);
+
                     String base64 = jsonPayload.optString("base64", "");
                     if (TextUtils.isEmpty(base64)) {
                         throw new IOException("Blob download payload is empty");
@@ -1272,26 +1353,53 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         throw new IOException("Blob download is too large for the legacy bridge");
                     }
 
-                    String fileName = sanitizeFileName(jsonPayload.optString("fileName", "download"));
-                    String sourceUrl = jsonPayload.optString("sourceUrl", null);
-                    String mimeType = normalizeMimeType(jsonPayload.optString("mimeType", null), fileName);
+                    fileName = sanitizeFileName(jsonPayload.optString("fileName", "download"));
+                    mimeType = normalizeMimeType(jsonPayload.optString("mimeType", null), fileName);
+
                     File outputFile = null;
-
                     try {
-                        outputFile = createDownloadFile(fileName);
-                        try (FileOutputStream outputStream = new FileOutputStream(outputFile)) {
-                            outputStream.write(Base64.decode(base64, Base64.DEFAULT));
+                        if (legacySession.cancelRequested) {
+                            throw new InterruptedIOException("Download cancelled");
                         }
-
-                        finalizeDownload(outputFile, mimeType, sourceUrl);
+                        outputFile = createDownloadFile(fileName);
+                        byte[] decoded = Base64.decode(base64, Base64.DEFAULT);
+                        try (FileOutputStream outputStream = new FileOutputStream(outputFile)) {
+                            outputStream.write(decoded);
+                        }
+                        legacySession.bytesExpected = decodedSize;
+                        legacySession.bytesReceived = decoded.length;
+                        // createDownloadFile may suffix the name when the path is already taken.
+                        legacySession.fileName = outputFile.getName();
+                        maybeEmitDownloadProgress(legacySession);
+                        if (legacySession.cancelRequested) {
+                            throw new InterruptedIOException("Download cancelled");
+                        }
+                        if (!endingGuard.tryComplete()) {
+                            // Ended by a browser close while the file was being written.
+                            if (outputFile.exists() && !outputFile.delete()) {
+                                outputFile.deleteOnExit();
+                            }
+                            return;
+                        }
+                        finalizeDownload(downloadId, outputFile, mimeType, sourceUrl);
                     } catch (Exception innerException) {
                         if (outputFile != null && outputFile.exists() && !outputFile.delete()) {
                             outputFile.deleteOnExit();
                         }
                         throw innerException;
                     }
+                } catch (InterruptedIOException cancelled) {
+                    synchronized (legacySession) {
+                        if (endingGuard.tryCancel()) {
+                            notifyDownloadCancelled(downloadId, sourceUrl);
+                        }
+                    }
                 } catch (Exception exception) {
-                    showDownloadError("Failed to save blob download", exception);
+                    if (endingGuard.tryFail()) {
+                        showDownloadError("Failed to save blob download", exception, sourceUrl, fileName, mimeType, downloadId);
+                    }
+                } finally {
+                    managedHttpDownloads.remove(downloadId);
                 }
             });
         }
@@ -1323,37 +1431,64 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 if (expectedSize < 0) {
                     throw new IOException("Blob download size is missing");
                 }
+                // The producer carries the generation it was injected with. A missing or older value means
+                // its document was replaced before this start arrived, so drop it (no start event).
+                Object payloadGeneration = jsonPayload.opt("producerGeneration");
+                if (!(payloadGeneration instanceof Number)) {
+                    return;
+                }
+                int producerGeneration = ((Number) payloadGeneration).intValue();
+                if (producerGeneration != blobProducerGeneration.get()) {
+                    return;
+                }
+                String downloadId = UUID.randomUUID().toString();
                 File outputFile = createDownloadFile(fileName);
                 BlobDownloadSession session = new BlobDownloadSession(
+                    downloadId,
                     outputFile,
                     sourceUrl,
                     mimeType,
                     new FileOutputStream(outputFile),
-                    expectedSize
+                    expectedSize,
+                    producerGeneration
                 );
 
-                BlobDownloadSession existingSession = blobDownloadSessions.putIfAbsent(sessionId, session);
-                if (existingSession != null) {
-                    cleanupBlobDownloadSession(session, true);
-                    throw new IOException("Blob download session already exists");
+                // Hold the session lock until it is started so a browser close can never see it while
+                // it is still in the NONE state (it could not cancel it) or cancel it before downloadStarted.
+                synchronized (session) {
+                    BlobDownloadSession existingSession = blobDownloadSessions.putIfAbsent(sessionId, session);
+                    if (existingSession != null) {
+                        cleanupBlobDownloadSession(session, true);
+                        throw new IOException("Blob download session already exists");
+                    }
+                    // The page-replacement sweep may have incremented the generation and copied the
+                    // map before this putIfAbsent. If this snapshot is already stale, drop the session
+                    // (no start event) rather than leave an orphan producer from the old document.
+                    if (session.producerGeneration != blobProducerGeneration.get()) {
+                        blobDownloadSessions.remove(sessionId, session);
+                        cleanupBlobDownloadSession(session, true);
+                        return;
+                    }
+                    session.endingGuard.markStarted();
+                    notifyDownloadStarted(downloadId, sourceUrl);
                 }
             } catch (Exception exception) {
-                showDownloadError("Failed to start blob download", exception);
+                showDownloadError("Failed to start blob download", exception, null, null, null, null);
             }
         }
 
         @JavascriptInterface
-        public void appendBlobDownloadChunk(String payload) {
+        public boolean appendBlobDownloadChunk(String payload) {
             if (!isJavascriptBridgeAllowedForMainFrame()) {
                 logBlockedJavascriptBridgeCall("appendBlobDownloadChunk");
-                return;
+                return false;
             }
             if (_options == null || !_options.getHandleDownloads()) {
-                return;
+                return false;
             }
             JSONObject jsonPayload = parseTrustedBlobDownloadPayload(payload, "appendBlobDownloadChunk");
             if (jsonPayload == null) {
-                return;
+                return false;
             }
 
             String sessionId = null;
@@ -1365,13 +1500,16 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
                 String base64 = jsonPayload.optString("base64", "");
                 if (TextUtils.isEmpty(base64)) {
-                    return;
+                    return true;
                 }
 
                 BlobDownloadSession session = blobDownloadSessions.get(sessionId);
                 if (session == null) {
                     Log.w("InAppBrowser", "Ignoring chunk for missing or aborted blob session: " + sessionId);
-                    return;
+                    return false;
+                }
+                if (session.cancelRequested) {
+                    throw new InterruptedIOException("Blob download cancelled");
                 }
 
                 byte[] chunkBytes = Base64.decode(base64, Base64.DEFAULT);
@@ -1382,10 +1520,32 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         throw new IOException("Blob download exceeded expected size");
                     }
                 }
+                maybeEmitBlobDownloadProgress(session);
+                return true;
+            } catch (InterruptedIOException cancelled) {
+                BlobDownloadSession session = blobDownloadSessions.get(sessionId);
+                if (session != null && session.endingGuard.tryCancel()) {
+                    cancelledBlobSessionIds.add(sessionId);
+                    abortBlobDownloadSession(sessionId, true);
+                    notifyDownloadCancelled(session.downloadId, session.sourceUrl);
+                }
             } catch (Exception exception) {
+                BlobDownloadSession session = blobDownloadSessions.get(sessionId);
                 abortBlobDownloadSession(sessionId, true);
-                showDownloadError("Failed to save blob download", exception);
+                if (session != null && session.endingGuard.tryFail()) {
+                    // The failure is reported here; the producer's late abort must not report it again.
+                    cancelledBlobSessionIds.add(sessionId);
+                    showDownloadError(
+                        "Failed to save blob download",
+                        exception,
+                        session.sourceUrl,
+                        session.outputFile.getName(),
+                        session.mimeType,
+                        session.downloadId
+                    );
+                }
             }
+            return false;
         }
 
         @JavascriptInterface
@@ -1430,11 +1590,21 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     );
                 }
 
-                finalizeDownload(session.outputFile, session.mimeType, session.sourceUrl);
-                blobDownloadSessions.remove(sessionId);
+                finalizeBlobDownload(sessionId, session);
             } catch (Exception exception) {
+                BlobDownloadSession session = blobDownloadSessions.get(sessionId);
                 abortBlobDownloadSession(sessionId, true);
-                showDownloadError("Failed to finalize blob download", exception);
+                if (session != null && session.endingGuard.tryFail()) {
+                    cancelledBlobSessionIds.add(sessionId);
+                    showDownloadError(
+                        "Failed to finalize blob download",
+                        exception,
+                        session.sourceUrl,
+                        session.outputFile.getName(),
+                        session.mimeType,
+                        session.downloadId
+                    );
+                }
             }
         }
 
@@ -1462,12 +1632,14 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             String mimeType = jsonPayload.optString("mimeType", null);
 
             BlobDownloadSession session = abortBlobDownloadSession(sessionId, true);
-            notifyDownloadFailed(
-                session != null ? session.sourceUrl : sourceUrl,
-                session != null ? session.outputFile.getName() : fileName,
-                session != null ? session.mimeType : mimeType,
-                reason
-            );
+            if (session == null) {
+                if (!cancelledBlobSessionIds.remove(sessionId)) {
+                    // The page failed before the native session existed (for example a revoked blob URL).
+                    notifyDownloadFailed(null, sourceUrl, fileName, mimeType, reason);
+                }
+            } else if (session.endingGuard.tryFail()) {
+                notifyDownloadFailed(session.downloadId, session.sourceUrl, session.outputFile.getName(), session.mimeType, reason);
+            }
             Log.w("InAppBrowser", reason);
         }
     }
@@ -1853,22 +2025,194 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         );
     }
 
-    private void notifyDownloadCompleted(File file, String mimeType, String sourceUrl, String handledBy) {
+    private void notifyDownloadStarted(String downloadId, String sourceUrl) {
+        if (_options == null || _options.getCallbacks() == null) {
+            return;
+        }
+        _options.getCallbacks().downloadStarted(downloadId, sourceUrl);
+    }
+
+    private void maybeEmitDownloadProgress(ManagedHttpDownloadSession session) {
+        if (_options == null || _options.getCallbacks() == null || session == null) {
+            return;
+        }
+        synchronized (session) {
+            if (session.cancelRequested || session.endingGuard.hasEnded()) {
+                return;
+            }
+            // Monotonic clock: a wall clock that moves back must not silence progress.
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (!ManagedDownloadSupport.shouldEmitProgress(session.lastProgressEmitMs, now)) {
+                return;
+            }
+            session.lastProgressEmitMs = now;
+            _options.getCallbacks().downloadProgress(session.downloadId, session.bytesReceived, session.bytesExpected, session.fileName);
+        }
+    }
+
+    private void emitFinalDownloadProgress(ManagedHttpDownloadSession session) {
+        if (_options == null || _options.getCallbacks() == null || session == null) {
+            return;
+        }
+        // The throttle can drop the last sample, so report the final byte count before the terminal event.
+        session.lastProgressEmitMs = android.os.SystemClock.elapsedRealtime();
+        _options.getCallbacks().downloadProgress(session.downloadId, session.bytesReceived, session.bytesExpected, session.fileName);
+    }
+
+    private void maybeEmitBlobDownloadProgress(BlobDownloadSession session) {
+        if (_options == null || _options.getCallbacks() == null || session == null) {
+            return;
+        }
+        synchronized (session) {
+            if (session.cancelRequested || session.endingGuard.hasEnded()) {
+                return;
+            }
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (!ManagedDownloadSupport.shouldEmitProgress(session.lastProgressEmitMs, now)) {
+                return;
+            }
+            session.lastProgressEmitMs = now;
+            long bytesExpected = session.expectedSize >= 0L ? session.expectedSize : -1L;
+            _options.getCallbacks().downloadProgress(session.downloadId, session.bytesWritten, bytesExpected, session.outputFile.getName());
+        }
+    }
+
+    private void emitFinalBlobDownloadProgress(BlobDownloadSession session) {
+        if (_options == null || _options.getCallbacks() == null || session == null) {
+            return;
+        }
+        // The throttle can hold back the last chunk (or there may be no chunk at all for an empty blob).
+        long bytesExpected = session.expectedSize >= 0L ? session.expectedSize : -1L;
+        _options.getCallbacks().downloadProgress(session.downloadId, session.bytesWritten, bytesExpected, session.outputFile.getName());
+    }
+
+    private void notifyDownloadCancelled(String downloadId, String sourceUrl) {
+        if (_options == null || _options.getCallbacks() == null) {
+            return;
+        }
+        _options.getCallbacks().downloadCancelled(downloadId, sourceUrl);
+    }
+
+    private void notifyDownloadCompleted(String downloadId, File file, String mimeType, String sourceUrl, String handledBy) {
         if (_options == null || _options.getCallbacks() == null) {
             return;
         }
 
         _options
             .getCallbacks()
-            .downloadCompleted(sourceUrl, file.getName(), mimeType, file.getAbsolutePath(), Uri.fromFile(file).toString(), handledBy);
+            .downloadCompleted(
+                downloadId,
+                sourceUrl,
+                file.getName(),
+                mimeType,
+                file.getAbsolutePath(),
+                Uri.fromFile(file).toString(),
+                handledBy
+            );
     }
 
-    private void notifyDownloadFailed(String sourceUrl, String fileName, String mimeType, String error) {
+    private void notifyDownloadFailed(String downloadId, String sourceUrl, String fileName, String mimeType, String error) {
         if (_options == null || _options.getCallbacks() == null) {
             return;
         }
 
-        _options.getCallbacks().downloadFailed(sourceUrl, fileName, mimeType, error);
+        _options.getCallbacks().downloadFailed(downloadId, sourceUrl, fileName, mimeType, error);
+    }
+
+    public boolean cancelManagedDownload(String downloadId) {
+        if (TextUtils.isEmpty(downloadId)) {
+            return false;
+        }
+
+        ManagedHttpDownloadSession httpSession = managedHttpDownloads.get(downloadId);
+        if (httpSession != null) {
+            requestManagedHttpCancel(httpSession);
+            // Claim the terminal state here so the worker cannot also tryComplete after this returns.
+            synchronized (httpSession) {
+                if (httpSession.endingGuard.tryCancel()) {
+                    notifyDownloadCancelled(httpSession.downloadId, httpSession.sourceUrl);
+                }
+            }
+            return true;
+        }
+
+        for (Map.Entry<String, BlobDownloadSession> entry : blobDownloadSessions.entrySet()) {
+            BlobDownloadSession blobSession = entry.getValue();
+            if (blobSession == null || !downloadId.equals(blobSession.downloadId)) {
+                continue;
+            }
+            blobSession.cancelRequested = true;
+            abortBlobDownloadSessionForCancel(entry.getKey(), blobSession);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void abortBlobDownloadSessionForCancel(String sessionId, BlobDownloadSession session) {
+        if (session == null) {
+            return;
+        }
+        // Same lock as progress emission and registration: no progress can follow downloadCancelled.
+        synchronized (session) {
+            if (!session.endingGuard.tryCancel()) {
+                return;
+            }
+            cancelledBlobSessionIds.add(sessionId);
+            abortBlobDownloadSession(sessionId, true);
+            notifyDownloadCancelled(session.downloadId, session.sourceUrl);
+        }
+    }
+
+    private void requestManagedHttpCancel(ManagedHttpDownloadSession session) {
+        session.cancelRequested = true;
+        final HttpURLConnection activeConnection = session.connection;
+        if (activeConnection == null) {
+            return;
+        }
+        // Closing the socket unblocks a read that is waiting on a stalled server. Do it off the main
+        // thread because disconnect() can touch the network.
+        executorService.execute(() -> {
+            try {
+                activeConnection.disconnect();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void cancelBlobDownloadsFromReplacedDocument() {
+        int generation = blobProducerGeneration.incrementAndGet();
+        for (Map.Entry<String, BlobDownloadSession> entry : new java.util.ArrayList<>(blobDownloadSessions.entrySet())) {
+            BlobDownloadSession session = entry.getValue();
+            if (session == null || session.endingGuard.hasEnded() || session.producerGeneration >= generation) {
+                continue;
+            }
+            session.cancelRequested = true;
+            abortBlobDownloadSessionForCancel(entry.getKey(), session);
+        }
+    }
+
+    private void cancelAllManagedDownloadsOnClose() {
+        for (ManagedHttpDownloadSession session : new java.util.ArrayList<>(managedHttpDownloads.values())) {
+            if (session == null || session.endingGuard.hasEnded()) {
+                continue;
+            }
+            requestManagedHttpCancel(session);
+            synchronized (session) {
+                if (session.endingGuard.tryCancel()) {
+                    notifyDownloadCancelled(session.downloadId, session.sourceUrl);
+                }
+            }
+        }
+        managedHttpDownloads.clear();
+
+        for (Map.Entry<String, BlobDownloadSession> entry : new java.util.ArrayList<>(blobDownloadSessions.entrySet())) {
+            BlobDownloadSession session = entry.getValue();
+            if (session == null || session.endingGuard.hasEnded()) {
+                continue;
+            }
+            session.cancelRequested = true;
+            abortBlobDownloadSessionForCancel(entry.getKey(), session);
+        }
     }
 
     private String downloadErrorMessage(String message, Exception exception) {
@@ -1934,85 +2278,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             return false;
         }
 
-        return shouldBlockHost(url, _options.getBlockedHosts());
-    }
-
-    private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-        Uri uri = Uri.parse(url);
-        String host = uri.getHost();
-
-        if (host == null || host.isEmpty()) {
-            return false;
-        }
-
-        if (blockedHosts == null || blockedHosts.isEmpty()) {
-            return false;
-        }
-
-        String normalizedHost = host.toLowerCase(Locale.US);
-        for (String blockPattern : blockedHosts) {
-            if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase(Locale.US))) {
-                Log.d("InAppBrowser", "Blocked managed download host detected: " + host);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private boolean matchesBlockPattern(String host, String pattern) {
-        if (pattern == null || pattern.isEmpty()) {
-            return false;
-        }
-
-        if (host.equals(pattern)) {
-            return true;
-        }
-
-        if (!pattern.contains("*")) {
-            return false;
-        }
-
-        if (pattern.startsWith("*.")) {
-            return matchesWildcardDomain(host, pattern);
-        } else if (pattern.contains("*")) {
-            return matchesRegexPattern(host, pattern);
-        }
-
-        return false;
-    }
-
-    private boolean matchesWildcardDomain(String host, String pattern) {
-        String domain = pattern.substring(2);
-        if (domain.isEmpty()) {
-            return false;
-        }
-
-        return host.equals(domain) || host.endsWith("." + domain);
-    }
-
-    private boolean matchesRegexPattern(String host, String pattern) {
-        try {
-            String escapedPattern = pattern
-                .replace("\\", "\\\\")
-                .replace(".", "\\.")
-                .replace("+", "\\+")
-                .replace("?", "\\?")
-                .replace("^", "\\^")
-                .replace("$", "\\$")
-                .replace("(", "\\(")
-                .replace(")", "\\)")
-                .replace("[", "\\[")
-                .replace("]", "\\]")
-                .replace("{", "\\{")
-                .replace("}", "\\}")
-                .replace("|", "\\|");
-            String regexPattern = "^" + escapedPattern.replace("*", ".*") + "$";
-            return Pattern.matches(regexPattern, host);
-        } catch (Exception exception) {
-            Log.e("InAppBrowser", "Invalid blocked host pattern '" + pattern + "': " + exception.getMessage());
-            return false;
-        }
+        return BlockedHostSupport.shouldBlockHost(url, _options.getBlockedHosts());
     }
 
     private boolean shouldForwardCustomDownloadHeader(String headerKey) {
@@ -2169,21 +2435,21 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return false;
     }
 
-    private void previewDownloadedFileInWebView(File file, String mimeType, String sourceUrl) {
+    private void previewDownloadedFileInWebView(String downloadId, File file, String mimeType, String sourceUrl) {
         WebView webView = _webView;
         if (webView == null || isDismissing) {
-            openDownloadedFile(file, mimeType, sourceUrl);
+            openDownloadedFile(downloadId, file, mimeType, sourceUrl);
             return;
         }
 
         if (!isTextPreviewMimeType(mimeType)) {
-            openDownloadedFile(file, mimeType, sourceUrl);
+            openDownloadedFile(downloadId, file, mimeType, sourceUrl);
             return;
         }
 
         if (file.length() > MAX_INLINE_TEXT_PREVIEW_BYTES) {
             Log.i("InAppBrowser", "Opening large text download externally: " + file.getName());
-            openDownloadedFile(file, mimeType, sourceUrl);
+            openDownloadedFile(downloadId, file, mimeType, sourceUrl);
             return;
         }
 
@@ -2192,52 +2458,81 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 String previewHtml = textPreviewHtml(file, readUtf8File(file));
                 mainHandler.post(() -> {
                     if (isDismissing || _webView == null || _webView != webView) {
-                        openDownloadedFile(file, mimeType, sourceUrl);
+                        openDownloadedFile(downloadId, file, mimeType, sourceUrl);
                         return;
                     }
 
                     webView.loadDataWithBaseURL("https://download-preview.local/", previewHtml, "text/html", "utf-8", null);
-                    notifyDownloadCompleted(file, mimeType, sourceUrl, "inAppBrowser");
+                    notifyDownloadCompleted(downloadId, file, mimeType, sourceUrl, "inAppBrowser");
                 });
             } catch (IOException ioException) {
-                showDownloadError("Failed to preview downloaded text file", ioException, sourceUrl, file.getName(), mimeType);
+                showDownloadError("Failed to preview downloaded text file", ioException, sourceUrl, file.getName(), mimeType, downloadId);
             }
         });
     }
 
-    private void openDownloadedFile(File file, String mimeType, String sourceUrl) {
+    private void openDownloadedFile(String downloadId, File file, String mimeType, String sourceUrl) {
         try {
             Uri fileUri = FileProvider.getUriForFile(_context, _context.getPackageName() + ".fileprovider", file);
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(fileUri, mimeType);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             _context.startActivity(intent);
-            notifyDownloadCompleted(file, mimeType, sourceUrl, "external");
+            notifyDownloadCompleted(downloadId, file, mimeType, sourceUrl, "external");
         } catch (ActivityNotFoundException activityNotFoundException) {
-            showDownloadError("No app can open " + file.getName(), activityNotFoundException, sourceUrl, file.getName(), mimeType);
+            showDownloadError(
+                "No app can open " + file.getName(),
+                activityNotFoundException,
+                sourceUrl,
+                file.getName(),
+                mimeType,
+                downloadId
+            );
         } catch (Exception exception) {
-            showDownloadError("Failed to open " + file.getName(), exception, sourceUrl, file.getName(), mimeType);
+            showDownloadError("Failed to open " + file.getName(), exception, sourceUrl, file.getName(), mimeType, downloadId);
         }
     }
 
-    private void finalizeDownload(File outputFile, String mimeType, String sourceUrl) {
+    private void finalizeDownload(String downloadId, File outputFile, String mimeType, String sourceUrl) {
+        managedHttpDownloads.remove(downloadId);
         mainHandler.post(() -> {
             if (isTextPreviewMimeType(mimeType) && _webView != null) {
-                previewDownloadedFileInWebView(outputFile, mimeType, sourceUrl);
+                previewDownloadedFileInWebView(downloadId, outputFile, mimeType, sourceUrl);
                 return;
             }
 
-            openDownloadedFile(outputFile, mimeType, sourceUrl);
+            openDownloadedFile(downloadId, outputFile, mimeType, sourceUrl);
         });
     }
 
-    private void showDownloadError(String message, Exception exception) {
-        showDownloadError(message, exception, null, null, null);
+    private void finalizeBlobDownload(String sessionId, BlobDownloadSession session) {
+        if (session == null) {
+            return;
+        }
+        synchronized (session) {
+            if (!session.endingGuard.tryComplete()) {
+                return;
+            }
+            emitFinalBlobDownloadProgress(session);
+        }
+        blobDownloadSessions.remove(sessionId);
+        finalizeDownload(session.downloadId, session.outputFile, session.mimeType, session.sourceUrl);
     }
 
-    private void showDownloadError(String message, Exception exception, String sourceUrl, String fileName, String mimeType) {
+    private void showDownloadError(String message, Exception exception) {
+        showDownloadError(message, exception, null, null, null, null);
+    }
+
+    private void showDownloadError(
+        String message,
+        Exception exception,
+        String sourceUrl,
+        String fileName,
+        String mimeType,
+        String downloadId
+    ) {
         Log.e("InAppBrowser", message, exception);
-        notifyDownloadFailed(sourceUrl, fileName, mimeType, downloadErrorMessage(message, exception));
+        notifyDownloadFailed(downloadId, sourceUrl, fileName, mimeType, downloadErrorMessage(message, exception));
         mainHandler.post(() -> Toast.makeText(_context, message, Toast.LENGTH_SHORT).show());
     }
 
@@ -2324,6 +2619,15 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private void downloadUrlToFile(String url, String userAgent, String contentDisposition, String mimeType) {
         // WebView methods must run on the main thread; capture the page URL before the background download starts.
         final String pageUrl = currentManagedDownloadPageUrl();
+        final String downloadId = UUID.randomUUID().toString();
+        final ManagedHttpDownloadSession trackedSession = new ManagedHttpDownloadSession(downloadId);
+        trackedSession.sourceUrl = url;
+        managedHttpDownloads.put(downloadId, trackedSession);
+        // Mark the session started before the worker runs so a fast transfer can never reach its
+        // terminal event before the guard accepts it.
+        trackedSession.endingGuard.markStarted();
+        notifyDownloadStarted(downloadId, url);
+
         executorService.execute(() -> {
             HttpURLConnection connection = null;
             InputStream inputStream = null;
@@ -2338,8 +2642,21 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         throw new SecurityException("Download blocked for URL: " + redactUrlForLogging(currentUrl));
                     }
 
+                    if (trackedSession.cancelRequested) {
+                        throw new InterruptedIOException("Download cancelled");
+                    }
                     connection = openManagedDownloadConnection(currentUrl, userAgent, pageUrl);
+                    trackedSession.connection = connection;
+                    // A cancel that landed before the connection was published saw nothing to disconnect.
+                    if (trackedSession.cancelRequested) {
+                        throw new InterruptedIOException("Download cancelled");
+                    }
                     connection.connect();
+                    // A cancel that landed while connect() was creating the HTTP engine had no connection to
+                    // disconnect. Check again so we do not wait on the read timeout in getResponseCode().
+                    if (trackedSession.cancelRequested) {
+                        throw new InterruptedIOException("Download cancelled");
+                    }
 
                     int responseCode = connection.getResponseCode();
                     persistManagedDownloadResponseCookies(connection, currentUrl);
@@ -2385,20 +2702,56 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 String fileName = URLUtil.guessFileName(connection.getURL().toString(), resolvedDisposition, provisionalMimeType);
                 String resolvedMimeType = normalizeMimeType(provisionalMimeType, fileName);
                 outputFile = createDownloadFile(fileName);
+                trackedSession.fileName = outputFile.getName();
+                trackedSession.bytesExpected = ManagedDownloadSupport.resolveBytesExpected(connection.getContentLengthLong());
+                trackedSession.bytesReceived = 0L;
+                maybeEmitDownloadProgress(trackedSession);
 
                 inputStream = connection.getInputStream();
                 try (FileOutputStream outputStream = new FileOutputStream(outputFile)) {
                     byte[] buffer = new byte[8192];
                     int bytesRead;
                     while ((bytesRead = inputStream.read(buffer)) != -1) {
+                        if (trackedSession.cancelRequested) {
+                            throw new InterruptedIOException("Download cancelled");
+                        }
                         outputStream.write(buffer, 0, bytesRead);
+                        trackedSession.bytesReceived += bytesRead;
+                        maybeEmitDownloadProgress(trackedSession);
                     }
                 }
 
-                finalizeDownload(outputFile, resolvedMimeType, url);
+                synchronized (trackedSession) {
+                    if (trackedSession.cancelRequested) {
+                        throw new InterruptedIOException("Download cancelled");
+                    }
+                    if (ManagedDownloadSupport.isTruncated(trackedSession.bytesReceived, trackedSession.bytesExpected)) {
+                        throw new IOException(
+                            "Download ended early: received " +
+                                trackedSession.bytesReceived +
+                                " of " +
+                                trackedSession.bytesExpected +
+                                " bytes"
+                        );
+                    }
+                    if (!trackedSession.endingGuard.tryComplete()) {
+                        return;
+                    }
+                }
+                emitFinalDownloadProgress(trackedSession);
+                finalizeDownload(downloadId, outputFile, resolvedMimeType, url);
                 downloadSucceeded = true;
             } catch (Exception exception) {
-                showDownloadError("Failed to download file", exception, url, null, mimeType);
+                // InterruptedIOException also covers socket timeouts, so only a requested cancel counts as cancelled.
+                managedHttpDownloads.remove(downloadId);
+                if (trackedSession.cancelRequested) {
+                    if (trackedSession.endingGuard.tryCancel()) {
+                        notifyDownloadCancelled(downloadId, url);
+                    }
+                } else if (trackedSession.endingGuard.tryFail()) {
+                    String fileName = outputFile != null ? outputFile.getName() : trackedSession.fileName;
+                    showDownloadError("Failed to download file", exception, url, fileName, mimeType, downloadId);
+                }
             } finally {
                 if (inputStream != null) {
                     try {
@@ -2411,6 +2764,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 if (!downloadSucceeded && outputFile != null && outputFile.exists() && !outputFile.delete()) {
                     outputFile.deleteOnExit();
                 }
+                trackedSession.connection = null;
+                managedHttpDownloads.remove(downloadId);
             }
         });
     }
@@ -2422,7 +2777,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 new IllegalStateException("WebView not initialized"),
                 blobUrl,
                 null,
-                mimeType
+                mimeType,
+                null
             );
             return;
         }
@@ -2435,7 +2791,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 new IllegalStateException("JavaScript bridge is disabled or not allowed for this origin"),
                 blobUrl,
                 fallbackFileName,
-                fallbackMimeType
+                fallbackMimeType,
+                null
             );
             return;
         }
@@ -2448,6 +2805,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
               const legacyMaxBytes = %d;
               const chunkSize = %d;
               const token = %s;
+              const producerGeneration = %d;
               const matchingLink = Array.from(document.querySelectorAll('a[download]')).find(link => link.href === blobUrl);
               const bridge = (window.mobileApp && window.mobileApp.startBlobDownload && window.mobileApp.appendBlobDownloadChunk && window.mobileApp.finishBlobDownload)
                 ? window.mobileApp
@@ -2485,6 +2843,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                   bridge.startBlobDownload(JSON.stringify({
                     token,
                     sessionId,
+                    producerGeneration,
                     fileName,
                     sourceUrl: blobUrl,
                     mimeType: blob.type || fallbackMimeType,
@@ -2492,7 +2851,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                   }));
                   for (let offset = 0; offset < blob.size; offset += chunkSize) {
                     const base64 = await readChunkAsBase64(blob.slice(offset, offset + chunkSize));
-                    bridge.appendBlobDownloadChunk(JSON.stringify({ token, sessionId, base64 }));
+                    // A false answer means the session was cancelled or aborted natively: stop producing chunks.
+                    if (bridge.appendBlobDownloadChunk(JSON.stringify({ token, sessionId, base64 })) === false) {
+                      throw new Error('Blob download cancelled');
+                    }
                   }
                   bridge.finishBlobDownload(JSON.stringify({ token, sessionId }));
                   return;
@@ -2532,6 +2894,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             MAX_LEGACY_BLOB_DOWNLOAD_BYTES,
             BLOB_DOWNLOAD_CHUNK_BYTES,
             JSONObject.quote(blobDownloadToken),
+            blobProducerGeneration.get(),
             BlobDownloadFilenameCaptureSupport.FILE_NAME_RESOLUTION_JS
         );
 
@@ -2557,7 +2920,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 new SecurityException("Download blocked for URL: " + redactUrlForLogging(url)),
                 url,
                 null,
-                mimeType
+                mimeType,
+                null
             );
             return;
         }
@@ -6391,11 +6755,18 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         ImageButton shareButton = _toolbar.findViewById(R.id.shareButton);
         ImageButton buttonNearDoneView = _toolbar.findViewById(R.id.buttonNearDone);
 
-        // Set button backgrounds
-        backButton.setBackgroundColor(backgroundColor);
-        forwardButton.setBackgroundColor(backgroundColor);
-        closeButton.setBackgroundColor(backgroundColor);
-        reloadButton.setBackgroundColor(backgroundColor);
+        // Borderless ripples keep the toolbar color visible at rest and give every button a pressed state
+        int rippleRadius = (int) getPixels(ToolbarButtonFeedbackSupport.RIPPLE_RADIUS_DP);
+        for (ImageButton button : new ImageButton[] {
+            backButton,
+            forwardButton,
+            closeButton,
+            reloadButton,
+            shareButton,
+            buttonNearDoneView
+        }) {
+            button.setBackground(ToolbarButtonFeedbackSupport.borderlessRipple(iconColor, rippleRadius));
+        }
 
         // Apply tint colors to buttons
         backButton.setColorFilter(iconColor);
@@ -6677,118 +7048,6 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     return false;
                 }
 
-                /**
-                 * Checks if a host should be blocked based on the configured blocked hosts patterns
-                 * @param url The URL to check
-                 * @param blockedHosts The list of blocked hosts patterns
-                 * @return true if the host should be blocked, false otherwise
-                 */
-                private boolean shouldBlockHost(String url, List<String> blockedHosts) {
-                    Uri uri = Uri.parse(url);
-                    String host = uri.getHost();
-
-                    if (host == null || host.isEmpty()) {
-                        return false;
-                    }
-
-                    if (blockedHosts == null || blockedHosts.isEmpty()) {
-                        return false;
-                    }
-
-                    String normalizedHost = host.toLowerCase();
-
-                    for (String blockPattern : blockedHosts) {
-                        if (blockPattern != null && matchesBlockPattern(normalizedHost, blockPattern.toLowerCase())) {
-                            Log.d("InAppBrowser", "Blocked host detected: " + host);
-                            return true;
-                        }
-                    }
-
-                    return false;
-                }
-
-                /**
-                 * Matches a host against a blocking pattern (supports wildcards)
-                 * @param host The normalized host to check
-                 * @param pattern The normalized blocking pattern
-                 * @return true if the host matches the pattern
-                 */
-                private boolean matchesBlockPattern(String host, String pattern) {
-                    if (pattern == null || pattern.isEmpty()) {
-                        return false;
-                    }
-
-                    // Exact match - fastest check first
-                    if (host.equals(pattern)) {
-                        return true;
-                    }
-
-                    // No wildcards - already checked exact match above
-                    if (!pattern.contains("*")) {
-                        return false;
-                    }
-
-                    // Handle wildcard patterns
-                    if (pattern.startsWith("*.")) {
-                        return matchesWildcardDomain(host, pattern);
-                    } else if (pattern.contains("*")) {
-                        return matchesRegexPattern(host, pattern);
-                    }
-
-                    return false;
-                }
-
-                /**
-                 * Handles simple subdomain wildcard patterns like "*.example.com"
-                 * @param host The host to check
-                 * @param pattern The wildcard pattern starting with "*."
-                 * @return true if the host matches the wildcard domain
-                 */
-                private boolean matchesWildcardDomain(String host, String pattern) {
-                    String domain = pattern.substring(2); // Remove "*."
-
-                    if (domain.isEmpty()) {
-                        return false;
-                    }
-
-                    // Match exact domain or any subdomain
-                    return host.equals(domain) || host.endsWith("." + domain);
-                }
-
-                /**
-                 * Handles complex regex patterns with multiple wildcards
-                 * @param host The host to check
-                 * @param pattern The pattern with wildcards to convert to regex
-                 * @return true if the host matches the regex pattern
-                 */
-                private boolean matchesRegexPattern(String host, String pattern) {
-                    try {
-                        // Escape special regex characters except *
-                        String escapedPattern = pattern
-                            .replace("\\", "\\\\") // Must escape backslashes first
-                            .replace(".", "\\.")
-                            .replace("+", "\\+")
-                            .replace("?", "\\?")
-                            .replace("^", "\\^")
-                            .replace("$", "\\$")
-                            .replace("(", "\\(")
-                            .replace(")", "\\)")
-                            .replace("[", "\\[")
-                            .replace("]", "\\]")
-                            .replace("{", "\\{")
-                            .replace("}", "\\}")
-                            .replace("|", "\\|");
-
-                        // Convert wildcards to regex
-                        String regexPattern = "^" + escapedPattern.replace("*", ".*") + "$";
-
-                        return Pattern.matches(regexPattern, host);
-                    } catch (Exception e) {
-                        Log.e("InAppBrowser", "Invalid regex pattern '" + pattern + "': " + e.getMessage());
-                        return false;
-                    }
-                }
-
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     if (view == null || _webView == null) {
@@ -6849,7 +7108,73 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         try {
                             Intent intent;
                             if (url.startsWith("intent:")) {
-                                intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                                if (_options.getRestrictIntentToBrowsable()) {
+                                    intent = BrowsableIntentSupport.parseBrowsableIntent(url);
+                                    if (
+                                        !BrowsableIntentSupport.shouldLaunchBrowsableIntent(
+                                            context.getPackageManager(),
+                                            intent,
+                                            context.getPackageName()
+                                        )
+                                    ) {
+                                        String fallbackUrl = BrowsableIntentSupport.getBrowserFallbackUrl(intent);
+                                        if (fallbackUrl != null && request.isForMainFrame()) {
+                                            List<String> blockedHosts = _options.getBlockedHosts();
+                                            if (
+                                                blockedHosts != null &&
+                                                !blockedHosts.isEmpty() &&
+                                                BlockedHostSupport.shouldBlockHost(fallbackUrl, blockedHosts)
+                                            ) {
+                                                Log.d("InAppBrowser", "Navigation blocked for URL: " + fallbackUrl);
+                                                if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                    _options.getCallbacks().customSchemeIntercepted(url, false);
+                                                }
+                                                if (_options.getCallbacks() != null) {
+                                                    _options.getCallbacks().pageLoadError();
+                                                }
+                                                stopReloadGesture();
+                                                if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                                    finalizeFailedOpenWebView("Refused intent URL with blocked fallback: " + url);
+                                                }
+                                                return true;
+                                            }
+                                            final String loadFallbackUrl = fallbackUrl;
+                                            mainHandler.post(() -> {
+                                                if (isDismissing || _webView == null || _webView != view) {
+                                                    return;
+                                                }
+                                                _webView.loadUrl(loadFallbackUrl);
+                                            });
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
+                                            }
+                                            stopReloadGesture();
+                                            return true;
+                                        }
+                                        if (fallbackUrl != null) {
+                                            if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                                _options.getCallbacks().customSchemeIntercepted(url, false);
+                                            }
+                                            return true;
+                                        }
+                                        Log.w("InAppBrowser", "Refusing non-exported intent target with no fallback: " + url);
+                                        if (shouldEmitCustomSchemeEvent && _options.getCallbacks() != null) {
+                                            _options.getCallbacks().customSchemeIntercepted(url, false);
+                                        }
+                                        if (_options.getCallbacks() != null && request.isForMainFrame()) {
+                                            _options.getCallbacks().pageLoadError();
+                                        }
+                                        if (request.isForMainFrame()) {
+                                            stopReloadGesture();
+                                            if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                                finalizeFailedOpenWebView("Refused non-exported intent URL with no fallback: " + url);
+                                            }
+                                        }
+                                        return true;
+                                    }
+                                } else {
+                                    intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                                }
                             } else {
                                 intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                             }
@@ -6870,7 +7195,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                             // Notify that a page load error occurred
                             if (_options.getCallbacks() != null && request.isForMainFrame()) {
                                 _options.getCallbacks().pageLoadError();
-                                rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                    finalizeFailedOpenWebView("No handler available for external URL: " + url);
+                                } else {
+                                    rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                }
                             }
                             if (request.isForMainFrame()) {
                                 stopReloadGesture();
@@ -6881,7 +7210,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                             // Notify that a page load error occurred
                             if (_options.getCallbacks() != null && request.isForMainFrame()) {
                                 _options.getCallbacks().pageLoadError();
-                                rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                if (!openWebViewResolved && _options.getPluginCall() != null) {
+                                    finalizeFailedOpenWebView("No handler available for external URL: " + url);
+                                } else {
+                                    rejectOpenWebViewIfNeeded("No handler available for external URL: " + url);
+                                }
                             }
                             if (request.isForMainFrame()) {
                                 stopReloadGesture();
@@ -6894,7 +7227,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     List<String> blockedHosts = _options.getBlockedHosts();
                     if (blockedHosts != null && !blockedHosts.isEmpty() && request.isForMainFrame()) {
                         Log.d("InAppBrowser", "Checking for blocked hosts (on main frame)");
-                        if (shouldBlockHost(url, blockedHosts)) {
+                        if (BlockedHostSupport.shouldBlockHost(url, blockedHosts)) {
                             // Make sure to notify that a URL has changed even when it was blocked
                             if (_options.getCallbacks() != null) {
                                 _options.getCallbacks().urlChangeEvent(url);
@@ -7370,7 +7703,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 @Override
                 public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                     clearFullscreen();
-                    dismiss();
+                    if (!openWebViewResolved && _options != null && _options.getPluginCall() != null) {
+                        finalizeFailedOpenWebView("WebView renderer process exited");
+                    } else {
+                        dismiss();
+                    }
                     return true;
                 }
 
@@ -7385,6 +7722,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         return;
                     }
                     pendingCrossDocumentNavigation = true;
+                    // The page-side blob producer dies with the old document, so finish or abort never arrive.
+                    cancelBlobDownloadsFromReplacedDocument();
                     if (_options.getCallbacks() != null) {
                         _options.getCallbacks().pageLoadStart();
                     }
@@ -7409,8 +7748,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         return;
                     }
                     applyTrustedBundledFileCrossOriginSettings(url);
-                    syncBundledAssetLoaderForHistoryUrl(view, url, isReload);
-                    if (!isReload) {
+                    if (BlockedHostSupport.shouldTrackUrlChangeEvent(url)) {
+                        syncBundledAssetLoaderForHistoryUrl(view, url, isReload);
+                    }
+                    if (!isReload && BlockedHostSupport.shouldTrackUrlChangeEvent(url) && _options.getCallbacks() != null) {
                         _options.getCallbacks().urlChangeEvent(url);
                     }
                     updateNavigationButtonsState();
@@ -7648,6 +7989,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     @Override
     public void dismiss() {
+        if (_options != null && _options.isPresentAfterPageLoad() && !openWebViewResolved && _options.getPluginCall() != null) {
+            rejectOpenWebViewIfNeeded("WebView was dismissed before presentation");
+        }
         if (backCloseConfirmDialog != null) {
             backCloseConfirmDialog.dismiss();
             backCloseConfirmDialog = null;
@@ -7771,8 +8115,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             }
         }
 
+        cancelAllManagedDownloadsOnClose();
         for (BlobDownloadSession session : new java.util.ArrayList<>(blobDownloadSessions.values())) {
-            cleanupBlobDownloadSession(session, true);
+            // A session that already completed keeps its file: the finalizer is about to hand it off.
+            boolean completed = session != null && session.endingGuard.isCompleted();
+            cleanupBlobDownloadSession(session, !completed);
         }
         blobDownloadSessions.clear();
         clientCertificateIdentities.clear();

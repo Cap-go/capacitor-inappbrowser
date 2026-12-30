@@ -8,6 +8,7 @@ import PackageDescription
 // plugins.CapgoInAppBrowser.httpProxySwizzle: true compiles the swizzle instead.
 let package = Package(
     name: "CapgoCapacitorInappbrowser",
+    defaultLocalization: "en",
     platforms: [.iOS(.v16)],
     products: [
         .library(

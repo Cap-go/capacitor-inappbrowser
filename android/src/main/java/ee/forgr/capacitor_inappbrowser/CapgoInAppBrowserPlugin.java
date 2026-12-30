@@ -153,6 +153,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private WebViewCallbacks buildCallbacks(String webViewId) {
         return new WebViewCallbacks() {
             @Override
+            public void releaseManagedWebViewRegistration() {
+                unregisterWebView(webViewId);
+            }
+
+            @Override
             public void urlChangeEvent(String url) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 if (webViewId.equals(activeWebViewId)) {
@@ -228,7 +233,43 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
 
             @Override
+            public void downloadStarted(String downloadId, String sourceUrl) {
+                JSObject event = new JSObject();
+                event.put("id", webViewId);
+                event.put("downloadId", downloadId);
+                if (sourceUrl != null) {
+                    event.put("sourceUrl", sourceUrl);
+                }
+                notifyListeners("downloadStarted", event);
+            }
+
+            @Override
+            public void downloadProgress(String downloadId, long bytesReceived, long bytesExpected, String fileName) {
+                JSObject event = new JSObject();
+                event.put("id", webViewId);
+                event.put("downloadId", downloadId);
+                event.put("bytesReceived", bytesReceived);
+                event.put("bytesExpected", bytesExpected);
+                if (fileName != null) {
+                    event.put("fileName", fileName);
+                }
+                notifyListeners("downloadProgress", event);
+            }
+
+            @Override
+            public void downloadCancelled(String downloadId, String sourceUrl) {
+                JSObject event = new JSObject();
+                event.put("id", webViewId);
+                event.put("downloadId", downloadId);
+                if (sourceUrl != null) {
+                    event.put("sourceUrl", sourceUrl);
+                }
+                notifyListeners("downloadCancelled", event);
+            }
+
+            @Override
             public void downloadCompleted(
+                String downloadId,
                 String sourceUrl,
                 String fileName,
                 String mimeType,
@@ -238,6 +279,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             ) {
                 JSObject event = new JSObject();
                 event.put("id", webViewId);
+                if (downloadId != null) {
+                    event.put("downloadId", downloadId);
+                }
                 if (sourceUrl != null) {
                     event.put("sourceUrl", sourceUrl);
                 }
@@ -252,9 +296,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
 
             @Override
-            public void downloadFailed(String sourceUrl, String fileName, String mimeType, String error) {
+            public void downloadFailed(String downloadId, String sourceUrl, String fileName, String mimeType, String error) {
                 JSObject event = new JSObject();
                 event.put("id", webViewId);
+                if (downloadId != null) {
+                    event.put("downloadId", downloadId);
+                }
                 if (sourceUrl != null) {
                     event.put("sourceUrl", sourceUrl);
                 }
@@ -452,6 +499,16 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         syncActiveWebViewBackNavigation();
     }
 
+    private void syncCurrentUrlFromActiveWebView() {
+        if (webViewDialog == null) {
+            return;
+        }
+        String url = webViewDialog.getUrl();
+        if (url != null && !url.isEmpty()) {
+            currentUrl = url;
+        }
+    }
+
     private void syncActiveWebViewBackNavigation() {
         for (Map.Entry<String, WebViewDialog> entry : webViewDialogs.entrySet()) {
             entry.getValue().setActiveForBackNavigation(java.util.Objects.equals(entry.getKey(), activeWebViewId));
@@ -461,15 +518,12 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private void unregisterWebView(String id) {
         webViewDialogs.remove(id);
         webViewStack.remove(id);
-        activeWebViewId = webViewStack.peekLast();
-        webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
-        syncActiveWebViewBackNavigation();
-        if (webViewDialog != null) {
-            String url = webViewDialog.getUrl();
-            if (url != null) {
-                currentUrl = url;
-            }
+        if (java.util.Objects.equals(id, activeWebViewId)) {
+            activeWebViewId = webViewStack.peekLast();
+            webViewDialog = activeWebViewId != null ? webViewDialogs.get(activeWebViewId) : null;
         }
+        syncCurrentUrlFromActiveWebView();
+        syncActiveWebViewBackNavigation();
     }
 
     private String resolveTargetId(PluginCall call) {
@@ -1226,6 +1280,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         options.setShareSubject(call.getString("shareSubject", null));
         options.setToolbarType(call.getString("toolbarType", ""));
         options.setPreventDeeplink(Boolean.TRUE.equals(call.getBoolean("preventDeeplink", false)));
+        options.setRestrictIntentToBrowsable(Boolean.TRUE.equals(call.getBoolean("restrictIntentToBrowsable", false)));
         options.setOpenBlankTargetInWebView(Boolean.TRUE.equals(call.getBoolean("openBlankTargetInWebView", false)));
 
         // Validate preShowScript requires isPresentAfterPageLoad
@@ -1577,6 +1632,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     }
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     dialog.setHidden(false);
                     Options options = dialog.getOptions();
@@ -1619,6 +1675,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     }
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
                     }
                     call.resolve();
                 }
@@ -1647,6 +1704,30 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                     dialog.bringToFrontLayer();
                     if (dialog.getInstanceId() != null) {
                         setActiveWebView(dialog.getInstanceId(), dialog);
+                        syncCurrentUrlFromActiveWebView();
+                    }
+                    call.resolve();
+                }
+            }
+        );
+    }
+
+    @PluginMethod
+    public void cancelDownload(PluginCall call) {
+        String downloadId = call.getString("downloadId");
+        if (TextUtils.isEmpty(downloadId)) {
+            call.reject("downloadId is required");
+            return;
+        }
+
+        getActivity().runOnUiThread(
+            new Runnable() {
+                @Override
+                public void run() {
+                    for (WebViewDialog dialog : webViewDialogs.values()) {
+                        if (dialog.cancelManagedDownload(downloadId)) {
+                            break;
+                        }
                     }
                     call.resolve();
                 }
