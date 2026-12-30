@@ -2073,6 +2073,185 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void latePreviousUrlCommitDoesNotConfirmPendingSetUrlForBlankPopup() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String oldUrl = "https://old.example/page";
+        String nextUrl = "https://next.example/page";
+        WebViewDialog other = dialogWithTrackedUrl(activity, "https://other.example/page");
+        register(plugin, "A", other, true);
+        WebViewDialog openerB = dialogWithTrackedUrl(activity, oldUrl, oldUrl);
+        register(plugin, "B", openerB, true);
+        connectCallbacks(plugin, openerB);
+        installWebViewClient(openerB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, false);
+
+        plugin.setUrl(setUrlCall("B", nextUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        WebView webViewB = openerB.getManagedWebView();
+        ((UrlTrackingWebView) webViewB).trackedUrl = nextUrl;
+
+        // Late doUpdateVisitedHistory(old) runs after setUrl(B, next) already moved getUrl() to next.
+        Object shadowB = Shadow.extract(webViewB);
+        shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, oldUrl);
+        webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, oldUrl, false);
+
+        assertEquals(oldUrl, openerB.getLastCommittedUrl());
+        assertTrue(openerB.isUncommittedLiveUrl(nextUrl));
+        assertFalse(openerB.isUncommittedLiveUrl(oldUrl));
+
+        show(plugin, "C");
+        assertEquals("C", activeWebViewId(plugin));
+        assertEquals(oldUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, oldUrl, nextUrl);
+
+        // Once next actually commits, pending state clears and blank popup C tracks next.
+        shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, nextUrl);
+        webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, nextUrl, false);
+        assertFalse(openerB.isUncommittedLiveUrl(nextUrl));
+        assertEquals(nextUrl, openerB.getLastCommittedUrl());
+
+        show(plugin, "A");
+        show(plugin, "C");
+        assertEquals(nextUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, nextUrl, oldUrl);
+    }
+
+    @Test
+    public void latePreviousUrlCommitBeforeLiveUrlUpdatesDoesNotConfirmPendingSetUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String oldUrl = "https://old.example/page";
+        String nextUrl = "https://next.example/page";
+        WebViewDialog openerB = dialogWithTrackedUrl(activity, oldUrl, oldUrl);
+        register(plugin, "B", openerB, true);
+        connectCallbacks(plugin, openerB);
+        installWebViewClient(openerB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, false);
+
+        plugin.setUrl(setUrlCall("B", nextUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        WebView webViewB = openerB.getManagedWebView();
+
+        // Late doUpdateVisitedHistory(old) runs while getUrl() still reports old, before loadUrl(next) updates it.
+        Object shadowB = Shadow.extract(webViewB);
+        shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, oldUrl);
+        webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, oldUrl, false);
+        ((UrlTrackingWebView) webViewB).trackedUrl = nextUrl;
+
+        assertEquals(oldUrl, openerB.getLastCommittedUrl());
+        assertTrue(openerB.isUncommittedLiveUrl(nextUrl));
+
+        show(plugin, "C");
+        assertEquals(oldUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, oldUrl, nextUrl);
+    }
+
+    @Test
+    public void lateNonMatchingCommitRecordsCommittedFallbackWhileKeepingPendingSetUrl() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String parentUrl = "https://parent.example/page";
+        String oldUrl = "https://old.example/page";
+        String nextUrl = "https://next.example/page";
+        WebViewDialog parent = dialogWithTrackedUrl(activity, parentUrl);
+        register(plugin, "A", parent, true);
+        WebViewDialog popupB = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupB.getOptions().setOpenerWebViewId("A");
+        register(plugin, "B", popupB, true);
+        connectCallbacks(plugin, popupB);
+        installWebViewClient(popupB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, false);
+
+        // setUrl(B, next) runs while B was still reporting about:blank, then getUrl() moves to next.
+        plugin.setUrl(setUrlCall("B", nextUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        WebView webViewB = popupB.getManagedWebView();
+        ((UrlTrackingWebView) webViewB).trackedUrl = nextUrl;
+
+        // A prior navigation to old commits late while next is still uncommitted.
+        Object shadowB = Shadow.extract(webViewB);
+        shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, oldUrl);
+        webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, oldUrl, false);
+
+        assertTrue(popupB.hasShownPage());
+        assertEquals(oldUrl, popupB.getLastCommittedUrl());
+        assertTrue(popupB.isUncommittedLiveUrl(nextUrl));
+        assertFalse(popupB.isUncommittedLiveUrl(oldUrl));
+
+        show(plugin, "C");
+        assertEquals(oldUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, oldUrl, nextUrl);
+
+        // Renderer exit before next commits still preserves committed oldUrl, never uncommitted nextUrl.
+        exitRenderer(popupB);
+        assertEquals(oldUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, oldUrl, nextUrl);
+    }
+
+    @Test
+    public void pendingSetUrlServerAndJsRedirectsCommitAndClearPendingState() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        String oldUrl = "https://old.example/page";
+        String requestedUrl = "https://next.example/start";
+        String redirectedUrl = "https://redirected.example/final";
+        String jsRedirectUrl = "https://js-redirect.example/done";
+        WebViewDialog other = dialogWithTrackedUrl(activity, "https://other.example/page");
+        register(plugin, "A", other, true);
+        WebViewDialog openerB = dialogWithTrackedUrl(activity, oldUrl, oldUrl);
+        register(plugin, "B", openerB, true);
+        connectCallbacks(plugin, openerB);
+        installWebViewClient(openerB);
+        WebViewDialog popupC = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupC.getOptions().setOpenerWebViewId("B");
+        register(plugin, "C", popupC, false);
+
+        // Commit initial old page.
+        WebView webViewB = openerB.getManagedWebView();
+        Object shadowB = Shadow.extract(webViewB);
+        shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, oldUrl);
+        webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, oldUrl, false);
+
+        // setUrl(B, requestedUrl) starts pending navigation.
+        plugin.setUrl(setUrlCall("B", requestedUrl));
+        ShadowLooper.shadowMainLooper().idle();
+        ((UrlTrackingWebView) webViewB).trackedUrl = requestedUrl;
+        assertTrue(openerB.isUncommittedLiveUrl(requestedUrl));
+
+        // Server 302 redirects requestedUrl -> redirectedUrl and commits with getUrl() == redirectedUrl.
+        ((UrlTrackingWebView) webViewB).trackedUrl = redirectedUrl;
+        shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, redirectedUrl);
+        webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, redirectedUrl, false);
+
+        assertFalse(openerB.isUncommittedLiveUrl(redirectedUrl));
+        assertEquals(redirectedUrl, openerB.getLastCommittedUrl());
+
+        show(plugin, "C");
+        assertEquals(redirectedUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, redirectedUrl, requestedUrl);
+
+        // Subsequent JS redirect commits jsRedirectUrl and updates the blank popup target.
+        ((UrlTrackingWebView) webViewB).trackedUrl = jsRedirectUrl;
+        shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, jsRedirectUrl);
+        webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, jsRedirectUrl, false);
+
+        assertFalse(openerB.isUncommittedLiveUrl(jsRedirectUrl));
+        assertEquals(jsRedirectUrl, openerB.getLastCommittedUrl());
+
+        show(plugin, "A");
+        show(plugin, "C");
+        assertEquals(jsRedirectUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, jsRedirectUrl, redirectedUrl);
+    }
+
+    @Test
     public void closeActiveWebViewUsesInitialUrlOfReplacementWithLiveAboutBlank() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);

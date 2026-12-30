@@ -839,11 +839,30 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return !committed.isEmpty() ? committed : urlBeforePendingRequest;
     }
 
-    void clearPendingRequestedNavigation(String url) {
-        if (!CapgoInAppBrowserPlugin.usableUrl(url).isEmpty()) {
-            hasPendingRequestedNavigation = false;
-            urlBeforePendingRequest = "";
+    private boolean isStalePendingCallback(String usableUrl) {
+        if (!hasPendingRequestedNavigation) {
+            return false;
         }
+        String live = CapgoInAppBrowserPlugin.usableUrl(getUrl());
+        if (!live.isEmpty() && !live.equals(usableUrl)) {
+            return true;
+        }
+        String before = urlBeforePendingRequest;
+        return !before.isEmpty() && before.equals(usableUrl);
+    }
+
+    void clearPendingRequestedNavigation(String url) {
+        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
+        if (usable.isEmpty() || !hasPendingRequestedNavigation) {
+            return;
+        }
+        if (isStalePendingCallback(usable)) {
+            lastCommittedUrl = usable;
+            urlBeforePendingRequest = usable;
+            return;
+        }
+        hasPendingRequestedNavigation = false;
+        urlBeforePendingRequest = "";
     }
 
     private void recordShownPage(String url) {
@@ -852,12 +871,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     private void recordCommittedUrl(String url) {
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
-        if (!usable.isEmpty()) {
-            lastCommittedUrl = usable;
-            hasShownPage = true;
-            hasPendingRequestedNavigation = false;
-            urlBeforePendingRequest = "";
+        if (usable.isEmpty()) {
+            return;
         }
+        lastCommittedUrl = usable;
+        hasShownPage = true;
+        clearPendingRequestedNavigation(usable);
     }
 
     private View getBrowserContentView() {
