@@ -899,7 +899,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         pageLoads.addHtml(
             CapgoInAppBrowserPlugin.usableUrl(baseUrl),
             mimeType,
-            CapgoInAppBrowserPlugin.usableUrl(historyUrl),
+            // Without one, getUrl() reports about:blank, but the page still starts as its base URL.
+            historyUrl == null ? null : CapgoInAppBrowserPlugin.usableUrl(historyUrl),
             latestRequest
         );
         webView.loadDataWithBaseURL(baseUrl, html, mimeType, encoding, historyUrl);
@@ -1061,7 +1062,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     /** Returns the URL of the committed page, or an empty one for about:blank. */
     private String recordCommittedUrl(String url) {
         String reported = CapgoInAppBrowserPlugin.usableUrl(url);
+        String live = CapgoInAppBrowserPlugin.usableUrl(getUrl());
         if (reported.isEmpty()) {
+            pageLoads.recordBlankCommit(live);
             // Either an explicit about:blank took effect, or the page that the requested navigation returned to was left before
             // it finished.
             if ((hasPendingBlankRequest || pendingNavigationReturned) && isLiveUrl(reported)) {
@@ -1070,8 +1073,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             }
             return reported;
         }
-        String live = CapgoInAppBrowserPlugin.usableUrl(getUrl());
-        PageLoadTracker.Commit commit = pageLoads.recordCommit(reported, live, uncommittedNavigationUrl, lastCommittedUrl);
+        PageLoadTracker.Commit commit = pageLoads.recordCommit(reported, live, uncommittedNavigationUrl);
         String usable = commit.pageUrl;
         recordNavigationCommit(usable);
         // The start of HTML with a base URL may be reported with its data: URL.

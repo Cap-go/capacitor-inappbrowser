@@ -1,50 +1,84 @@
 package ee.forgr.capacitor_inappbrowser;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * Matches history commits to the loads they came from. HTML with a base URL commits as a data: URL without content, which only
- * says what MIME type it has, so the load itself has to supply the URL of the page. Main thread only.
+ * Matches history commits to the documents they show. HTML with a base URL commits as a data: URL without content, which only
+ * says what MIME type it has, so the load or the history entry it came from has to supply the URL of the page. Main thread only.
  *
  * All live URLs are usable ones, so they are empty for about:blank.
  */
 final class PageLoadTracker {
 
-    /** One loadUrl() or loadDataWithBaseURL() call that did not commit yet. */
-    static final class Load {
+    /** What identifies a document. Several documents may share a commit key. */
+    private static final class Document {
 
-        /** The page this load shows, or empty for HTML on about:blank, which has no site. */
-        private final String pageUrl;
+        /** The page it shows, or empty for HTML on about:blank, which has no site. */
+        final String pageUrl;
         /** What its commit reports, as returned by commitKey(). */
-        private final String commitKey;
-        /** What getUrl() may report for it besides pageUrl. */
-        private final String historyUrl;
-        private final boolean html;
-        private final int request;
-        private boolean started = false;
-        // Another page committed that this load may have been canceled for.
-        private boolean doubtful = false;
+        final String commitKey;
+        /** What getUrl() may report for it besides pageUrl. Null if the load gave none, for which WebView uses about:blank. */
+        final String historyUrl;
+        final boolean html;
 
-        private Load(String pageUrl, String commitKey, String historyUrl, boolean html, int request) {
+        Document(String pageUrl, String commitKey, String historyUrl, boolean html) {
             this.pageUrl = pageUrl;
             this.commitKey = commitKey;
             this.historyUrl = historyUrl;
             this.html = html;
+        }
+
+        boolean isLive(String liveUrl) {
+            return isSameUrl(pageUrl, liveUrl) || isSameUrl(historyUrl == null ? "" : historyUrl, liveUrl);
+        }
+
+        /** Unlike getUrl(), a start never reports about:blank for a document that only lacks a history URL. */
+        boolean isStartedBy(String startedUrl) {
+            return isSameUrl(pageUrl, startedUrl) || isSameUrl(historyUrl, startedUrl);
+        }
+
+        /** Whether its commit alone does not tell which document it is. */
+        boolean isAmbiguous() {
+            return html || HtmlDataUrlSupport.isDataUrlWithoutContent(commitKey);
+        }
+
+        boolean isSameDocument(Document other) {
+            return commitKey.equals(other.commitKey) && html == other.html && isSameUrl(pageUrl, other.pageUrl);
+        }
+
+        String committedUrl(String reportedUrl) {
+            return html && !pageUrl.isEmpty() ? pageUrl : reportedUrl;
+        }
+    }
+
+    /** A navigation that did not commit yet: a loadUrl() or loadDataWithBaseURL() call, or a return to a committed document. */
+    static final class Load {
+
+        private final Document document;
+        private final int request;
+        // A reload or the history, which is only known from its start.
+        private final boolean isReturn;
+        // Position among all reported starts, or 0 before its own.
+        private int startOrder = 0;
+        // Another page committed that this load may have been canceled for.
+        private boolean doubtful = false;
+
+        private Load(Document document, int request, boolean isReturn) {
+            this.document = document;
             this.request = request;
+            this.isReturn = isReturn;
         }
 
         boolean isHtml() {
-            return html;
+            return document.html;
         }
 
         /** Whether only this load can have caused the commit. The page before it may commit the same http(s) URL again. */
         boolean isIdentifiedByCommit() {
-            return html || HtmlDataUrlSupport.isDataUrl(pageUrl);
+            return document.html || HtmlDataUrlSupport.isDataUrl(document.pageUrl);
         }
 
         /** The setUrl() request that was the latest one when the load began. */
@@ -52,8 +86,8 @@ final class PageLoadTracker {
             return request;
         }
 
-        private boolean isLive(String liveUrl) {
-            return isSameUrl(pageUrl, liveUrl) || isSameUrl(historyUrl, liveUrl);
+        private boolean isStarted() {
+            return startOrder > 0;
         }
     }
 
@@ -71,67 +105,111 @@ final class PageLoadTracker {
 
     // Oldest first.
     private final List<Load> pendingLoads = new ArrayList<>();
-    // HTML pages that committed, which a reload or the history may return to.
-    private final Set<String> committedHtmlPages = new HashSet<>();
-    // What getUrl() still reported when newer HTML committed, until another page starts or commits.
-    private String laggingLiveUrl = "";
+    // Documents with an ambiguous commit that a reload or the history may return to.
+    private final List<Document> committedDocuments = new ArrayList<>();
+    // The document of the latest commit. It stays the current one until there is evidence of another.
+    private Document current = null;
+    // What getUrl() reported at the latest commit, or null once it changed. Until then it says nothing about newer navigations,
+    // because it may still lag behind.
+    private String liveUrlAtCommit = null;
+    private int starts = 0;
+    private int latestBlankStart = 0;
 
     void addUrl(String url, int request) {
-        pendingLoads.add(new Load(url, commitKey(url), url, false, request));
+        pendingLoads.add(new Load(new Document(url, commitKey(url), url, false), request, false));
     }
 
-    /** baseUrl and historyUrl are empty for about:blank. */
+    /** baseUrl and historyUrl are empty for about:blank. historyUrl is null if the load has none. */
     void addHtml(String baseUrl, String mimeType, String historyUrl, int request) {
         String commitKey = commitKey(HtmlDataUrlSupport.historyUrlOfHtml(mimeType));
-        pendingLoads.add(new Load(baseUrl, commitKey, historyUrl, true, request));
+        pendingLoads.add(new Load(new Document(baseUrl, commitKey, historyUrl, true), request, false));
     }
 
     void recordStart(String url, String liveUrl) {
-        laggingLiveUrl = "";
+        observeLiveUrl(liveUrl);
+        starts++;
         String usable = CapgoInAppBrowserPlugin.usableUrl(url);
-        String key = commitKey(usable);
-        Load load = select(liveUrl, (candidate) -> !candidate.started && (candidate.isLive(usable) || candidate.commitKey.equals(key)));
-        if (load != null) {
-            load.started = true;
+        if (usable.isEmpty()) {
+            latestBlankStart = starts;
         }
+        String key = commitKey(usable);
+        Load load = select(
+            liveUrl,
+            (candidate) ->
+                !candidate.isReturn &&
+                !candidate.isStarted() &&
+                (candidate.document.isStartedBy(usable) || candidate.document.commitKey.equals(key))
+        );
+        if (load == null) {
+            load = select(liveUrl, (candidate) -> !candidate.isReturn && candidate.doubtful && candidate.document.isStartedBy(usable));
+        }
+        if (load != null) {
+            load.startOrder = starts;
+            // Its data: URL alone does not tell it apart from other HTML.
+            load.doubtful &= !load.document.isStartedBy(usable);
+        }
+        for (Document document : committedDocuments) {
+            if (document.isStartedBy(usable)) {
+                addReturn(document);
+            }
+        }
+    }
+
+    /** The start may belong to a return to this document, unless a pending load of the same one explains it. */
+    private void addReturn(Document document) {
+        pendingLoads.removeIf((load) -> load.isReturn && load.document == document);
+        for (Load load : pendingLoads) {
+            if (load.isStarted() && !load.doubtful && load.document.isSameDocument(document)) {
+                return;
+            }
+        }
+        Load load = new Load(document, 0, true);
+        load.startOrder = starts;
+        pendingLoads.add(load);
     }
 
     /**
      * To be called once per commit of a usable URL. latestNavigationUrl is the canonical URL of the latest navigation that did
      * not commit yet.
      */
-    Commit recordCommit(String reportedUrl, String liveUrl, String latestNavigationUrl, String lastCommittedUrl) {
+    Commit recordCommit(String reportedUrl, String liveUrl, String latestNavigationUrl) {
+        observeLiveUrl(liveUrl);
         String key = commitKey(reportedUrl);
         Load load = select(
             liveUrl,
             // An earlier load that may have been canceled needs evidence that it is the one.
-            (candidate) -> candidate.commitKey.equals(key) && (!candidate.doubtful || (candidate.started && candidate.isLive(liveUrl)))
+            (candidate) ->
+                candidate.document.commitKey.equals(key) &&
+                (!candidate.doubtful || (candidate.isStarted() && candidate.document.isLive(liveUrl)))
         );
+        Document document = load != null ? load.document : documentWithoutLoad(reportedUrl, key, liveUrl);
+        String pageUrl = document.committedUrl(reportedUrl);
         if (load != null) {
-            // Navigations commit in order, so older loads were canceled.
+            // Navigations commit in order, so returns that started earlier were canceled.
+            forgetReturnsUntil(load.startOrder);
+        }
+        if (load != null && !load.isReturn) {
             pendingLoads.subList(0, pendingLoads.indexOf(load) + 1).clear();
-        }
-        if (load != null && load.html) {
-            laggingLiveUrl = load.isLive(liveUrl) ? "" : liveUrl;
-            if (load.pageUrl.isEmpty()) {
-                return new Commit(reportedUrl, load);
+            if (document.isAmbiguous()) {
+                remember(document);
             }
-            committedHtmlPages.add(htmlPageKey(load.pageUrl, key));
-            return new Commit(load.pageUrl, load);
-        }
-        String pageUrl = load != null ? reportedUrl : knownPageUrl(reportedUrl, key, liveUrl, lastCommittedUrl);
-        if (load == null && BundledAssetSupport.canonicalHistoryUrl(pageUrl).equals(latestNavigationUrl)) {
+        } else if (isLatestNavigation(load, pageUrl, latestNavigationUrl)) {
             // A link, a redirect or the history, none of which say whether they are newer than the pending loads.
             // Only HTML needs its load later, to know its page.
-            pendingLoads.removeIf((pending) -> !pending.html);
+            pendingLoads.removeIf((pending) -> pending.isReturn || !pending.isHtml());
             for (Load pending : pendingLoads) {
                 pending.doubtful = true;
             }
         }
-        if (!pageUrl.equals(lastCommittedUrl)) {
-            laggingLiveUrl = "";
-        }
-        return new Commit(pageUrl, load);
+        current = document;
+        liveUrlAtCommit = liveUrl;
+        return new Commit(pageUrl, load != null && !load.isReturn ? load : null);
+    }
+
+    /** about:blank committed, so nothing that started before it will. It may be a late callback, so the document stays. */
+    void recordBlankCommit(String liveUrl) {
+        observeLiveUrl(liveUrl);
+        forgetReturnsUntil(latestBlankStart);
     }
 
     /** An explicit about:blank committed, which canceled the loads of earlier requests. */
@@ -139,29 +217,58 @@ final class PageLoadTracker {
         pendingLoads.removeIf((load) -> load.request < request);
     }
 
-    /** Without a load, this is a reload, a return through the history or a navigation within the current document. */
-    private String knownPageUrl(String reportedUrl, String key, String liveUrl, String lastCommittedUrl) {
-        if (liveUrl.isEmpty() || liveUrl.equals(reportedUrl)) {
-            return reportedUrl;
+    private void observeLiveUrl(String liveUrl) {
+        if (!liveUrl.equals(liveUrlAtCommit)) {
+            liveUrlAtCommit = null;
         }
-        if (!liveUrl.equals(laggingLiveUrl) && committedHtmlPages.contains(htmlPageKey(liveUrl, key))) {
-            return liveUrl;
+    }
+
+    private void forgetReturnsUntil(int startOrder) {
+        pendingLoads.removeIf((load) -> load.isReturn && load.startOrder <= startOrder);
+    }
+
+    private void remember(Document document) {
+        committedDocuments.removeIf(document::isSameDocument);
+        committedDocuments.add(document);
+    }
+
+    private static boolean isLatestNavigation(Load load, String pageUrl, String latestNavigationUrl) {
+        // HTML on about:blank starts as about:blank, for which there is no navigation URL.
+        String startedUrl = load != null ? load.document.pageUrl : pageUrl;
+        return BundledAssetSupport.canonicalHistoryUrl(startedUrl).equals(latestNavigationUrl);
+    }
+
+    /** Without a load or a start, this is a navigation within the current document, or one that only the live URL tells about. */
+    private Document documentWithoutLoad(String reportedUrl, String key, String liveUrl) {
+        boolean isCurrentKey = current != null && current.commitKey.equals(key);
+        if (isCurrentKey && (liveUrl.equals(liveUrlAtCommit) || current.isLive(liveUrl))) {
+            return current;
         }
-        return committedHtmlPages.contains(htmlPageKey(lastCommittedUrl, key)) ? lastCommittedUrl : reportedUrl;
+        for (Document document : committedDocuments) {
+            if (document.commitKey.equals(key) && isSameUrl(document.pageUrl, liveUrl)) {
+                return document;
+            }
+        }
+        // Any other live URL belongs to a navigation that did not commit. A blank one, or the data: URL, may be this commit's.
+        if (isCurrentKey && !liveUrl.isEmpty() && !isSameUrl(reportedUrl, liveUrl)) {
+            return current;
+        }
+        return new Document(reportedUrl, key, reportedUrl, false);
     }
 
     /**
-     * The live URL is the best evidence, then a reported start. Otherwise the latest load wins, because each load cancels the
-     * ones before it.
+     * A live URL that changed since the latest commit is the best evidence, then a reported start. Otherwise the latest load
+     * wins, because each load cancels the ones before it.
      */
     private Load select(String liveUrl, Predicate<Load> matches) {
+        boolean isLiveUrlNew = !liveUrl.equals(liveUrlAtCommit);
         Load best = null;
         int bestScore = -1;
         for (Load load : pendingLoads) {
             if (!matches.test(load)) {
                 continue;
             }
-            int score = (load.isLive(liveUrl) ? 2 : 0) + (load.started ? 1 : 0);
+            int score = (isLiveUrlNew && load.document.isLive(liveUrl) ? 2 : 0) + (load.isStarted() ? 1 : 0);
             if (score >= bestScore) {
                 best = load;
                 bestScore = score;
@@ -172,10 +279,6 @@ final class PageLoadTracker {
 
     private static boolean isSameUrl(String left, String right) {
         return BundledAssetSupport.historyUrlsEquivalent(left, right);
-    }
-
-    private static String htmlPageKey(String pageUrl, String commitKey) {
-        return BundledAssetSupport.canonicalHistoryUrl(pageUrl) + " " + commitKey;
     }
 
     private static String commitKey(String url) {
