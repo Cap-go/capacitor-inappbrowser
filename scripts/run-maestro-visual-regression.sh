@@ -82,166 +82,6 @@ print_timeline() {
   fi
 }
 
-# Mask cookies, authorization headers, tokens, passwords, secrets and API keys. A JSON document is
-# masked by key and stays valid. In other text, cookie and authorization values go up to the line end.
-redact_secrets() {
-  LC_ALL=C perl -e '
-    use strict; use warnings;
-    my $secret = qr/token|password|passwd|secret|api[_-]?key/i;
-    my $header = qr/cookies?|authorization/i;
-    my $mask = "[REDACTED]";
-    my $key = qr/(?:($header)(?:[ _-]?headers?)?|$secret[\w-]*)[\\"\x27]*[ \t]*[:=][ \t]*/i;
-    # What Java prints for an array, such as [B@1f2e3d. It has no closing bracket.
-    my $java_array = qr/\[+(?:[BCDFIJSZ]|L[\w.\$]+;)@[0-9a-f]+/;
-    # Move pos to the end of the list or object that starts there. Brackets in quoted values do not
-    # count. Return false if the text ends first; the next call then goes on with the next text.
-    sub skip_list {
-      my ($text, $state) = @_;
-      while ($$text =~ /\G[^\[\]{}"\x27\\]*(?:(\\*)(["\x27])|\\+|([\[\]{}]))/gc) {
-        my ($slashes, $quote, $bracket) = ($1, $2, $3);
-        if (defined $quote) {
-          my $n = length $slashes;
-          my $before = substr $$text, 0, pos($$text) - $n - 1;
-          if (my $open = $state->{quote}) {
-            my $more = $n - $open->[0];
-            $state->{quote} = undef
-              if $quote eq $open->[1] && $more >= 0 && $more % (2 * ($open->[0] + 1)) == 0;
-          } elsif ($before =~ /(?:\A|[\s\[{(,:=])\z/) {
-            $state->{quote} = [$n, $quote];
-          }
-        } elsif (defined $bracket && !$state->{quote}) {
-          $state->{end} //= $bracket eq "[" ? "]" : "}";
-          my $start = $state->{end} eq "]" ? "[" : "{";
-          $state->{depth}++ if $bracket eq $start;
-          return 1 if $bracket eq $state->{end} && --$state->{depth} <= 0;
-        }
-      }
-      pos($$text) = length $$text;
-      return 0;
-    }
-    sub redact_text {
-      my @lines = split /(?<=\n)/, $_[0];
-      my $out = "";
-      while (@lines) {
-        my $line = shift @lines;
-        if ($line =~ /$secret|$header|bearer/i) {
-          # Replace a list that goes on after this line by an empty one. If it never ends, that
-          # drops the rest of the text, because nothing tells where the secret values stop.
-          while ($line =~ /$key(?=\[)(?!$java_array)/g) {
-            my $start = pos $line;
-            my %state;
-            next if skip_list(\$line, \%state);
-            my $rest = "\n";
-            while (@lines) {
-              my $next = shift @lines;
-              pos($next) = 0;
-              if (skip_list(\$next, \%state)) {
-                $rest = substr $next, pos $next;
-                last;
-              }
-            }
-            $line = substr($line, 0, $start) . "[]" . $rest;
-          }
-          $line = redact_match($line);
-        }
-        $out .= $line;
-      }
-      return redact_named($out);
-    }
-    sub redact_match {
-      my ($text) = @_;
-      my $out = "";
-      pos($text) = 0;
-      while ($text =~ /\G(.*?(?:$key|bearer[ \t]+))/gcis) {
-        $out .= $1;
-        if (defined $2) {
-          $text =~ /\G[^\n]*/gc;
-          $out .= $mask;
-        } elsif ($text =~ /\G(\\*)(["\x27])/gc) {
-          # In a string opened by N backslashes and a quote, a quote only closes it after N
-          # backslashes, or after N plus a multiple of 2(N+1) when escaped backslashes precede it.
-          my ($slashes, $quote) = ($1, $2);
-          my $n = length $slashes;
-          my $escaped = 2 * ($n + 1);
-          $text =~ /\G[^\n]*?(?<!\\)(?=\\{$n}(?:\\{$escaped})*$quote)/gc or $text =~ /\G[^\n]*/gc;
-          $out .= "$slashes$quote$mask";
-        } elsif ($text =~ /\G$java_array/gc) {
-          $out .= $mask;
-        } elsif ($text =~ /\G(?=\[)/gc) {
-          skip_list(\$text, {});
-          $out .= $mask;
-        } elsif ($text =~ /\G[^\s,;&"}\]]+/gc) {
-          $out .= $mask;
-        }
-      }
-      return $out . substr($text, pos($text) // 0);
-    }
-    # Mask the value of a name and value pair, such as {"name":"Authorization","value":"Basic x"},
-    # up to the line end. The value can come first, and the pair can be spread over some lines.
-    sub redact_named {
-      my @lines = split /(?<=\n)/, $_[0];
-      my $names = qr/[\w-]*(?:$secret|$header)[\w-]*/;
-      my $named = qr/\\*["\x27]$names\\*["\x27](?![ \t]*[:=])|\b(?:name|key|header)\\*["\x27]?[ \t]*[:=][ \t]*$names/i;
-      my $value_key = qr/values?\\*["\x27]?[ \t]*[:=][ \t]*/i;
-      my $bare = sub { my ($line) = @_; $line =~ s/(\\*["\x27]).*?\1//g; return $line };
-      for my $i (0 .. $#lines) {
-        next unless $lines[$i] =~ /$secret|$header/ && $lines[$i] =~ /^(.*?$named)(.*)/;
-        my ($before, $after) = ($1, $2);
-        # Look for the value from the opening to the closing brace around the name.
-        my ($first, $last) = ($i, $i);
-        if ($bare->($before) !~ /\{/) {
-          $first-- while $first > 0 && $i - $first < 20 && ($first == $i || $bare->($lines[$first]) !~ /\{/);
-        }
-        if ($bare->($after) !~ /\}/) {
-          $last++ while $last < $#lines && $last - $i < 20 && ($last == $i || $bare->($lines[$last]) !~ /\}/);
-        }
-        for (my $j = $first; $j <= $last; $j++) {
-          if ($lines[$j] =~ /^.*?$value_key/g) {
-            my $start = pos $lines[$j];
-            my %state;
-            my $open = $lines[$j] =~ /\G(?=[\[{])(?!$java_array)/gc && !skip_list(\$lines[$j], \%state);
-            substr($lines[$j], $start) =~ s/^[^\n]*/$mask/;
-            while ($open && $j < $#lines) {
-              $j++;
-              pos($lines[$j]) = 0;
-              $open = !skip_list(\$lines[$j], \%state);
-              $lines[$j] =~ s/^[^\n]+/$mask/;
-            }
-          } elsif ($j == $i && $after =~ /[^\s,]/) {
-            $lines[$j] =~ s/^\Q$before\E[^\n]*/$before$mask/;
-          }
-        }
-      }
-      return join "", @lines;
-    }
-    sub redact_json {
-      my ($value) = @_;
-      if (ref $value eq "HASH") {
-        my $name = join " ", map { $value->{$_} // "" } qw(name key header);
-        for my $key (keys %$value) {
-          my $hide = $key =~ /$secret|$header/ || ($key =~ /^values?$/i && $name =~ /$secret|$header/);
-          $value->{$key} = $hide ? $mask : redact_json($value->{$key});
-        }
-      } elsif (ref $value eq "ARRAY") {
-        $_ = redact_json($_) for @$value;
-      } elsif (defined $value && !ref $value) {
-        my $copy = $value;
-        my $redacted = redact_text($copy);
-        return $redacted if $redacted ne $copy;
-      }
-      return $value;
-    }
-    local $/;
-    my $input = <STDIN> // "";
-    my ($json, $data);
-    if ($input =~ /^\s*[\[{]/) {
-      $json = eval { require JSON::PP; JSON::PP->new->utf8->canonical->pretty->max_depth(100000) };
-      $data = eval { $json->decode($input) } if $json;
-    }
-    print ref $data ? $json->encode(redact_json($data)) : redact_text($input);
-  '
-}
-
 # Keep a hung adb from using up the CI job time.
 bounded_adb() {
   if command -v timeout >/dev/null 2>&1; then
@@ -251,35 +91,27 @@ bounded_adb() {
   fi
 }
 
-# Save what a failed Android attempt left behind before the EXIT trap deletes it.
+# Save the screen, the lifecycle and crash lines of logcat, and the Maestro output of a failed run.
+# Logcat lines of any other tag are left out, because apps can log private values.
 # Best effort: it runs in a subshell and always returns 0, so it never changes the job result.
 save_android_diagnostics() {
   (
     set +e
-    flow_name="$(basename "$1" .yaml)"
-    attempt_log="$2"
-    attempt_debug_dir="$3"
+    logcat_tags="ActivityManager|ActivityTaskManager|WindowManager|Zygote|AndroidRuntime|lowmemorykiller|libc|DEBUG"
     diagnostics_root="maestro-artifacts/android-diagnostics"
     # The retry runs this script again, so use the first number that is not taken yet.
     attempt=1
     while ls -d "${diagnostics_root}/${attempt}-"* >/dev/null 2>&1; do
       attempt=$((attempt + 1))
     done
-    diagnostics_dir="${diagnostics_root}/${attempt}-${flow_name}"
-    mkdir -p "${diagnostics_dir}/maestro-debug" || exit 0
+    diagnostics_dir="${diagnostics_root}/${attempt}-$(basename "$1" .yaml)"
+    mkdir -p "$diagnostics_dir" || exit 0
     echo "Saving Android Maestro diagnostics to ${diagnostics_dir}"
-    bounded_adb exec-out screencap -p >"${diagnostics_dir}/screenshot.png" || true
-    bounded_adb logcat -d | redact_secrets >"${diagnostics_dir}/logcat.txt" || true
-    redact_secrets <"$attempt_log" >"${diagnostics_dir}/maestro-output.log" || true
-    # Maestro writes to a hidden .maestro directory, and its file names can hold characters that
-    # upload-artifact rejects. It skips hidden files too, so flatten and rename the files.
-    find "$attempt_debug_dir" -type f | while IFS= read -r debug_file; do
-      debug_name="$(printf '%s' "${debug_file#"$attempt_debug_dir"/}" | sed 's#^\.maestro/tests/##' | LC_ALL=C tr '/":<>|*?\\\r' '[_*]')"
-      case "$debug_name" in
-        *.png | *.jpg | *.mp4) cp "$debug_file" "${diagnostics_dir}/maestro-debug/${debug_name}" ;;
-        *) redact_secrets <"$debug_file" >"${diagnostics_dir}/maestro-debug/${debug_name}" ;;
-      esac
-    done
+    cp "$2" "${diagnostics_dir}/maestro-output.log"
+    bounded_adb exec-out screencap -p >"${diagnostics_dir}/screenshot.png"
+    # A line is: date time pid tid level tag: message
+    bounded_adb logcat -d -v threadtime |
+      grep -aE "^[0-9-]+ +[0-9:.]+ +[0-9]+ +[0-9]+ [A-Z] (${logcat_tags}) *: " >"${diagnostics_dir}/logcat.txt"
   ) || true
   return 0
 }
@@ -336,16 +168,18 @@ adb_before_deadline() {
 
 run_flow() {
   set +e
-  rm -rf "$debug_dir"
-  if [ "$platform" = "android" ]; then
+  if [ "$platform" = "ios" ]; then
+    rm -rf "$debug_dir"
+    maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
+  else
     stop_previous_android_app || return 1
+    maestro_cmd test -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   fi
-  maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   status=$?
   cat "$log_file"
   print_timeline
   if [ "$platform" = "android" ] && [ "$status" -ne 0 ]; then
-    save_android_diagnostics "$flow_path" "$log_file" "$debug_dir"
+    save_android_diagnostics "$flow_path" "$log_file"
   fi
   return "$status"
 }
@@ -406,7 +240,7 @@ if [ "$platform" = "android" ] && [ "$first_status" -eq 0 ]; then
   set -e
   cat "$safe_area_log_file"
   if [ "$safe_area_status" -ne 0 ]; then
-    save_android_diagnostics "$safe_area_flow_path" "$safe_area_log_file" "$safe_area_maestro_output"
+    save_android_diagnostics "$safe_area_flow_path" "$safe_area_log_file"
     exit "$safe_area_status"
   fi
   safe_area_capture_root="$(find "$safe_area_maestro_output" -type d -path '*/.maestro/tests/*' 2>/dev/null | sort | tail -n 1)"

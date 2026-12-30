@@ -197,6 +197,27 @@ describe('visual regression CI wiring (issue #722)', () => {
   describe('Android failure diagnostics (stub maestro and adb)', () => {
     const diagnosticsRoot = path.join('maestro-artifacts', 'android-diagnostics');
 
+    const keptLogcat = [
+      '12-30 10:34:46.486   581   612 I ActivityManager: Start proc 4141:app.capgo.inappbrowser/u0a141',
+      '12-30 10:34:46.552   581   600 I ActivityTaskManager: Destroy timeout of remove-task, attempt to kill Task{12}',
+      '12-30 10:34:46.560   581   600 W WindowManager: Failed looking up window',
+      '12-30 10:34:46.570   322   322 I Zygote  : Process 4141 exited due to signal 9 (Killed)',
+      '12-30 10:34:46.580  4141  4141 E AndroidRuntime: FATAL EXCEPTION: main',
+      '12-30 10:34:46.590   300   300 I lowmemorykiller: Kill app.capgo.inappbrowser',
+      '12-30 10:34:46.600  4141  4141 F libc    : Fatal signal 11 (SIGSEGV)',
+      '12-30 10:34:46.610  4200  4200 F DEBUG   : backtrace:',
+    ];
+    const droppedLogcat = [
+      '--------- beginning of main',
+      '12-30 10:34:47.000  4141  4141 D Http    : Authorization: Bearer leak',
+      '12-30 10:34:47.000  4141  4141 D Http    : ActivityManager: leak',
+      '12-30 10:34:47.000  4141  4141 D ActivityManagerHelper: leak',
+      '12-30 10:34:47.000  4000  4000 I Maestro : leak',
+      '12-30 10:34:47.000  4000  4000 D QueryController: leak',
+      'ActivityManager: leak',
+      '',
+    ];
+
     // FAIL_RUNS lists the Maestro runs that fail, by their number in this workspace.
     const setupAndroidWorkspace = () => {
       const workspace = createWorkspace();
@@ -211,6 +232,7 @@ describe('visual regression CI wiring (issue #722)', () => {
       );
       writeFileSync(baselinePath(workspaceDir, 'android'), Buffer.alloc(600, 1));
       mkdirSync(path.join(workspaceDir, 'tmp'));
+      writeFileSync(path.join(workspaceDir, 'logcat-input'), [...keptLogcat, ...droppedLogcat].join('\n'));
       const stubs = {
         maestro: `#!/usr/bin/env sh
 echo run >> "$WORKSPACE/maestro-runs"
@@ -219,13 +241,9 @@ run="$(grep -c run "$WORKSPACE/maestro-runs")"
 prev=""
 for arg in "$@"; do
   if [ "$prev" = "--debug-output" ]; then
-    debug_dir="$arg/.maestro/tests/run"
     mkdir -p "$arg/.maestro/tests/run"
-    printf '%s\\n' '{"hierarchy":"tree '"$run"'","token":"json-secret","text":"kept"}' > "$arg/.maestro/tests/run/commands-(a:b).json"
-    [ ! -e "$WORKSPACE/hierarchy.json" ] || cp "$WORKSPACE/hierarchy.json" "$arg/.maestro/tests/run/"
-    printf png > "$arg/.maestro/tests/run/screenshot-failed.png"
+    printf png > "$arg/.maestro/tests/run/after-head.png"
   fi
-  case "$arg" in *safe-area-814-android.yaml) printf png > "$debug_dir/after-head.png" ;; esac
   case "$arg" in *.yaml) [ -z "\${PRINT_FLOWS:-}" ] || echo " > Flow $(basename "$arg" .yaml)" ;; esac
   prev="$arg"
 done
@@ -262,13 +280,7 @@ case "$*" in
     fi
     ;;
   'exec-out screencap -p') printf screen ;;
-  'logcat -d')
-    if [ -e "$WORKSPACE/logcat-input" ]; then cat "$WORKSPACE/logcat-input"; exit 0; fi
-    echo 'I/App: ready'
-    echo 'D/Http: Authorization: Bearer header-secret'
-    echo 'D/Http: GET /?access_token=query-secret&page=2'
-    echo 'D/Http: {"password": "quoted secret", "user": "kept"}'
-    ;;
+  'logcat -d -v threadtime') cat "$WORKSPACE/logcat-input" ;;
 esac
 `,
         // A clock that only sleep moves forward keeps the bounded wait instant.
@@ -317,127 +329,20 @@ exec "$@"
       }
     };
 
-    it('saves redacted diagnostics of a failing attempt before cleanup', () => {
+    it('saves the screen, the Maestro output and only allowlisted logcat tags of a failed attempt', () => {
       withWorkspace((workspace) => {
         expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
         const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
         const read = (name: string) => readFileSync(path.join(dir, name), 'utf8');
+        expect(readdirSync(dir).sort()).toEqual(['logcat.txt', 'maestro-output.log', 'screenshot.png']);
         expect(read('screenshot.png')).toBe('screen');
         expect(read('maestro-output.log')).toBe('maestro run 1\n');
-        expect(read('logcat.txt')).toBe(
-          [
-            'I/App: ready',
-            'D/Http: Authorization: [REDACTED]',
-            'D/Http: GET /?access_token=[REDACTED]&page=2',
-            'D/Http: {"password": "[REDACTED]", "user": "kept"}',
-            '',
-          ].join('\n'),
-        );
-        // upload-artifact skips hidden files and rejects names with a colon.
-        expect(readdirSync(path.join(dir, 'maestro-debug')).sort()).toEqual([
-          'run_commands-(a_b).json',
-          'run_screenshot-failed.png',
-        ]);
-        expect(JSON.parse(read('maestro-debug/run_commands-(a_b).json'))).toEqual({
-          hierarchy: 'tree 1',
-          token: '[REDACTED]',
-          text: 'kept',
-        });
+        expect(read('logcat.txt')).toBe(`${keptLogcat.join('\n')}\n`);
       });
     });
 
-    it('redacts cookies, authorization lists and quoted values with escaped quotes', () => {
-      withWorkspace((workspace) => {
-        const logcat = [
-          ['D/Http: Cookie: a=leak1; b="leak2"; c=leak3', 'D/Http: Cookie: [REDACTED]'],
-          ['D/Http: Set-Cookie: sid=leak; Path=/, x=leak', 'D/Http: Set-Cookie: [REDACTED]'],
-          ['D/Http: {Cookie=[a=leak, b=le]ak], n=1}', 'D/Http: {Cookie=[REDACTED]'],
-          ['D/Http: {"authorization":["Bearer leak","Basic leak"],"n":2}', 'D/Http: {"authorization":[REDACTED]'],
-          ['D/Http: Authorization: Digest u="leak", r="leak"', 'D/Http: Authorization: [REDACTED]'],
-          ['D/Http: "Authorization": [\n  "leak",\n  "leak"\n], next', 'D/Http: "Authorization": [REDACTED]'],
-          [String.raw`D/A: {"password":"a\"leak\\","user":"kept"}`, 'D/A: {"password":"[REDACTED]\\\\","user":"kept"}'],
-          [
-            String.raw`D/A: "{\"password\":\"a\\\"leak\",\"user\":\"kept\"}"`,
-            String.raw`D/A: "{\"password\":\"[REDACTED]\",\"user\":\"kept\"}"`,
-          ],
-          [String.raw`D/A: password='it\'s leak' user=kept`, "D/A: password='[REDACTED]' user=kept"],
-          ['D/A: password="leak without end', 'D/A: password="[REDACTED]'],
-          ['D/A: tokens=[leak, leak] user=kept', 'D/A: tokens=[REDACTED] user=kept'],
-          [
-            'D/H: {"name":"Authorization","value":"Basic leak"}, next',
-            'D/H: {"name":"Authorization","value":[REDACTED]',
-          ],
-          ['D/H: [{"value":"leak","name":"Cookie"},{"name":"Accept","value":"x"}]', 'D/H: [{"value":[REDACTED]'],
-          [
-            String.raw`D/H: "{\"name\":\"Authorization\",\"value\":\"Basic leak\"}"`,
-            String.raw`D/H: "{\"name\":\"Authorization\",\"value\":[REDACTED]`,
-          ],
-          [
-            String.raw`D/H: "{\\\"key\\\":\\\"x-api-key\\\",\\\"value\\\":\\\"leak\\\"}"`,
-            String.raw`D/H: "{\\\"key\\\":\\\"x-api-key\\\",\\\"value\\\":[REDACTED]`,
-          ],
-          ['D/H: [name=Authorization, value=Basic leak]', 'D/H: [name=Authorization, value=[REDACTED]'],
-          ['D/H: ["Authorization","Basic leak"]', 'D/H: ["Authorization"[REDACTED]'],
-          [
-            'D/H: {\nD/H:   "name": "Authorization",\nD/H:   "value": "Basic leak"\nD/H: }',
-            'D/H: {\nD/H:   "name": "Authorization",\nD/H:   "value": [REDACTED]\nD/H: }',
-          ],
-          [
-            'D/H: {\nD/H:   "value": "leak",\nD/H:   "name": "Cookie"\nD/H: }',
-            'D/H: {\nD/H:   "value": [REDACTED]\nD/H:   "name": "Cookie"\nD/H: }',
-          ],
-          ['D/H: {"name":"Accept","value":"kept"}', 'D/H: {"name":"Accept","value":"kept"}'],
-          [
-            'D/H: Cookie: [\nD/H:   "a=]leak",\nD/H:   "b=\\"]leak"\nD/H: ]\nD/H: kept',
-            'D/H: Cookie: [REDACTED]\nD/H: kept',
-          ],
-          ['D/H: tokens=["a]leak", "leak"] user=kept', 'D/H: tokens=[REDACTED] user=kept'],
-          [`D/H: Cookie: [\n${'D/H:   "a=leak",\n'.repeat(60)}D/H: ]\nD/H: kept`, 'D/H: Cookie: [REDACTED]\nD/H: kept'],
-          [
-            'D/H: {"value":[\nD/H:  "}]leak",\nD/H:  "leak"\nD/H: ],"name":"Cookie"}\nD/H: kept',
-            'D/H: {"value":[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED]\nD/H: kept',
-          ],
-          ['D/H: token=[B@1f2e3d\nD/H: kept', 'D/H: token=[REDACTED]\nD/H: kept'],
-          ['D/A: last line', 'D/A: last line'],
-          // Nothing tells where the values of a list without an end stop.
-          ['D/H: Set-Cookie: ["a=leak",\nD/H:   "b=]leak",\nD/H:   "c=leak"', 'D/H: Set-Cookie: [REDACTED]\n'],
-        ];
-        writeFileSync(path.join(workspace.workspaceDir, 'logcat-input'), logcat.map(([raw]) => raw).join('\n'));
-        writeFileSync(
-          path.join(workspace.workspaceDir, 'hierarchy.json'),
-          JSON.stringify({
-            headers: { Authorization: ['leak', 'leak'], 'Set-Cookie': 'a=leak', Accept: 'kept' },
-            list: [{ name: 'Cookie', value: 'leak' }],
-            password: 'a"leak',
-            text: 'Prêt ✅\nCookie: a="leak"; b=leak\nkept',
-            nested: JSON.stringify({ password: 'a"leak', user: 'kept' }),
-            named: JSON.stringify([{ name: 'Authorization', value: 'Basic leak' }]),
-            deeper: JSON.stringify({ body: JSON.stringify({ name: 'Authorization', value: 'Basic leak' }) }),
-            pretty: JSON.stringify({ value: ['leak'], name: 'Cookie' }, null, 2),
-            pair: { key: 'Authorization', value: 'leak' },
-            bounds: [0, 1.5],
-            enabled: true,
-          }),
-        );
-        expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
-        const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
-        const read = (name: string) => readFileSync(path.join(dir, name), 'utf8');
-        expect(read('logcat.txt').split('\n')).toEqual(logcat.flatMap(([, redacted]) => redacted.split('\n')));
-        expect(read('maestro-debug/run_hierarchy.json')).not.toContain('leak');
-        expect(JSON.parse(read('maestro-debug/run_hierarchy.json'))).toEqual({
-          headers: { Authorization: '[REDACTED]', 'Set-Cookie': '[REDACTED]', Accept: 'kept' },
-          list: [{ name: 'Cookie', value: '[REDACTED]' }],
-          password: '[REDACTED]',
-          text: 'Prêt ✅\nCookie: [REDACTED]\nkept',
-          nested: '{"password":"[REDACTED]","user":"kept"}',
-          named: '[{"name":"Authorization","value":[REDACTED]',
-          deeper: String.raw`{"body":"{\"name\":\"Authorization\",\"value\":[REDACTED]`,
-          pretty: '{\n  "value": [REDACTED]\n[REDACTED]\n[REDACTED]\n  "name": "Cookie"\n}',
-          pair: { key: 'Authorization', value: '[REDACTED]' },
-          bounds: [0, 1.5],
-          enabled: true,
-        });
-      });
+    it('has no value redactor', () => {
+      expect(readFileSync('scripts/run-maestro-visual-regression.sh', 'utf8')).not.toMatch(/perl|redact/i);
     });
 
     it('keeps the diagnostics of a first attempt that the retry hides', () => {
@@ -470,8 +375,8 @@ exec "$@"
           const dir = path.join(root, `${attempt}-safe-area-814-android`);
           expect(readFileSync(path.join(dir, 'maestro-output.log'), 'utf8')).toBe(`maestro run ${attempt * 2}\n`);
           expect(readFileSync(path.join(dir, 'screenshot.png'), 'utf8')).toBe('screen');
-          expect(readFileSync(path.join(dir, 'logcat.txt'), 'utf8')).toContain('I/App: ready');
-          expect(readdirSync(path.join(dir, 'maestro-debug'))).toContain('run_screenshot-failed.png');
+          expect(readFileSync(path.join(dir, 'logcat.txt'), 'utf8')).toBe(`${keptLogcat.join('\n')}\n`);
+          expect(readdirSync(dir).sort()).toEqual(['logcat.txt', 'maestro-output.log', 'screenshot.png']);
         }
       });
     });
