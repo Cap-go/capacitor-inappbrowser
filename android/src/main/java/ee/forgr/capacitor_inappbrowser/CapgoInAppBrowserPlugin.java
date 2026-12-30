@@ -42,6 +42,7 @@ import com.getcapacitor.annotation.Permission;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -516,6 +517,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         synchronized (webViewDialogs) {
             webViewDialogs.put(id, dialog);
         }
+        captureInheritedUrl(dialog);
         webViewStack.remove(id);
         webViewStack.addLast(id);
         if (makeActive || activeWebViewId == null || webViewDialog == null) {
@@ -591,9 +593,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     /**
-     * Falls back to the initial URL of the active WebView. A popup without its own URL shares the origin and cookies of its
-     * opener, so it uses the URL of its opener instead, or none if that is gone. Returns false if the active WebView was
-     * dismissed or has neither an initial URL nor a known opener.
+     * Falls back to the initial URL of the active WebView. A popup that never committed a page uses the URL it inherited when
+     * it was opened instead, or none if that is gone. Returns false if the active WebView was dismissed or has neither an
+     * initial URL nor an opener.
      */
     private boolean syncCurrentUrlFromFallback() {
         String url = initialUrl(webViewDialog);
@@ -601,52 +603,93 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             updateCurrentUrl(url, activeWebViewId);
             return true;
         }
-        String openerId = webViewDialog.isDismissed() ? null : openerId(webViewDialog);
-        if (openerId == null) {
+        Options.InheritedUrl inherited = webViewDialog.isDismissed() ? null : inheritedUrl(webViewDialog);
+        if (inherited == null) {
             return false;
         }
-        while (openerId != null) {
-            WebViewDialog opener = webViewDialogs.get(openerId);
-            if (opener == null) {
-                break;
-            }
-            boolean suppliedCurrentUrl = openerId.equals(currentUrlWebViewId) && !currentUrl.isEmpty();
-            if (opener.isDismissed()) {
-                // Its page is gone. Keep the last URL it committed (or reported), never one only requested, blocked, or from options.
-                if (suppliedCurrentUrl) {
-                    String committed = opener.getLastCommittedUrl();
-                    if (!committed.isEmpty()) {
-                        updateCurrentUrl(committed, openerId, true);
-                        return true;
-                    }
-                    if (currentUrlConfirmed) {
-                        return true;
-                    }
-                }
-                if (opener.hasShownPage()) {
-                    break;
-                }
-                // It stayed blank, so it shared the origin and cookies of its own opener.
-                openerId = openerId(opener);
-                continue;
-            }
-            url = liveUrl(opener);
-            boolean confirmed = !url.isEmpty();
-            if (!confirmed) {
-                if (suppliedCurrentUrl) {
-                    return true;
-                }
-                url = initialUrl(opener);
-            }
-            if (!url.isEmpty()) {
-                updateCurrentUrl(url, openerId, confirmed);
-                return true;
-            }
-            // The opener can be a popup without its own URL too.
-            openerId = openerId(opener);
+        String committed = webViewDialog.getLastCommittedUrl();
+        if (!committed.isEmpty()) {
+            // It returned to about:blank after leaving the origin of its opener.
+            updateCurrentUrl(committed, activeWebViewId, true);
+        } else if (isInheritedUrlUsable(inherited)) {
+            updateCurrentUrl(inherited.url, inherited.sourceId(), inherited.confirmed);
+        } else {
+            updateCurrentUrl("", activeWebViewId);
         }
-        updateCurrentUrl("", activeWebViewId);
         return true;
+    }
+
+    /** An inherited URL is gone once any WebView between the popup and the one that supplied the URL was closed. */
+    private boolean isInheritedUrlUsable(Options.InheritedUrl inherited) {
+        if (inherited.url.isEmpty() || !webViewDialogs.keySet().containsAll(inherited.openerIds)) {
+            return false;
+        }
+        String sourceId = inherited.sourceId();
+        WebViewDialog source = webViewDialogs.get(sourceId);
+        if (!source.isDismissed()) {
+            return true;
+        }
+        // Its page is gone. Keep the URL only while it is current, and never one that was only requested or from options.
+        return (
+            inherited.confirmed && sourceId.equals(currentUrlWebViewId) && (currentUrlConfirmed || !source.getLastCommittedUrl().isEmpty())
+        );
+    }
+
+    /**
+     * Records the URL a popup inherits from its opener. The first document of a popup keeps the origin its opener had at that
+     * moment, so a later navigation of the opener must not change it.
+     */
+    private void captureInheritedUrl(WebViewDialog popup) {
+        String openerId = openerId(popup);
+        if (openerId == null) {
+            return;
+        }
+        synchronized (currentUrlLock) {
+            WebViewDialog opener = webViewDialogs.get(openerId);
+            popup
+                .getOptions()
+                .setInheritedUrl(
+                    opener != null
+                        ? inheritedUrlFrom(opener, openerId)
+                        : new Options.InheritedUrl("", false, Collections.singletonList(openerId))
+                );
+        }
+    }
+
+    /** Must be called with currentUrlLock held. */
+    private Options.InheritedUrl inheritedUrlFrom(WebViewDialog opener, String openerId) {
+        String url = liveUrl(opener);
+        if (url.isEmpty()) {
+            url = opener.getLastCommittedUrl();
+        }
+        if (url.isEmpty() && openerId.equals(currentUrlWebViewId) && currentUrlConfirmed) {
+            url = currentUrl;
+        }
+        boolean confirmed = !url.isEmpty();
+        if (!confirmed) {
+            Options.InheritedUrl inherited = inheritedUrl(opener);
+            if (inherited != null) {
+                // The opener is a popup that is still blank, so it shares the origin and cookies of its own opener.
+                List<String> openerIds = new ArrayList<>();
+                openerIds.add(openerId);
+                openerIds.addAll(inherited.openerIds);
+                return new Options.InheritedUrl(inherited.url, inherited.confirmed, openerIds);
+            }
+            // The options hold a URL requested through setUrl() before it commits, which the popup never shared.
+            url = opener.hasPendingRequestedNavigation() ? "" : initialUrl(opener);
+        }
+        return new Options.InheritedUrl(url, confirmed, Collections.singletonList(openerId));
+    }
+
+    private static Options.InheritedUrl inheritedUrl(WebViewDialog dialog) {
+        Options options = dialog.getOptions();
+        return options != null ? options.getInheritedUrl() : null;
+    }
+
+    /** Whether the active WebView is a popup that inherited its URL from or through this WebView, which may be closed. */
+    private boolean activeInheritsThrough(String id) {
+        Options.InheritedUrl inherited = webViewDialog != null ? inheritedUrl(webViewDialog) : null;
+        return inherited != null && inherited.openerIds.contains(id);
     }
 
     private static String openerId(WebViewDialog dialog) {
@@ -692,8 +735,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             }
             // openWebView() publishes its URL before registering, so a plugin call publication that is still current is its
             // own or a newer one. A navigation of the previous WebView does not count.
+            // A URL requested in the opener of a new popup is not kept, because the popup did not inherit it.
             // Other activations only replace the URL of a registered WebView, not one from a Custom Tab or pending open.
-            boolean keepCurrentUrl = registering ? publication > 0 : !webViewDialogs.containsKey(currentUrlWebViewId);
+            boolean keepCurrentUrl = registering
+                ? publication > 0 && !activeInheritsThrough(currentUrlWebViewId)
+                : !webViewDialogs.containsKey(currentUrlWebViewId);
             if (keepCurrentUrl && !currentUrl.isEmpty()) {
                 return;
             }
@@ -710,7 +756,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 return;
             }
             // Without a fallback, keep the URL until the exited WebView is closed. An active popup without its own URL shares
-            // the origin and cookies of its opener, and no closeEvent told the app that the exited WebView is gone. A URL that
+            // the origin and cookies its opener had, and no closeEvent told the app that the exited WebView is gone. A URL that
             // was only requested from the opener is dropped, because the popup never shared its origin.
             syncCurrentUrlFromFallback();
         }
@@ -726,9 +772,15 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                 return;
             }
             // A new active WebView without a live URL replaces a navigation of another WebView, but not a plugin call publication.
-            boolean replacesNavigation =
-                activeRemoved && currentUrlWebViewId != null && !currentUrlWebViewId.equals(activeWebViewId) && usablePublication() == 0;
-            if (replacesNavigation && !syncCurrentUrlFromFallback() && !webViewDialog.isDismissed()) {
+            // So does an active blank popup that inherited its URL through the removed WebView. It also drops a URL that a plugin
+            // call requested in one of its openers, but not one from an unrelated WebView.
+            boolean inheritanceLost = activeInheritsThrough(removedId);
+            boolean replacesUrl =
+                (activeRemoved || inheritanceLost) &&
+                currentUrlWebViewId != null &&
+                !currentUrlWebViewId.equals(activeWebViewId) &&
+                (usablePublication() == 0 || (inheritanceLost && activeInheritsThrough(currentUrlWebViewId)));
+            if (replacesUrl && !syncCurrentUrlFromFallback() && !webViewDialog.isDismissed()) {
                 updateCurrentUrl("", activeWebViewId);
             }
             return;

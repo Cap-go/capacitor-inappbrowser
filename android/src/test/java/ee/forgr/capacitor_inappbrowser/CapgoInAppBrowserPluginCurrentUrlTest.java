@@ -1653,7 +1653,8 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         show(plugin, "A");
         show(plugin, "C");
         assertEquals("C", activeWebViewId(plugin));
-        assertEquals(requestedUrl, currentUrl(plugin));
+        // C was opened while B was blank, so it never shared the requested URL.
+        assertEquals(parentUrl, currentUrl(plugin));
 
         exitRenderer(popupB);
         assertFalse(popupB.hasShownPage());
@@ -1718,7 +1719,8 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertEquals(requestedUrl, popupB.getUrl());
         show(plugin, "A");
         show(plugin, "C");
-        assertEquals(requestedUrl, currentUrl(plugin));
+        // C was opened while B was blank, so it never shared the requested URL.
+        assertEquals(parentUrl, currentUrl(plugin));
 
         exitRenderer(popupB);
         assertFalse(popupB.hasShownPage());
@@ -1751,8 +1753,18 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         ((UrlTrackingWebView) popupBWebView).trackedUrl = committedUrl;
         popupBWebView.getWebViewClient().doUpdateVisitedHistory(popupBWebView, committedUrl, false);
 
-        exitRenderer(popupB);
+        // C was opened before B committed, so it keeps sharing the parent page.
+        show(plugin, "A");
+        show(plugin, "C");
         assertEquals("C", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, committedUrl);
+
+        // D is opened by the committed page.
+        WebViewDialog popupD = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupD.getOptions().setOpenerWebViewId("B");
+        register(plugin, "D", popupD, true);
+        exitRenderer(popupB);
+        assertEquals("D", activeWebViewId(plugin));
         assertEquals(committedUrl, currentUrl(plugin));
         assertClearCookiesClearsOnly(plugin, committedUrl, parentUrl);
     }
@@ -2107,7 +2119,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertEquals(oldUrl, currentUrl(plugin));
         assertClearCookiesClearsOnly(plugin, oldUrl, nextUrl);
 
-        // Once next actually commits, pending state clears and blank popup C tracks next.
+        // Once next actually commits, pending state clears. C keeps the page that opened it, and a new popup gets next.
         shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, nextUrl);
         webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, nextUrl, false);
         assertFalse(openerB.isUncommittedLiveUrl(nextUrl));
@@ -2115,6 +2127,13 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
         show(plugin, "A");
         show(plugin, "C");
+        assertEquals(oldUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, oldUrl, nextUrl);
+
+        WebViewDialog popupD = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupD.getOptions().setOpenerWebViewId("B");
+        register(plugin, "D", popupD, false);
+        show(plugin, "D");
         assertEquals(nextUrl, currentUrl(plugin));
         assertClearCookiesClearsOnly(plugin, nextUrl, oldUrl);
     }
@@ -2185,7 +2204,16 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertTrue(popupB.isUncommittedLiveUrl(nextUrl));
         assertFalse(popupB.isUncommittedLiveUrl(oldUrl));
 
+        // C was opened while B was blank, so it keeps sharing the parent page.
         show(plugin, "C");
+        assertEquals(parentUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, parentUrl, oldUrl);
+
+        // D is opened by the committed old page.
+        WebViewDialog popupD = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupD.getOptions().setOpenerWebViewId("B");
+        register(plugin, "D", popupD, false);
+        show(plugin, "D");
         assertEquals(oldUrl, currentUrl(plugin));
         assertClearCookiesClearsOnly(plugin, oldUrl, nextUrl);
 
@@ -2233,11 +2261,18 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertFalse(openerB.isUncommittedLiveUrl(redirectedUrl));
         assertEquals(redirectedUrl, openerB.getLastCommittedUrl());
 
+        // C was opened by the old page and D by the redirected one.
         show(plugin, "C");
+        assertEquals(oldUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, oldUrl, redirectedUrl);
+        WebViewDialog popupD = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupD.getOptions().setOpenerWebViewId("B");
+        register(plugin, "D", popupD, false);
+        show(plugin, "D");
         assertEquals(redirectedUrl, currentUrl(plugin));
         assertClearCookiesClearsOnly(plugin, redirectedUrl, requestedUrl);
 
-        // Subsequent JS redirect commits jsRedirectUrl and updates the blank popup target.
+        // Subsequent JS redirect commits jsRedirectUrl, which only a popup opened afterwards inherits.
         ((UrlTrackingWebView) webViewB).trackedUrl = jsRedirectUrl;
         shadowB.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadowB, jsRedirectUrl);
         webViewB.getWebViewClient().doUpdateVisitedHistory(webViewB, jsRedirectUrl, false);
@@ -2246,7 +2281,13 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertEquals(jsRedirectUrl, openerB.getLastCommittedUrl());
 
         show(plugin, "A");
-        show(plugin, "C");
+        show(plugin, "D");
+        assertEquals(redirectedUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, redirectedUrl, jsRedirectUrl);
+        WebViewDialog popupE = dialogWithTrackedUrl(activity, "about:blank", "about:blank");
+        popupE.getOptions().setOpenerWebViewId("B");
+        register(plugin, "E", popupE, false);
+        show(plugin, "E");
         assertEquals(jsRedirectUrl, currentUrl(plugin));
         assertClearCookiesClearsOnly(plugin, jsRedirectUrl, redirectedUrl);
     }
@@ -2406,7 +2447,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
-    public void showBlankPopupUsesCurrentPageOfItsInactiveOpener() throws Exception {
+    public void showBlankPopupUsesPageThatOpenedItAfterInactiveOpenerNavigated() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
         WebViewDialog parent = dialogWithTrackedUrl(activity, "https://page1.example/page");
@@ -2419,11 +2460,15 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
         show(plugin, popupId);
         assertEquals(popupId, activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, "https://page1.example/page", "https://page2.example/page");
+
+        // A popup opened by the new page inherits that one.
+        openPopup(plugin, parent);
         assertClearCookiesClearsOnly(plugin, "https://page2.example/page", "https://page1.example/page");
     }
 
     @Test
-    public void showBlankPopupUsesCurrentPageOfItsOpenerInsteadOfOlderSetUrl() throws Exception {
+    public void showBlankPopupUsesPageThatOpenedItInsteadOfLaterSetUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
         WebViewDialog parent = dialogWithTrackedUrl(activity, "https://page1.example/page");
@@ -2435,6 +2480,11 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         navigateInactive(plugin, parent, "https://page2.example/page");
 
         show(plugin, popupId);
+        assertClearCookiesClearsOnly(plugin, "https://page1.example/page", "https://requested.example/page");
+        assertClearCookiesClearsOnly(plugin, "https://page1.example/page", "https://page2.example/page");
+
+        // A popup opened by the new page inherits that one.
+        openPopup(plugin, parent);
         assertClearCookiesClearsOnly(plugin, "https://page2.example/page", "https://requested.example/page");
     }
 
@@ -2582,6 +2632,179 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         String popupId = openPopup(plugin, parent);
         assertEquals(popupId, activeWebViewId(plugin));
         assertClearCookiesClearsOnly(plugin, "https://reported.example/page", "https://initial.example/page");
+    }
+
+    private static final String PARENT_URL = "https://parent.example/page";
+    private static final String NEXT_URL = "https://next.example/page";
+
+    private static TestPlugin pluginWithParent() throws Exception {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        WebViewDialog parent = dialogWithTrackedUrl(activity, PARENT_URL);
+        register(plugin, "parent", parent, true);
+        connectCallbacks(plugin, parent);
+        return plugin;
+    }
+
+    /** Reactivating the popup must resolve to the same target as before. */
+    private static void assertRejectsNowAndAfterReactivation(TestPlugin plugin, String popupId, String keptUrl) throws Exception {
+        assertEquals(popupId, activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+        assertClearCookiesRejectsAndKeeps(plugin, keptUrl);
+        show(plugin, "parent");
+        show(plugin, popupId);
+        assertEquals(popupId, activeWebViewId(plugin));
+        assertEquals("", currentUrl(plugin));
+        assertClearCookiesRejectsAndKeeps(plugin, keptUrl);
+    }
+
+    @Test
+    public void nestedBlankPopupsKeepUrlOfOpenerFromWhenTheyWereOpened() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        String popupId = openPopup(plugin, parent);
+        navigateInactive(plugin, parent, NEXT_URL);
+        // Opened after the navigation, but by a blank popup that still shares the previous page.
+        String nestedId = openPopup(plugin, plugin.getDialog(popupId));
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+
+        for (String id : new String[] { popupId, nestedId }) {
+            show(plugin, "parent");
+            assertEquals(NEXT_URL, currentUrl(plugin));
+            show(plugin, id);
+            assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        }
+        // The middle popup loading its own page does not move the nested one either.
+        WebView popupWebView = plugin.getDialog(popupId).getManagedWebView();
+        popupWebView.getWebViewClient().doUpdateVisitedHistory(popupWebView, "https://own.example/page", false);
+        show(plugin, "parent");
+        show(plugin, nestedId);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, "https://own.example/page");
+    }
+
+    @Test
+    public void rendererExitOfNavigatedOpenerKeepsInheritedUrlOfActiveBlankPopup() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        installWebViewClient(parent);
+        openPopup(plugin, parent);
+        WebView parentWebView = parent.getManagedWebView();
+        ((UrlTrackingWebView) parentWebView).trackedUrl = NEXT_URL;
+        Object shadow = Shadow.extract(parentWebView);
+        shadow.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadow, NEXT_URL);
+        parentWebView.getWebViewClient().doUpdateVisitedHistory(parentWebView, NEXT_URL, false);
+        assertEquals(NEXT_URL, parent.getLastCommittedUrl());
+
+        exitRenderer(parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void popupDoesNotInheritUncommittedSetUrlOfItsOpener() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        plugin.setUrl(setUrlCall("parent", NEXT_URL));
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals(NEXT_URL, currentUrl(plugin));
+
+        String popupId = openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        show(plugin, "parent");
+        show(plugin, popupId);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void popupOpenedByNavigatedOpenerInheritsItsLivePage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        navigateInactive(plugin, parent, NEXT_URL);
+        String popupId = openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        show(plugin, "parent");
+        show(plugin, popupId);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void popupThatReturnedToBlankKeepsItsOwnCommittedUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        String popupId = openPopup(plugin, plugin.getDialog("parent"));
+        WebView popupWebView = plugin.getDialog(popupId).getManagedWebView();
+        popupWebView.getWebViewClient().doUpdateVisitedHistory(popupWebView, "https://own.example/page", false);
+        assertEquals("about:blank", popupWebView.getUrl());
+
+        show(plugin, "parent");
+        show(plugin, popupId);
+        assertClearCookiesClearsOnly(plugin, "https://own.example/page", PARENT_URL);
+    }
+
+    @Test
+    public void closeIntermediateBlankOpenerClearsInheritedUrlOfActivePopup() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        String popupId = openPopup(plugin, plugin.getDialog("parent"));
+        String nestedId = openPopup(plugin, plugin.getDialog(popupId));
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+
+        close(plugin, popupId);
+        assertNull(plugin.getDialog(popupId));
+        assertRejectsNowAndAfterReactivation(plugin, nestedId, PARENT_URL);
+    }
+
+    @Test
+    public void closeDistantIntermediateBlankOpenerClearsInheritedUrlOfActivePopup() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        String firstId = openPopup(plugin, plugin.getDialog("parent"));
+        String secondId = openPopup(plugin, plugin.getDialog(firstId));
+        String thirdId = openPopup(plugin, plugin.getDialog(secondId));
+        // Requested in an opener, so it is not a target of its own once the chain is broken.
+        plugin.setUrl(setUrlCall(secondId, NEXT_URL));
+        ShadowLooper.shadowMainLooper().idle();
+
+        close(plugin, firstId);
+        assertClearCookiesRejectsAndKeeps(plugin, NEXT_URL);
+        assertRejectsNowAndAfterReactivation(plugin, thirdId, PARENT_URL);
+    }
+
+    @Test
+    public void closeActiveIntermediateBlankOpenerClearsInheritedUrlOfItsPopup() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        String popupId = openPopup(plugin, plugin.getDialog("parent"));
+        String nestedId = openPopup(plugin, plugin.getDialog(popupId));
+        show(plugin, popupId);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+
+        close(plugin, popupId);
+        assertRejectsNowAndAfterReactivation(plugin, nestedId, PARENT_URL);
+    }
+
+    @Test
+    public void closeIntermediateBlankOpenerKeepsUnrelatedUrls() throws Exception {
+        String unrelatedUrl = "https://unrelated.example/page";
+        // Custom Tab, pending openWebView(), and setUrl() of a WebView outside the opener chain.
+        for (String source : new String[] { null, "pending", "X" }) {
+            TestPlugin plugin = pluginWithParent();
+            register(plugin, "X", dialogWithTrackedUrl(plugin.host, "https://x.example/page"), false);
+            String popupId = openPopup(plugin, plugin.getDialog("parent"));
+            String nestedId = openPopup(plugin, plugin.getDialog(popupId));
+            publishCurrentUrl(plugin, unrelatedUrl, source);
+
+            close(plugin, popupId);
+            assertEquals(nestedId, activeWebViewId(plugin));
+            assertClearCookiesClearsOnly(plugin, unrelatedUrl, PARENT_URL);
+        }
+    }
+
+    @Test
+    public void closeUnrelatedWebViewKeepsInheritedUrlOfNestedPopup() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        String siblingId = openPopup(plugin, parent);
+        String popupId = openPopup(plugin, parent);
+        openPopup(plugin, plugin.getDialog(popupId));
+
+        close(plugin, siblingId);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
     }
 
     @Test

@@ -834,6 +834,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return before.isEmpty() || !before.equals(usable);
     }
 
+    /** Whether a URL was requested through setUrl() and has not committed yet. The options already hold that URL. */
+    boolean hasPendingRequestedNavigation() {
+        return hasPendingRequestedNavigation;
+    }
+
     String getConfirmedFallbackUrl() {
         String committed = lastCommittedUrl;
         return !committed.isEmpty() ? committed : urlBeforePendingRequest;
