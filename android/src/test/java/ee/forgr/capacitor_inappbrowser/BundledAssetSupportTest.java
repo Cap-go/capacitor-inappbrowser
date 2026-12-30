@@ -157,6 +157,62 @@ public class BundledAssetSupportTest {
     }
 
     @Test
+    public void canonicalHistoryUrlSerializesIpAddressesAndPathsLikeWebView() {
+        String[][] forms = {
+            { "https://[2001:0db8:0:0:0:0:0:1]/", "https://[2001:db8::1]/" },
+            { "https://[2001:DB8:0:0:1:0:0:1]:443/", "https://[2001:db8::1:0:0:1]/" },
+            { "https://[1:0:2:3:4:5:6:7]/", "https://[1:0:2:3:4:5:6:7]/" },
+            { "https://[1::2:3:4:5:6:7]/", "https://[1:0:2:3:4:5:6:7]/" },
+            { "https://[0:0:0:0:0:0:0:0]:8443/", "https://[::]:8443/" },
+            { "https://[1:0:0:0:0:0:0:0]/", "https://[1::]/" },
+            { "https://[::ffff:127.0.0.1]/", "https://[::ffff:7f00:1]/" },
+            { "https://127.1/", "https://127.0.0.1/" },
+            { "https://0x7f.0.0.01:8443/", "https://127.0.0.1:8443/" },
+            { "https://2130706433/", "https://127.0.0.1/" },
+            { "https://192.168.257/", "https://192.168.1.1/" },
+            { "https://127.0.0.1./", "https://127.0.0.1/" },
+            { "https://next.example/../../page", "https://next.example/page" },
+            { "https://next.example/a/%2E%2e/%2e/page", "https://next.example/page" },
+            { "https://next.example/a/b/..", "https://next.example/a/" },
+            { "https://next.example/a/.", "https://next.example/a/" },
+            { "https://next.example/..", "https://next.example/" },
+            { "https://next.example/a//../page", "https://next.example/a/page" },
+            { "https:/next.example/page", "https://next.example/page" },
+            { "https:////next.example/page", "https://next.example/page" }
+        };
+        for (String[] form : forms) {
+            assertEquals(form[1], BundledAssetSupport.canonicalHistoryUrl(form[0]));
+            assertEquals(form[1], BundledAssetSupport.canonicalHistoryUrl(form[1]));
+        }
+    }
+
+    @Test
+    public void canonicalHistoryUrlKeepsInvalidIpAddressesAndDifferentPathsApart() {
+        String[] unchanged = {
+            "https://1.2.3.4.5/",
+            "https://256.1.1.1/",
+            "https://1..2/",
+            "https://4294967296/",
+            "https://08.1/",
+            "https://127.1.example/",
+            "https://[1::2::3]/",
+            "https://[1:2:3]/",
+            "https://[::12345]/",
+            "https://[1:2:3:4:5:6:7:8:9]/",
+            "https://[1:2:3:4:5:6:7:8::]/",
+            "https://[::1.2.3]/",
+            "https://[::1:]/",
+            "https://[:1::]/",
+            "myapp://127.1/"
+        };
+        for (String url : unchanged) {
+            assertEquals(url, BundledAssetSupport.canonicalHistoryUrl(url));
+        }
+        assertFalse(BundledAssetSupport.historyUrlsEquivalent("https://next.example/a//b", "https://next.example/a/b"));
+        assertFalse(BundledAssetSupport.historyUrlsEquivalent("https://next.example/a%2Fb", "https://next.example/a/b"));
+    }
+
+    @Test
     public void canonicalHistoryUrlKeepsDifferentUrlsApart() {
         String[][] urls = {
             { "https://next.example/page?q=\u00e9", "https://next.example/page?q=e" },

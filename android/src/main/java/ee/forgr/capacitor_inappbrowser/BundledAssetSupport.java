@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -30,6 +31,9 @@ final class BundledAssetSupport {
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
     private static final Pattern AUTHORITY = Pattern.compile("(?:.*@)?(.*?)(?::(\\d*))?", Pattern.DOTALL);
+    private static final Pattern IPV6_PIECE = Pattern.compile("[0-9a-f]{1,4}");
+    private static final Pattern IPV4_IN_IPV6 = Pattern.compile("(?:(?:0|[1-9]\\d{0,2})\\.){3}(?:0|[1-9]\\d{0,2})");
+    private static final Pattern PERCENT_ESCAPE = Pattern.compile("%([0-9A-Fa-f]{2})");
     private static final Pattern WEB_SCHEME = Pattern.compile("https?:.*", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     static final class LocalConfig {
@@ -487,12 +491,12 @@ final class BundledAssetSupport {
             return trimmed;
         }
         try {
-            StringBuilder builder = new StringBuilder(scheme).append("://").append(asciiHost(authority.group(1)));
+            StringBuilder builder = new StringBuilder(scheme).append("://").append(serializedHost(scheme, authority.group(1)));
             String port = authority.group(2);
             if (port != null && !port.isEmpty() && Integer.parseInt(port) != defaultPort(scheme)) {
                 builder.append(':').append(Integer.parseInt(port));
             }
-            builder.append(normalizeHistoryPath(URI.create("https://canonical" + percentEncode(parts.group(3))).getPath()));
+            builder.append(normalizeHistoryPath(percentEncode(parts.group(3))));
             if (parts.group(4) != null) {
                 builder.append(percentEncode(parts.group(4)));
             }
@@ -505,16 +509,147 @@ final class BundledAssetSupport {
         }
     }
 
-    /** WebView reads a backslash before the query of an http(s) URL as a slash. */
+    /** WebView reads a backslash before the query of an http(s) URL as a slash, and any number of slashes after the scheme as two. */
     private static String slashesOfWebUrl(String url) {
         int end = 0;
         while (end < url.length() && url.charAt(end) != '?' && url.charAt(end) != '#') {
             end++;
         }
-        return url.substring(0, end).replace('\\', '/') + url.substring(end);
+        return url.substring(0, end).replace('\\', '/').replaceFirst(":/*", "://") + url.substring(end);
     }
 
-    /** Host the way WebView reports it: lower case, and an internationalized name in its ASCII (punycode) form. */
+    /** Host the way WebView reports it, with the one serialized form that every spelling of an IP address has. */
+    private static String serializedHost(String scheme, String host) {
+        String ascii = asciiHost(host);
+        String address = null;
+        if (ascii.startsWith("[") && ascii.endsWith("]")) {
+            address = serializedIpv6(ascii.substring(1, ascii.length() - 1));
+        } else if (defaultPort(scheme) >= 0) {
+            // Other schemes have no IPv4 hosts, only names.
+            address = serializedIpv4(ascii);
+        }
+        return address != null ? address : ascii;
+    }
+
+    /** Dotted decimal form of an IPv4 host with one to four decimal, octal or hexadecimal parts, or null if it is not one. */
+    private static String serializedIpv4(String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length > 4) {
+            return null;
+        }
+        long address = 0;
+        for (int index = 0; index < parts.length; index++) {
+            long value = ipv4Part(parts[index]);
+            boolean last = index == parts.length - 1;
+            // The last part fills all remaining bytes.
+            int bytes = last ? 4 - index : 1;
+            if (value < 0 || value >= 1L << (8 * bytes)) {
+                return null;
+            }
+            address = (address << (8 * bytes)) | value;
+        }
+        return (address >> 24) + "." + ((address >> 16) & 0xFF) + "." + ((address >> 8) & 0xFF) + "." + (address & 0xFF);
+    }
+
+    /** Value of a part of an IPv4 host, or -1 if it is not a number. */
+    private static long ipv4Part(String part) {
+        int radix = 10;
+        String digits = part;
+        if (part.startsWith("0x")) {
+            radix = 16;
+            digits = part.substring(2);
+        } else if (part.length() > 1 && part.startsWith("0")) {
+            radix = 8;
+            digits = part.substring(1);
+        }
+        if (digits.isEmpty()) {
+            return radix == 16 ? 0 : -1;
+        }
+        long value = 0;
+        for (int index = 0; index < digits.length(); index++) {
+            int digit = Character.digit(digits.charAt(index), radix);
+            if (digit < 0) {
+                return -1;
+            }
+            // Stays above every valid address without overflowing.
+            value = Math.min(value * radix + digit, 1L << 32);
+        }
+        return value;
+    }
+
+    /** Bracketed IPv6 address with its longest run of zeros compressed, or null if it is not one. */
+    private static String serializedIpv6(String address) {
+        int gap = address.indexOf("::");
+        List<Integer> head = ipv6Pieces(gap < 0 ? address : address.substring(0, gap), gap < 0);
+        List<Integer> tail = gap < 0 ? new ArrayList<>() : ipv6Pieces(address.substring(gap + 2), true);
+        if (head == null || tail == null) {
+            return null;
+        }
+        int missing = 8 - head.size() - tail.size();
+        if (gap < 0 ? missing != 0 : missing < 1) {
+            return null;
+        }
+        List<Integer> pieces = new ArrayList<>(head);
+        pieces.addAll(Collections.nCopies(missing, 0));
+        pieces.addAll(tail);
+
+        int longestStart = -1;
+        int longestLength = 1;
+        for (int start = 0; start < 8; start++) {
+            int end = start;
+            while (end < 8 && pieces.get(end) == 0) {
+                end++;
+            }
+            if (end - start > longestLength) {
+                longestStart = start;
+                longestLength = end - start;
+            }
+        }
+        StringBuilder builder = new StringBuilder("[");
+        for (int index = 0; index < 8; index++) {
+            if (index == longestStart) {
+                builder.append("::");
+                index += longestLength - 1;
+                continue;
+            }
+            if (index > 0 && builder.charAt(builder.length() - 1) != ':') {
+                builder.append(':');
+            }
+            builder.append(Integer.toHexString(pieces.get(index)));
+        }
+        return builder.append(']').toString();
+    }
+
+    /** The 16-bit pieces of one side of an IPv6 address, which may end in an IPv4 address, or null if it is invalid. */
+    private static List<Integer> ipv6Pieces(String side, boolean endsAddress) {
+        List<Integer> pieces = new ArrayList<>();
+        if (side.isEmpty()) {
+            return pieces;
+        }
+        String[] parts = side.split(":", -1);
+        for (int index = 0; index < parts.length; index++) {
+            String part = parts[index];
+            if (endsAddress && index == parts.length - 1 && IPV4_IN_IPV6.matcher(part).matches()) {
+                int[] bytes = new int[4];
+                String[] decimals = part.split("\\.");
+                for (int position = 0; position < 4; position++) {
+                    bytes[position] = Integer.parseInt(decimals[position]);
+                    if (bytes[position] > 255) {
+                        return null;
+                    }
+                }
+                pieces.add((bytes[0] << 8) | bytes[1]);
+                pieces.add((bytes[2] << 8) | bytes[3]);
+            } else if (IPV6_PIECE.matcher(part).matches()) {
+                pieces.add(Integer.parseInt(part, 16));
+            } else {
+                return null;
+            }
+        }
+        return pieces;
+    }
+
+    /** Host in lower case, and an internationalized name in its ASCII (punycode) form. */
     private static String asciiHost(String host) {
         String decoded = host;
         if (host.indexOf('%') >= 0) {
@@ -561,16 +696,45 @@ final class BundledAssetSupport {
         return "http".equalsIgnoreCase(scheme) ? 80 : -1;
     }
 
-    private static String normalizeHistoryPath(String path) {
-        if (path == null || path.isEmpty()) {
+    /**
+     * Resolves dot segments of an encoded path the way WebView does: also escaped ones, never above the root, and without
+     * dropping empty segments.
+     */
+    private static String normalizeHistoryPath(String encodedPath) {
+        if (encodedPath.isEmpty()) {
             return "/";
         }
 
-        try {
-            return new URI("https", "canonical", path, null).normalize().getPath();
-        } catch (URISyntaxException error) {
-            return path;
+        String[] segments = decodeUnreserved(encodedPath).substring(1).split("/", -1);
+        List<String> resolved = new ArrayList<>();
+        for (int index = 0; index < segments.length; index++) {
+            String segment = segments[index];
+            boolean parent = "..".equals(segment);
+            if (!parent && !".".equals(segment)) {
+                resolved.add(segment);
+                continue;
+            }
+            if (parent && !resolved.isEmpty()) {
+                resolved.remove(resolved.size() - 1);
+            }
+            if (index == segments.length - 1) {
+                // The path still ends in a slash.
+                resolved.add("");
+            }
         }
+        return "/" + String.join("/", resolved);
+    }
+
+    /** Decodes escapes of unreserved characters, which some WebView versions do as well, and writes the others in upper case. */
+    private static String decodeUnreserved(String encodedPath) {
+        Matcher escapes = PERCENT_ESCAPE.matcher(encodedPath);
+        StringBuffer builder = new StringBuffer();
+        while (escapes.find()) {
+            char character = (char) Integer.parseInt(escapes.group(1), 16);
+            boolean unreserved = character < 0x80 && (Character.isLetterOrDigit(character) || "-._~".indexOf(character) >= 0);
+            escapes.appendReplacement(builder, unreserved ? String.valueOf(character) : escapes.group().toUpperCase(Locale.ROOT));
+        }
+        return escapes.appendTail(builder).toString();
     }
 
     private static boolean isIpv4LoopbackHost(String host) {
