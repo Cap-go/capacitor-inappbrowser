@@ -675,8 +675,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         String url = usableUrl(webViewDialog.getUrl());
         boolean uncommitted = webViewDialog.isUncommittedLiveUrl(url);
         // An uncommitted URL is a target only while it is requested, not once about:blank replaced the request, and not for an
-        // ordinary navigation, whose page may still never replace the current one.
-        if (url.isEmpty() || (!webViewDialog.hasPendingRequestedNavigation() && (uncommitted || activeSharesInheritedPage()))) {
+        // ordinary navigation, whose page may still never replace the current one. That includes the first page of a popup,
+        // even if the WebView that it inherited its URL from was closed.
+        if (url.isEmpty() || (!webViewDialog.hasPendingRequestedNavigation() && (uncommitted || activeIsPopupWithoutPage()))) {
             return false;
         }
         if (webViewDialog.isSupersededLiveUrl(url)) {
@@ -745,10 +746,13 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         );
     }
 
+    private boolean activeIsPopupWithoutPage() {
+        return webViewDialog.isFirstLoadUncommitted() && inheritedUrl(webViewDialog) != null;
+    }
+
     /** Whether the active WebView is a popup without a page of its own yet, so it shares the one it inherited. */
     private boolean activeSharesInheritedPage() {
-        Options.InheritedUrl inherited = inheritedUrl(webViewDialog);
-        return webViewDialog.isFirstLoadUncommitted() && inherited != null && isInheritedUrlUsable(inherited);
+        return activeIsPopupWithoutPage() && isInheritedUrlUsable(inheritedUrl(webViewDialog));
     }
 
     /** Whether the active WebView shows a page, returned to about:blank after one, shares one or was asked to load one. */

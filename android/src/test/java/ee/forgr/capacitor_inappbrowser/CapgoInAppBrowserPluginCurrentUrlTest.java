@@ -4862,6 +4862,166 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
     }
 
+    /** The active popup of the parent reports its first URL and its start, but no commit. */
+    private static WebViewDialog popupWithStartedFirstPage(TestPlugin plugin) throws Exception {
+        WebViewDialog popup = plugin.getDialog(openPopup(plugin, plugin.getDialog("parent")));
+        popup.getOptions().setTitle("Popup");
+        WebView view = popup.getManagedWebView();
+        reportLiveUrl(view, NEXT_URL);
+        view.getWebViewClient().onPageStarted(view, NEXT_URL, null);
+        assertTrue(popup.isFirstLoadUncommitted());
+        return popup;
+    }
+
+    @Test
+    public void closeOpenerRejectsFirstPageOfPopupThatOnlyStarted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL), false);
+        WebViewDialog popup = popupWithStartedFirstPage(plugin);
+        close(plugin, "parent");
+        assertClearCookiesRejectsAndKeeps(plugin, NEXT_URL);
+        show(plugin, "other");
+        show(plugin, popup.getInstanceId());
+        assertClearCookiesRejectsAndKeeps(plugin, NEXT_URL);
+        close(plugin, "other");
+        assertClearCookiesRejectsAndKeeps(plugin, NEXT_URL);
+        commitPage(popup, NEXT_URL);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void closeOpenerKeepsFirstPageThatPopupCommitted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog popup = popupWithStartedFirstPage(plugin);
+        commitPage(popup, NEXT_URL);
+        close(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void setUrlOfPopupWithoutOpenerIsTargetBeforeItCommits() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog popup = popupWithStartedFirstPage(plugin);
+        close(plugin, "parent");
+        setUrlAndIdle(plugin, popup.getInstanceId(), NEWER_URL);
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void popupOfPopupWithoutOpenerInheritsNoUncommittedPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog popup = popupWithStartedFirstPage(plugin);
+        close(plugin, "parent");
+        openPopup(plugin, popup);
+        assertClearCookiesRejectsAndKeeps(plugin, NEXT_URL);
+    }
+
+    private static WebViewDialog parentWithCommittedPage(TestPlugin plugin) throws Exception {
+        WebViewDialog parent = plugin.getDialog("parent");
+        parent.getOptions().setTitle("Parent");
+        installWebViewClient(parent);
+        commitPage(parent, PARENT_URL);
+        return parent;
+    }
+
+    private static void reportStart(WebViewDialog dialog, String url) {
+        WebView view = dialog.getManagedWebView();
+        view.getWebViewClient().onPageStarted(view, url, null);
+    }
+
+    private static void reportHistory(WebViewDialog dialog, String url) {
+        WebView view = dialog.getManagedWebView();
+        view.getWebViewClient().doUpdateVisitedHistory(view, url, false);
+    }
+
+    /** getUrl() reports the later page, which must not become the page that a popup inherits. */
+    private static void assertPopupInheritsParentPageOnceLive(TestPlugin plugin, WebViewDialog parent, String liveUrl) throws Exception {
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = liveUrl;
+        assertEquals(PARENT_URL, parent.getLastCommittedUrl());
+        assertTrue(parent.isUncommittedLiveUrl(liveUrl));
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, liveUrl);
+    }
+
+    @Test
+    public void popupInheritsCommittedPageWhenStartedPageBecomesLiveLater() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        reportStart(parent, NEXT_URL);
+        assertPopupInheritsParentPageOnceLive(plugin, parent, NEXT_URL);
+    }
+
+    @Test
+    public void popupInheritsCommittedPageAfterLateHistoryBeforeStartedPageIsLive() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        reportStart(parent, NEXT_URL);
+        reportHistory(parent, PARENT_URL);
+        assertPopupInheritsParentPageOnceLive(plugin, parent, NEXT_URL);
+    }
+
+    @Test
+    public void popupInheritsCommittedPageWhenLiveUrlIsAheadOfItsStart() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        assertPopupInheritsParentPageOnceLive(plugin, parentWithCommittedPage(plugin), NEXT_URL);
+    }
+
+    @Test
+    public void popupInheritsCommittedPageWhenAnotherPageStartsOverTheLiveOne() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        startPage(parent, NEXT_URL);
+        reportStart(parent, NEWER_URL);
+        reportHistory(parent, PARENT_URL);
+        assertPopupInheritsParentPageOnceLive(plugin, parent, NEXT_URL);
+        // The later page may also become live without its own commit.
+        show(plugin, "parent");
+        assertPopupInheritsParentPageOnceLive(plugin, parent, NEWER_URL);
+    }
+
+    @Test
+    public void popupInheritsLaterPageOnceItCommittedAfterLateHistory() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        reportStart(parent, NEXT_URL);
+        reportHistory(parent, PARENT_URL);
+        commitPage(parent, NEXT_URL);
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void setUrlSupersedesStartedPageAfterLateHistory() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        reportStart(parent, NEXT_URL);
+        reportHistory(parent, PARENT_URL);
+        setUrlAndIdle(plugin, "parent", NEWER_URL);
+        // The late commit of the replaced page does not confirm the request.
+        commitPage(parent, NEXT_URL);
+        assertTrue(parent.hasPendingRequestedNavigation());
+        commitPage(parent, NEWER_URL);
+        assertFalse(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void htmlOfInitialProxyLoadCommitsAsItsBaseUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        parent.getOptions().setTitle("Parent");
+        installWebViewClient(parent);
+        Field base = WebViewDialog.class.getDeclaredField("bootstrapBaseUrl");
+        base.setAccessible(true);
+        base.set(parent, PARENT_URL);
+        reportLiveUrl(parent.getManagedWebView(), PARENT_URL);
+        reportStart(parent, PARENT_URL);
+        reportHistory(parent, "data:text/html;charset=utf-8;base64,");
+        assertEquals(PARENT_URL, parent.getLastCommittedUrl());
+        assertFalse(parent.isUncommittedLiveUrl(PARENT_URL));
+        assertPopupInheritsParentPageOnceLive(plugin, parent, NEXT_URL);
+    }
+
     /** Connects the dialog to the plugin the way openWebView() does through the options. */
     private static void connectCallbacks(TestPlugin plugin, WebViewDialog dialog) throws Exception {
         Method buildCallbacks = CapgoInAppBrowserPlugin.class.getDeclaredMethod("buildCallbacks", String.class);
