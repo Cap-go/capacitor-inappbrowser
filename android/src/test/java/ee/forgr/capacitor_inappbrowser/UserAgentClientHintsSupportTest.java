@@ -3,6 +3,9 @@ package ee.forgr.capacitor_inappbrowser;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
+import androidx.webkit.UserAgentMetadata;
+import androidx.webkit.UserAgentMetadata.BrandVersion;
+import java.util.Arrays;
 import org.junit.Test;
 
 public class UserAgentClientHintsSupportTest {
@@ -135,7 +138,7 @@ public class UserAgentClientHintsSupportTest {
     @Test
     public void prefersChromeTokenOverChromiumForEngineVersion() {
         String ua = "Mozilla/5.0 Chromium/131.0.6778.73 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
-        assertEquals("131.0.6778.73", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
+        assertEquals("143.0.0.0", UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(ua));
         assertEquals("143.0.0.0", UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(ua));
         assertEquals("143", UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(ua));
     }
@@ -170,5 +173,90 @@ public class UserAgentClientHintsSupportTest {
         assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent("MyApp/1.0 (Capacitor)"));
         assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(null));
         assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent(""));
+    }
+
+    private static BrandVersion brand(String name, String major, String full) {
+        return new BrandVersion.Builder().setBrand(name).setMajorVersion(major).setFullVersion(full).build();
+    }
+
+    private static UserAgentMetadata metadata() {
+        return new UserAgentMetadata.Builder()
+            .setBrandVersionList(
+                Arrays.asList(
+                    brand("Chromium", "121", "121.0.1"),
+                    brand("Not A Brand", "99", "99.0"),
+                    brand("Android WebView", "121", "121.0.1")
+                )
+            )
+            .setFullVersion("121.0.1")
+            .setModel("Example")
+            .setPlatform("Android")
+            .setPlatformVersion("14")
+            .setArchitecture("arm")
+            .setBitness(64)
+            .setWow64(true)
+            .setMobile(false)
+            .build();
+    }
+
+    @Test
+    public void alignsProductAndEngineIndependently() {
+        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(
+            metadata(),
+            "Chrome/131.0 EdgA/132.1",
+            "Default"
+        );
+        assertEquals(
+            Arrays.asList(brand("Chromium", "131", "131.0"), brand("Not A Brand", "99", "99.0"), brand("Microsoft Edge", "132", "132.1")),
+            result.getBrandVersionList()
+        );
+    }
+
+    @Test
+    public void dropsChromiumForOtherEngines() {
+        for (String ua : new String[] { "Firefox/133.0", "Version/17.0 Safari/604.1", "FxiOS/133.0", "EdgiOS/131.0", "Opera/12.0" }) {
+            UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), ua, "Default");
+            assertEquals(2, result.getBrandVersionList().size());
+            assertEquals("Not A Brand", result.getBrandVersionList().get(0).getBrand());
+            assertEquals(UserAgentClientHintsSupport.clientHintBrandForUserAgent(ua), result.getBrandVersionList().get(1).getBrand());
+        }
+    }
+
+    @Test
+    public void ignoresEmbeddedTokensAndUsesChromeForBothVersions() {
+        assertNull(UserAgentClientHintsSupport.clientHintBrandForUserAgent("MyAppChrome/1.0"));
+        assertEquals(false, UserAgentClientHintsSupport.shouldAlignChromiumEngineVersions("MyAppChrome/1.0"));
+        String ua = "MyAppChrome/1.0 MyFirefox/2 Chromium/130.0\tChrome/143.0";
+        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), ua, "Default");
+        assertEquals(brand("Chromium", "143", "143.0"), result.getBrandVersionList().get(0));
+        assertEquals(brand("Google Chrome", "143", "143.0"), result.getBrandVersionList().get(2));
+    }
+
+    @Test
+    public void replacementClearsDeviceDetailsButKeepsLowEntropyHints() {
+        for (String original : new String[] { "Default", null, "" }) {
+            UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata(), "Chrome/132.1", original);
+            assertEquals("", result.getModel());
+            assertEquals("", result.getPlatformVersion());
+            assertEquals("", result.getArchitecture());
+            assertEquals(UserAgentMetadata.BITNESS_DEFAULT, result.getBitness());
+            assertEquals(false, result.isWow64());
+            assertEquals(true, result.getFormFactors().isEmpty());
+            assertNull(result.getFullVersion());
+            assertEquals("Android", result.getPlatform());
+            assertEquals(false, result.isMobile());
+        }
+    }
+
+    @Test
+    public void extendingDefaultPreservesDeviceDetails() {
+        UserAgentMetadata current = metadata();
+        UserAgentMetadata result = UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(
+            current,
+            "App/1 Chrome/121.0.1 More/2",
+            "Chrome/121.0.1"
+        );
+        assertEquals(new UserAgentMetadata.Builder(current).setBrandVersionList(result.getBrandVersionList()).build(), result);
+        assertEquals("Google Chrome", result.getBrandVersionList().get(2).getBrand());
     }
 }

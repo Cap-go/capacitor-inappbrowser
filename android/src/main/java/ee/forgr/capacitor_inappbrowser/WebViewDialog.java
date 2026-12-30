@@ -384,6 +384,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private SwipeRefreshLayout swipeRefreshLayout;
     private boolean reloadFromGestureInProgress = false;
     private WebView _webView;
+    private String defaultUserAgent;
     private FullscreenWindowState nativeFullscreenWindow;
     private FullscreenWindowState mediaFullscreenWindow;
     private MaterialButton fullscreenExitButton;
@@ -3098,6 +3099,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
 
         this._webView = findViewById(R.id.browser_view);
+        // Later setUrl calls reapply the override, so capture the original only once.
+        defaultUserAgent = _webView.getSettings().getUserAgentString();
 
         this.swipeRefreshLayout = findViewById(R.id.content_browser_layout);
         if (this.swipeRefreshLayout != null) {
@@ -5694,39 +5697,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         WebSettings settings = _webView.getSettings();
         try {
             UserAgentMetadata metadata = WebSettingsCompat.getUserAgentMetadata(settings);
-            String clientHintMajorVersion = UserAgentClientHintsSupport.clientHintBrandMajorVersionForUserAgent(userAgent);
-            String clientHintFullVersion = UserAgentClientHintsSupport.clientHintBrandFullVersionForUserAgent(userAgent);
-            String chromiumMajorVersion = UserAgentClientHintsSupport.chromiumEngineMajorVersionFromUserAgent(userAgent);
-            String chromiumFullVersion = UserAgentClientHintsSupport.chromiumEngineFullVersionFromUserAgent(userAgent);
-            List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
-            for (UserAgentMetadata.BrandVersion brand : metadata.getBrandVersionList()) {
-                if (UserAgentClientHintsSupport.isClientHintBrandVersionTarget(brand.getBrand(), userAgent, clientHintBrand)) {
-                    UserAgentMetadata.BrandVersion.Builder brandBuilder = new UserAgentMetadata.BrandVersion.Builder(brand);
-                    if ("Android WebView".equals(brand.getBrand())) {
-                        brandBuilder.setBrand(clientHintBrand);
-                        if (clientHintMajorVersion != null) {
-                            brandBuilder.setMajorVersion(clientHintMajorVersion);
-                        }
-                        if (clientHintFullVersion != null) {
-                            brandBuilder.setFullVersion(clientHintFullVersion);
-                        }
-                    } else if ("Chromium".equals(brand.getBrand())) {
-                        if (chromiumMajorVersion != null) {
-                            brandBuilder.setMajorVersion(chromiumMajorVersion);
-                        }
-                        if (chromiumFullVersion != null) {
-                            brandBuilder.setFullVersion(chromiumFullVersion);
-                        }
-                    }
-                    brand = brandBuilder.build();
-                }
-                brands.add(brand);
-            }
-            UserAgentMetadata.Builder metadataBuilder = new UserAgentMetadata.Builder(metadata).setBrandVersionList(brands);
-            if (clientHintFullVersion != null) {
-                metadataBuilder.setFullVersion(clientHintFullVersion);
-            }
-            WebSettingsCompat.setUserAgentMetadata(settings, metadataBuilder.build());
+            WebSettingsCompat.setUserAgentMetadata(
+                settings,
+                UserAgentClientHintsSupport.buildAlignedUserAgentMetadata(metadata, userAgent, defaultUserAgent)
+            );
         } catch (Exception e) {
             Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
         }

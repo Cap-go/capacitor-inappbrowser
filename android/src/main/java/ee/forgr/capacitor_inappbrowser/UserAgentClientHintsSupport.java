@@ -1,5 +1,9 @@
 package ee.forgr.capacitor_inappbrowser;
 
+import androidx.webkit.UserAgentMetadata;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Maps a custom User-Agent string to the browser brand name used in Sec-CH-UA metadata.
  * Returns null when the UA does not match a known browser, so client hints are left unchanged.
@@ -7,6 +11,53 @@ package ee.forgr.capacitor_inappbrowser;
 final class UserAgentClientHintsSupport {
 
     private UserAgentClientHintsSupport() {}
+
+    static UserAgentMetadata buildAlignedUserAgentMetadata(UserAgentMetadata current, String userAgent, String defaultUserAgent) {
+        String product = clientHintBrandForUserAgent(userAgent);
+        if (product == null) {
+            return current;
+        }
+
+        boolean chromium = shouldAlignChromiumEngineVersions(userAgent);
+        List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
+        for (UserAgentMetadata.BrandVersion brand : current.getBrandVersionList()) {
+            if ("Chromium".equals(brand.getBrand()) && !chromium) {
+                continue;
+            }
+            if (isClientHintBrandVersionTarget(brand.getBrand(), userAgent, product)) {
+                boolean engine = "Chromium".equals(brand.getBrand());
+                String version = engine
+                    ? chromiumEngineFullVersionFromUserAgent(userAgent)
+                    : clientHintBrandFullVersionForUserAgent(userAgent);
+                UserAgentMetadata.BrandVersion.Builder builder = new UserAgentMetadata.BrandVersion.Builder(brand);
+                if (!engine) {
+                    builder.setBrand(product);
+                }
+                if (version != null) {
+                    builder.setMajorVersion(majorVersionFromFull(version)).setFullVersion(version);
+                }
+                brand = builder.build();
+            }
+            brands.add(brand);
+        }
+
+        // Match Chromium's low-entropy-only rule for a replacement UA. A fresh builder
+        // leaves form factors empty even on WebViews without the form-factor setter.
+        if (defaultUserAgent != null && !defaultUserAgent.isEmpty() && userAgent.contains(defaultUserAgent)) {
+            return new UserAgentMetadata.Builder(current).setBrandVersionList(brands).build();
+        }
+        return new UserAgentMetadata.Builder()
+            .setBrandVersionList(brands)
+            .setPlatform(current.getPlatform())
+            .setMobile(current.isMobile())
+            .setModel("")
+            .setPlatformVersion("")
+            .setArchitecture("")
+            .setBitness(UserAgentMetadata.BITNESS_DEFAULT)
+            .setWow64(false)
+            .setFullVersion(null)
+            .build();
+    }
 
     static boolean retainsAndroidWebViewClientHints(String userAgent) {
         return userAgent != null && userAgent.contains("; wv)");
@@ -16,7 +67,7 @@ final class UserAgentClientHintsSupport {
         if (userAgent == null || retainsAndroidWebViewClientHints(userAgent)) {
             return false;
         }
-        return userAgent.contains("Chrome/") || userAgent.contains("Chromium/") || userAgent.contains("CriOS/");
+        return hasToken(userAgent, "Chrome/") || hasToken(userAgent, "Chromium/") || hasToken(userAgent, "CriOS/");
     }
 
     static boolean isClientHintBrandVersionTarget(String metadataBrand, String userAgent, String clientHintBrand) {
@@ -36,34 +87,34 @@ final class UserAgentClientHintsSupport {
         if (retainsAndroidWebViewClientHints(userAgent)) {
             return null;
         }
-        if (userAgent.contains("EdgA/") || userAgent.contains("Edg/")) {
+        if (hasToken(userAgent, "EdgA/") || hasToken(userAgent, "Edg/")) {
             return "Microsoft Edge";
         }
-        if (userAgent.contains("EdgiOS/")) {
+        if (hasToken(userAgent, "EdgiOS/")) {
             return "Microsoft Edge";
         }
-        if (userAgent.contains("FxiOS/")) {
+        if (hasToken(userAgent, "FxiOS/")) {
             return "Firefox";
         }
-        if (userAgent.contains("Firefox/")) {
+        if (hasToken(userAgent, "Firefox/")) {
             return "Firefox";
         }
-        if (userAgent.contains("SamsungBrowser/")) {
+        if (hasToken(userAgent, "SamsungBrowser/")) {
             return "Samsung Internet";
         }
-        if (userAgent.contains("OPR/") || userAgent.contains("Opera/")) {
+        if (hasToken(userAgent, "OPR/") || hasToken(userAgent, "Opera/")) {
             return "Opera";
         }
-        if (userAgent.contains("CriOS/")) {
+        if (hasToken(userAgent, "CriOS/")) {
             return "Google Chrome";
         }
-        if (userAgent.contains("Chromium/")) {
+        if (hasToken(userAgent, "Chromium/")) {
             return "Google Chrome";
         }
-        if (userAgent.contains("Chrome/")) {
+        if (hasToken(userAgent, "Chrome/")) {
             return "Google Chrome";
         }
-        if (userAgent.contains("Safari/")) {
+        if (hasToken(userAgent, "Safari/")) {
             return "Safari";
         }
         return null;
@@ -105,10 +156,7 @@ final class UserAgentClientHintsSupport {
             version = versionAfterToken(userAgent, "CriOS/");
         }
         if (version == null) {
-            version = versionAfterToken(userAgent, "Chromium/");
-        }
-        if (version == null) {
-            version = versionAfterToken(userAgent, "Chrome/");
+            version = chromiumEngineFullVersionFromUserAgent(userAgent);
         }
         if (version == null) {
             version = versionAfterToken(userAgent, "Version/");
@@ -155,8 +203,20 @@ final class UserAgentClientHintsSupport {
         return fullVersion;
     }
 
-    private static String versionAfterToken(String userAgent, String token) {
+    private static boolean hasToken(String userAgent, String token) {
+        return tokenIndex(userAgent, token) >= 0;
+    }
+
+    private static int tokenIndex(String userAgent, String token) {
         int index = userAgent.indexOf(token);
+        while (index > 0 && !Character.isWhitespace(userAgent.charAt(index - 1))) {
+            index = userAgent.indexOf(token, index + token.length());
+        }
+        return index;
+    }
+
+    private static String versionAfterToken(String userAgent, String token) {
+        int index = tokenIndex(userAgent, token);
         if (index < 0) {
             return null;
         }
