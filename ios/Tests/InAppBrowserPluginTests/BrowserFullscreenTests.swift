@@ -1,5 +1,4 @@
 import Capacitor
-import ObjectiveC
 import UIKit
 import WebKit
 import XCTest
@@ -41,6 +40,128 @@ final class BrowserFullscreenTests: XCTestCase {
     /// Must exceed navigation presentation confirmation timeout (10s) used by deferred immediate opens.
     private static let pluginCallTimeout: TimeInterval = 12
 
+    private static var canHostUIWindow: Bool {
+        #if targetEnvironment(macCatalyst)
+        return UIApplication.perform(#selector(getter: UIApplication.shared)) != nil
+        #else
+        return true
+        #endif
+    }
+
+    @MainActor
+    private final class TestPresentationHost {
+        private let root: UIViewController
+        private let useWindow: Bool
+        private var window: UIWindow?
+        private var presentedStack: [UINavigationController] = []
+
+        init(root: UIViewController, useWindow: Bool = BrowserFullscreenTests.canHostUIWindow) {
+            self.root = root
+            self.useWindow = useWindow
+            if useWindow {
+                let window = UIWindow(frame: UIScreen.main.bounds)
+                if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                    window.windowScene = scene
+                }
+                window.rootViewController = root
+                window.makeKeyAndVisible()
+                self.window = window
+            } else {
+                root.loadViewIfNeeded()
+            }
+        }
+
+        func makeEnvironment() -> BrowserPresentationEnvironment {
+            var environment = BrowserPresentationEnvironment()
+            environment.isPresented = { [weak self] navigation in
+                self?.presentedStack.contains { $0 === navigation } ?? false
+            }
+            environment.hasPresentedChild = { [weak self] controller in
+                guard let self else { return false }
+                if controller === self.root {
+                    return !self.presentedStack.isEmpty
+                }
+                if let index = self.presentedStack.firstIndex(where: { $0 === controller }) {
+                    return index < self.presentedStack.count - 1
+                }
+                return false
+            }
+            environment.isInWindow = { [weak self] controller in
+                guard let self, controller.isViewLoaded else { return false }
+                return self.presentedStack.contains { $0 === controller || $0 === controller.navigationController }
+            }
+            environment.present = { [weak self] navigation, _, animated, completion in
+                guard let self else {
+                    completion(false)
+                    return
+                }
+                if !self.presentedStack.contains(where: { $0 === navigation }) {
+                    self.presentedStack.append(navigation)
+                }
+                navigation.loadViewIfNeeded()
+                navigation.topViewController?.loadViewIfNeeded()
+                navigation.topViewController?.viewWillAppear(animated)
+                completion(true)
+            }
+            environment.dismiss = { [weak self] navigation, _, completion in
+                if let self, let index = self.presentedStack.firstIndex(where: { $0 === navigation }) {
+                    self.presentedStack.removeSubrange(index...)
+                }
+                completion?()
+            }
+            return environment
+        }
+
+        func attach(to plugin: CapgoInAppBrowserPlugin) {
+            if !useWindow {
+                plugin.presentationEnvironment = makeEnvironment()
+            }
+        }
+
+        func present(_ navigation: UINavigationController) async {
+            if useWindow {
+                await withCheckedContinuation { continuation in
+                    root.present(navigation, animated: false) { continuation.resume() }
+                }
+                return
+            }
+            let environment = makeEnvironment()
+            await withCheckedContinuation { continuation in
+                environment.present(navigation, root, false) { _ in
+                    continuation.resume()
+                }
+            }
+        }
+
+        func dismiss(_ navigation: UINavigationController) async {
+            if useWindow {
+                await withCheckedContinuation { continuation in
+                    root.dismiss(animated: false) { continuation.resume() }
+                }
+                return
+            }
+            let environment = makeEnvironment()
+            await withCheckedContinuation { continuation in
+                environment.dismiss(navigation, false) {
+                    continuation.resume()
+                }
+            }
+        }
+
+        func isPresented(_ navigation: UINavigationController) -> Bool {
+            if useWindow {
+                return navigation.presentingViewController != nil && !navigation.isBeingPresented
+            }
+            return presentedStack.contains { $0 === navigation }
+        }
+
+        func tearDown() {
+            window?.isHidden = true
+            window = nil
+            presentedStack.removeAll()
+        }
+    }
+
     private class BridgeHost: CAPBridgeViewController {
         var contentDirectory = FileManager.default.temporaryDirectory
 
@@ -60,7 +181,6 @@ final class BrowserFullscreenTests: XCTestCase {
     private struct PluginTestHarness {
         let plugin: CapgoInAppBrowserPlugin
         let host: BridgeHost
-        let window: UIWindow
         let teardown: () -> Void
     }
 
@@ -74,23 +194,18 @@ final class BrowserFullscreenTests: XCTestCase {
         try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         let host = makeHost()
         host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
-        }
-        window.rootViewController = host
-        window.makeKeyAndVisible()
+        let presentationHost = TestPresentationHost(root: host)
         let plugin = makePlugin()
+        presentationHost.attach(to: plugin)
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
         host.loadViewIfNeeded()
         host.view.layoutIfNeeded()
         return PluginTestHarness(
             plugin: plugin,
             host: host,
-            window: window,
             teardown: {
                 try? FileManager.default.removeItem(at: directory)
-                window.isHidden = true
+                presentationHost.tearDown()
             }
         )
     }
@@ -195,6 +310,8 @@ final class BrowserFullscreenTests: XCTestCase {
     /// hosted UIApplication with a key window (SwiftPM tests still run inside the simulator host).
     @MainActor
     private func requireInteractiveHostApplication(file: StaticString = #file, line: UInt = #line) -> Bool {
+        // Without an application, TestPresentationHost stands in for the window.
+        guard Self.canHostUIWindow else { return true }
         let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard windowScenes.contains(where: { scene in
             scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
@@ -286,10 +403,9 @@ final class BrowserFullscreenTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let host = BridgeHost()
         host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
+        let presentationHost = TestPresentationHost(root: host)
         let plugin = CapgoInAppBrowserPlugin()
+        presentationHost.attach(to: plugin)
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
 
         let firstResult = try await call(plugin.openWebView, options: [
@@ -308,12 +424,12 @@ final class BrowserFullscreenTests: XCTestCase {
         let secondNavigation = try XCTUnwrap(plugin.navigationWebViewController)
         XCTAssertTrue(plugin.presentView(webViewId: secondId, isAnimated: false))
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            secondNavigation.presentingViewController != nil && !secondNavigation.isBeingPresented
+            presentationHost.isPresented(secondNavigation)
         }, object: nil)], timeout: 5)
 
         XCTAssertTrue(plugin.presentView(webViewId: firstId, isAnimated: false))
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            firstNavigation.presentingViewController != nil && !firstNavigation.isBeingPresented
+            presentationHost.isPresented(firstNavigation)
         }, object: nil)], timeout: 5)
         XCTAssertTrue(plugin.webViewController === first)
         let state = try await call(plugin.getFullscreen)
@@ -327,7 +443,7 @@ final class BrowserFullscreenTests: XCTestCase {
 
         _ = try await call(plugin.close, options: ["id": firstId])
         _ = try await call(plugin.close, options: ["id": secondId])
-        window.isHidden = true
+        presentationHost.tearDown()
     }
 
     @MainActor
@@ -456,13 +572,8 @@ final class BrowserFullscreenTests: XCTestCase {
         navigation.loadViewIfNeeded()
         controller.loadViewIfNeeded()
         controller.pendingStartupFullscreen = true
-        let getter = try XCTUnwrap(class_getInstanceMethod(UIApplication.self, #selector(getter: UIApplication.applicationState)))
-        let inactive: @convention(block) (UIApplication) -> Int = { _ in UIApplication.State.inactive.rawValue }
-        let implementation = imp_implementationWithBlock(inactive)
-        let original = method_setImplementation(getter, implementation)
+        controller.browserFullscreen.isApplicationActive = { false }
         defer {
-            method_setImplementation(getter, original)
-            imp_removeBlock(implementation)
             controller.cleanupWebView()
         }
 
@@ -478,14 +589,10 @@ final class BrowserFullscreenTests: XCTestCase {
         guard requireInteractiveHostApplication() else { return }
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
-        let presenter = UIViewController()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = presenter
-        window.makeKeyAndVisible()
-        await withCheckedContinuation { continuation in
-            presenter.present(navigation, animated: false) { continuation.resume() }
-        }
+        let presentationHost = TestPresentationHost(root: UIViewController())
+        await presentationHost.present(navigation)
         let plugin = CapgoInAppBrowserPlugin()
+        presentationHost.attach(to: plugin)
         plugin.webViewController = controller
         plugin.navigationWebViewController = navigation
         // Model a startup request that was still pending when presentation finished inactive.
@@ -497,10 +604,8 @@ final class BrowserFullscreenTests: XCTestCase {
         controller.setBrowserFullscreen(false)
         plugin.appDidBecomeActive(notification)
         XCTAssertFalse(controller.isBrowserFullscreen)
-        await withCheckedContinuation { continuation in
-            presenter.dismiss(animated: false) { continuation.resume() }
-        }
-        window.isHidden = true
+        await presentationHost.dismiss(navigation)
+        presentationHost.tearDown()
         controller.cleanupWebView()
     }
 
@@ -509,7 +614,9 @@ final class BrowserFullscreenTests: XCTestCase {
         guard requireInteractiveHostApplication() else { return }
         let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
         let navigation = BrowserNavigationController(rootViewController: controller)
+        let presentationHost = TestPresentationHost(root: UIViewController())
         let plugin = CapgoInAppBrowserPlugin()
+        presentationHost.attach(to: plugin)
         plugin.webViewController = controller
         plugin.navigationWebViewController = navigation
         controller.pendingStartupFullscreen = true
@@ -518,19 +625,11 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertFalse(controller.isBrowserFullscreen)
         XCTAssertNil(controller.viewIfLoaded?.window)
 
-        let presenter = UIViewController()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = presenter
-        window.makeKeyAndVisible()
-        await withCheckedContinuation { continuation in
-            presenter.present(navigation, animated: false) { continuation.resume() }
-        }
+        await presentationHost.present(navigation)
         XCTAssertTrue(controller.isBrowserFullscreen)
         XCTAssertFalse(controller.pendingStartupFullscreen)
-        await withCheckedContinuation { continuation in
-            presenter.dismiss(animated: false) { continuation.resume() }
-        }
-        window.isHidden = true
+        await presentationHost.dismiss(navigation)
+        presentationHost.tearDown()
         controller.cleanupWebView()
     }
 
@@ -1291,5 +1390,90 @@ final class BrowserFullscreenTests: XCTestCase {
         XCTAssertEqual(plugin.webViewController?.instanceId, webViewId)
         XCTAssertFalse(try XCTUnwrap(plugin.webViewController).opensHidden)
         _ = try await call(plugin.close, options: ["id": webViewId])
+    }
+
+    @MainActor
+    func testPresentationEnvironmentVisibleFrontmostChecksAllGuards() throws {
+        let controller = WKWebViewController(source: .remote(URL(string: "https://example.com")!))
+        let navigation = BrowserNavigationController(rootViewController: controller)
+        navigation.loadViewIfNeeded()
+        controller.loadViewIfNeeded()
+        let webView = try XCTUnwrap(controller.capableWebView)
+        defer { controller.cleanupWebView() }
+
+        var isPresented = true
+        var navHasChild = false
+        var controllerHasChild = false
+        var isInWindow = true
+        let environment = BrowserPresentationEnvironment(
+            isPresented: { _ in isPresented },
+            hasPresentedChild: { $0 === navigation ? navHasChild : controllerHasChild },
+            isInWindow: { _ in isInWindow }
+        )
+
+        XCTAssertTrue(environment.isVisibleFrontmost(controller: controller, navigation: navigation))
+
+        isPresented = false
+        XCTAssertFalse(environment.isVisibleFrontmost(controller: controller, navigation: navigation))
+        isPresented = true
+
+        navHasChild = true
+        XCTAssertFalse(environment.isVisibleFrontmost(controller: controller, navigation: navigation))
+        navHasChild = false
+
+        controllerHasChild = true
+        XCTAssertFalse(environment.isVisibleFrontmost(controller: controller, navigation: navigation))
+        controllerHasChild = false
+
+        isInWindow = false
+        XCTAssertFalse(environment.isVisibleFrontmost(controller: controller, navigation: navigation))
+        isInWindow = true
+
+        webView.removeFromSuperview()
+        XCTAssertFalse(environment.isVisibleFrontmost(controller: controller, navigation: navigation))
+        controller.view.addSubview(webView)
+        XCTAssertTrue(environment.isVisibleFrontmost(controller: controller, navigation: navigation))
+    }
+
+    @MainActor
+    func testSetFullscreenRejectsInactiveAppAndEntersWhenActiveAndFrontmost() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<html></html>".write(to: directory.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let host = BridgeHost()
+        host.contentDirectory = directory
+        let presentationHost = TestPresentationHost(root: host, useWindow: false)
+        let plugin = CapgoInAppBrowserPlugin()
+        presentationHost.attach(to: plugin)
+        try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
+
+        let result = try await call(plugin.openWebView, options: [
+            "url": "https://active.example.test", "isPresentAfterPageLoad": true
+        ])
+        let controller = try XCTUnwrap(plugin.webViewController)
+        controller.capableWebView?.navigationDelegate = nil
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        let webViewId = try XCTUnwrap(result["id"] as? String)
+        XCTAssertTrue(plugin.presentView(webViewId: webViewId, isAnimated: false))
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            presentationHost.isPresented(navigation)
+        }, object: nil)], timeout: 5)
+
+        controller.browserFullscreen.isApplicationActive = { false }
+        do {
+            _ = try await call(plugin.setFullscreen, options: ["enabled": true])
+            XCTFail("Expected setFullscreen to reject while application is inactive")
+        } catch {
+            XCTAssertFalse(controller.isBrowserFullscreen)
+        }
+
+        controller.browserFullscreen.isApplicationActive = { true }
+        _ = try await call(plugin.setFullscreen, options: ["enabled": true])
+        XCTAssertTrue(controller.isBrowserFullscreen)
+
+        _ = try await call(plugin.close, options: ["id": webViewId])
+        presentationHost.tearDown()
     }
 }

@@ -495,7 +495,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         case aware = "AWARE"
         case fakeVisible = "FAKE_VISIBLE"
     }
-    private let pluginVersion: String = "9.1.2"
+    private let pluginVersion: String = "9.1.4"
     public let identifier = "CapgoInAppBrowserPlugin"
     public let jsName = "CapgoInAppBrowser"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -540,6 +540,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     var isHidden = false
     var invisibilityMode: InvisibilityMode = .aware
     var webViewController: WKWebViewController?
+    var presentationEnvironment = BrowserPresentationEnvironment()
     private var webViewControllers: [String: WKWebViewController] = [:]
     private var proxySchemeHandlers: [String: ProxySchemeHandler] = [:]
     private var proxyBridges: [String: ProxyBridge] = [:]
@@ -605,11 +606,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             completion?()
             return
         }
-        guard navigationController.presentingViewController != nil else {
+        guard presentationEnvironment.isPresented(navigationController) else {
             completion?()
             return
         }
-        navigationController.dismiss(animated: false, completion: completion)
+        presentationEnvironment.dismiss(navigationController, false, completion)
     }
 
     private func cancelPendingOpenWebViewCall(id: String, message: String) {
@@ -804,7 +805,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     func isNavigationControllerPresented(_ navigationController: UINavigationController) -> Bool {
-        navigationController.presentingViewController != nil || navigationController.view.window != nil
+        presentationEnvironment.isPresented(navigationController) || navigationController.view.window != nil
     }
 
     private static let navigationPresentationConfirmationTimeout: TimeInterval = 10
@@ -865,8 +866,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let navigationOnScreen =
-                navigationController.presentingViewController != nil
-                || self.isNavigationControllerPresented(navigationController)
+                self.isNavigationControllerPresented(navigationController)
                 || navigationController.viewIfLoaded?.window != nil
             let webViewOnScreen = webViewController.viewIfLoaded?.window != nil
             guard navigationOnScreen || webViewOnScreen else {
@@ -1018,17 +1018,12 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             finishPresent(false)
             return
         }
-        if navigationController.presentingViewController != nil {
+        if presentationEnvironment.isPresented(navigationController) {
             finishPresent(true)
             return
         }
 
         let top = BlankTargetNavigationSupport.topPresenter(from: presenter)
-        guard top.presentedViewController == nil else {
-            print("[InAppBrowser] Skipping present; presenter already has a presented VC")
-            finishPresent(false)
-            return
-        }
         // UIKit can refuse to present from a controller that is still in its own transition.
         if top !== previousTop, runAfterTransition(of: top, {
             // The presenter may have gone away with that transition, so start from the host again.
@@ -1044,7 +1039,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        top.present(navigationController, animated: animated) {
+        presentationEnvironment.present(navigationController, top, animated) { presented in
+            guard presented else {
+                finishPresent(false)
+                return
+            }
             if let webViewId, self.navigationControllers[webViewId] !== navigationController {
                 self.dismissRetiredNavigationController(navigationController)
                 finishPresent(false)
@@ -1250,7 +1249,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                let resolvedId,
                let controller = self.webViewControllers[resolvedId],
                self.navigationControllers[resolvedId] === navigationController,
-               navigationController.presentedViewController == nil,
+               !self.presentationEnvironment.hasPresentedChild(navigationController),
                !navigationController.isBeingDismissed {
                 self.setActiveWebView(id: resolvedId, webView: controller, navigationController: navigationController)
             }
@@ -2599,7 +2598,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve()
             }
 
-            let isPresented = navigationController.presentingViewController != nil
+            let isPresented = self.presentationEnvironment.isPresented(navigationController)
             let isPresentationTransitioning =
                 navigationController.isBeingPresented || navigationController.isBeingDismissed
             var didSettle = false
@@ -2615,7 +2614,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 if navigationController.isBeingPresented || navigationController.isBeingDismissed {
                     // The transition stalled, so its dismissal completion may never run either.
-                    navigationController.dismiss(animated: false, completion: nil)
+                    self.presentationEnvironment.dismiss(navigationController, false, nil)
                     completeSendToBack()
                 } else {
                     self.dismissNavigationControllerIfPresented(navigationController, completion: completeSendToBack)
@@ -2633,7 +2632,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.dismissNavigationControllerIfPresented(navigationController, completion: completeSendToBack)
             } else {
                 if isPresented {
-                    navigationController.dismiss(animated: false, completion: nil)
+                    self.presentationEnvironment.dismiss(navigationController, false, nil)
                 }
                 completeSendToBack()
             }
@@ -3202,11 +3201,11 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
                let webViewController = self.webViewControllers[targetId],
                let navigationController = self.navigationControllers[targetId] {
                 let currentUrl = webViewController.url?.absoluteString ?? ""
-                let wasPresented = navigationController.presentingViewController != nil
+                let wasPresented = self.presentationEnvironment.isPresented(navigationController)
                 webViewController.cleanupWebView()
                 self.handleWebViewDidClose(id: targetId, url: currentUrl)
                 if wasPresented {
-                    navigationController.dismiss(animated: isAnimated, completion: nil)
+                    self.presentationEnvironment.dismiss(navigationController, isAnimated, nil)
                 }
                 call.resolve()
                 return
@@ -3274,11 +3273,7 @@ public class CapgoInAppBrowserPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let controller = webViewController,
               controller.pendingStartupFullscreen,
               let navigation = controller.navigationController,
-              navigation.presentingViewController != nil,
-              navigation.presentedViewController == nil,
-              controller.presentedViewController == nil,
-              controller.viewIfLoaded?.window != nil,
-              controller.capableWebView?.superview === controller.viewIfLoaded else { return }
+              presentationEnvironment.isVisibleFrontmost(controller: controller, navigation: navigation) else { return }
         controller.setBrowserFullscreen(true)
     }
 
@@ -3636,12 +3631,8 @@ extension CapgoInAppBrowserPlugin {
             if enabled {
                 guard controller.supportsBrowserFullscreen,
                       let navigation = self.navigationControllers[id],
-                      navigation.presentingViewController != nil,
-                      navigation.presentedViewController == nil,
-                      controller.presentedViewController == nil,
-                      controller.viewIfLoaded?.window != nil,
-                      controller.capableWebView?.superview === controller.view,
-                      UIApplication.shared.applicationState == .active else {
+                      self.presentationEnvironment.isVisibleFrontmost(controller: controller, navigation: navigation),
+                      controller.browserFullscreen.isApplicationActive() else {
                     call.reject("Fullscreen requires a visible, frontmost, unframed WebView")
                     return
                 }

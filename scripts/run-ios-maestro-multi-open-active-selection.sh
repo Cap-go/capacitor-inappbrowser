@@ -5,7 +5,11 @@ set -eu
 maestro_bin="${HOME}/.maestro/bin/maestro"
 flow_path=".maestro/multi-open-active-selection-ios.yaml"
 app_id="${APP_ID:-app.capgo.inappbrowser}"
-log_file="/tmp/maestro-ios-multi-open.log"
+tmp_root="${TMPDIR:-/tmp}"
+tmp_root="${tmp_root%/}"
+tmp_root="${tmp_root:-/}"
+log_file="$(mktemp "${tmp_root}/maestro-ios-multi-open.XXXXXX")"
+trap 'rm -f "$log_file" || true' EXIT
 
 # Maestro lists Android devices before every run, even with --udid. Without the SDK variables its
 # avdmanager and emulator lookups fail at once instead of starting those tools during an iOS run.
