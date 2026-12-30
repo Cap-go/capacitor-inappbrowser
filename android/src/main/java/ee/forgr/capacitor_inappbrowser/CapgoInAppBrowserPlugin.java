@@ -593,23 +593,31 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     }
 
     /**
-     * Falls back to the initial URL of the active WebView. A popup that never committed a page uses the URL it inherited when
-     * it was opened instead, or none if that is gone. Returns false if the active WebView was dismissed or has neither an
-     * initial URL nor an opener.
+     * Falls back to the last page the active WebView committed, or else its initial URL. A popup that has neither uses the URL
+     * it inherited when it was opened instead, or none if that is gone. Returns false if the active WebView was dismissed or
+     * has none of these and no opener.
      */
     private boolean syncCurrentUrlFromFallback() {
+        if (webViewDialog.isDismissed()) {
+            return false;
+        }
+        // It returned to about:blank after this page. The options may still hold the URL of an earlier open or setUrl(), so
+        // they only win while a setUrl() is pending.
+        String committed = webViewDialog.getLastCommittedUrl();
+        if (!committed.isEmpty() && !webViewDialog.hasPendingRequestedNavigation()) {
+            updateCurrentUrl(committed, activeWebViewId, true);
+            return true;
+        }
         String url = initialUrl(webViewDialog);
         if (!url.isEmpty()) {
             updateCurrentUrl(url, activeWebViewId);
             return true;
         }
-        Options.InheritedUrl inherited = webViewDialog.isDismissed() ? null : inheritedUrl(webViewDialog);
+        Options.InheritedUrl inherited = inheritedUrl(webViewDialog);
         if (inherited == null) {
             return false;
         }
-        String committed = webViewDialog.getLastCommittedUrl();
         if (!committed.isEmpty()) {
-            // It returned to about:blank after leaving the origin of its opener.
             updateCurrentUrl(committed, activeWebViewId, true);
         } else if (isInheritedUrlUsable(inherited)) {
             updateCurrentUrl(inherited.url, inherited.sourceId(), inherited.confirmed);

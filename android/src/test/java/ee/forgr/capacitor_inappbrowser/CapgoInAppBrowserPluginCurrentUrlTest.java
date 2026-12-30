@@ -2740,6 +2740,69 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
+    public void popupThatReturnedToBlankAfterSetUrlKeepsItsOwnCommittedUrl() throws Exception {
+        String ownUrl = "https://own.example/page";
+        TestPlugin plugin = pluginWithParent();
+        String popupId = openPopup(plugin, plugin.getDialog("parent"));
+        WebViewDialog popup = plugin.getDialog(popupId);
+
+        plugin.setUrl(setUrlCall(popupId, NEXT_URL));
+        ShadowLooper.shadowMainLooper().idle();
+        commitPage(popup, NEXT_URL);
+        assertFalse(popup.hasPendingRequestedNavigation());
+        commitPage(popup, ownUrl);
+        commitPage(popup, "about:blank");
+        assertEquals("about:blank", popup.getUrl());
+        assertEquals(ownUrl, popup.getLastCommittedUrl());
+        // setUrl() wrote its destination into the options, which a normal navigation does not change.
+        assertEquals(NEXT_URL, popup.getOptions().getUrl());
+
+        show(plugin, "parent");
+        assertEquals(PARENT_URL, currentUrl(plugin));
+        show(plugin, popupId);
+        assertEquals(ownUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, ownUrl, NEXT_URL);
+    }
+
+    @Test
+    public void webViewThatReturnedToBlankKeepsItsOwnCommittedUrl() throws Exception {
+        String ownUrl = "https://own.example/page";
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = dialogWithTrackedUrl(plugin.host, NEXT_URL);
+        register(plugin, "other", other, true);
+        connectCallbacks(plugin, other);
+        installWebViewClient(other);
+        commitPage(other, NEXT_URL);
+        commitPage(other, ownUrl);
+        commitPage(other, "about:blank");
+        assertEquals(ownUrl, other.getLastCommittedUrl());
+
+        show(plugin, "parent");
+        show(plugin, "other");
+        assertEquals(ownUrl, currentUrl(plugin));
+        assertClearCookiesClearsOnly(plugin, ownUrl, NEXT_URL);
+    }
+
+    @Test
+    public void blankPopupWithPendingSetUrlKeepsRequestedUrlOverItsCommittedUrl() throws Exception {
+        String ownUrl = "https://own.example/page";
+        TestPlugin plugin = pluginWithParent();
+        String popupId = openPopup(plugin, plugin.getDialog("parent"));
+        WebViewDialog popup = plugin.getDialog(popupId);
+        commitPage(popup, ownUrl);
+        commitPage(popup, "about:blank");
+        plugin.setUrl(setUrlCall(popupId, NEXT_URL));
+        ShadowLooper.shadowMainLooper().idle();
+        // The WebView still reports the placeholder until the requested page commits.
+        reportLiveUrl(popup.getManagedWebView(), "about:blank");
+        assertTrue(popup.hasPendingRequestedNavigation());
+
+        show(plugin, "parent");
+        show(plugin, popupId);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, ownUrl);
+    }
+
+    @Test
     public void closeIntermediateBlankOpenerClearsInheritedUrlOfActivePopup() throws Exception {
         TestPlugin plugin = pluginWithParent();
         String popupId = openPopup(plugin, plugin.getDialog("parent"));
@@ -3121,6 +3184,16 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Object shadow = Shadow.extract(webView);
         shadow.getClass().getMethod("pushEntryToHistory", String.class).invoke(shadow, url);
         assertEquals(url, webView.getUrl());
+    }
+
+    /** Commits a page through the installed WebView client, so the live URL and the committed URL both follow it. */
+    private static void commitPage(WebViewDialog dialog, String url) throws Exception {
+        WebView webView = dialog.getManagedWebView();
+        if (webView instanceof UrlTrackingWebView tracking) {
+            tracking.trackedUrl = url;
+        }
+        reportLiveUrl(webView, url);
+        webView.getWebViewClient().doUpdateVisitedHistory(webView, url, false);
     }
 
     private static void navigateInactive(TestPlugin plugin, WebViewDialog dialog, String url) throws Exception {
