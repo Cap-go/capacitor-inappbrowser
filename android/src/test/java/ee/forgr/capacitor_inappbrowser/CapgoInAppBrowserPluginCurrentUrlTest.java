@@ -459,18 +459,18 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
-    public void queuedOpenWebViewRegistrationKeepsNewerManagedWebViewUrl() throws Exception {
+    public void queuedOpenWebViewRegistrationReplacesNewerUrlOfPreviousWebView() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
 
         register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
         publishCurrentUrl(plugin, "https://queued.example/initial", "queued");
-        // setUrl() on a registered WebView publishes a newer URL before the queued registration runs.
+        // The active WebView publishes a newer URL before the queued registration replaces it.
         publishCurrentUrl(plugin, "https://a.example/newer", "A");
         register(plugin, "queued", dialogWithTrackedUrl(activity, "https://queued.example/initial", null), true);
 
         assertEquals("queued", activeWebViewId(plugin));
-        assertEquals("https://a.example/newer", currentUrl(plugin));
+        assertEquals("https://queued.example/initial", currentUrl(plugin));
     }
 
     @Test
@@ -704,7 +704,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
-    public void closeUnrelatedWebViewRestoresActiveUrlAfterBackgroundSetUrl() throws Exception {
+    public void closeUnrelatedWebViewKeepsActiveUrlAfterBackgroundSetUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
         String activeUrl = "https://active.example/page";
@@ -716,7 +716,8 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         plugin.setUrl(setUrl);
         ShadowLooper.shadowMainLooper().idle();
         assertTrue(setUrl.resolved);
-        assertEquals("https://background.example/newer", currentUrl(plugin));
+        assertEquals("https://background.example/newer", requestedUrl(plugin, "background"));
+        assertEquals(activeUrl, currentUrl(plugin));
 
         close(plugin, "unrelated");
         assertEquals("active", activeWebViewId(plugin));
@@ -840,7 +841,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertNull(threadError.get());
         assertEquals(newDialog, plugin.getDialog("new"));
         assertEquals("active", activeWebViewId(plugin));
-        assertEquals(requestedUrl, currentUrl(plugin));
+        assertEquals(requestedUrl, requestedUrl(plugin, "target"));
 
         ShadowLooper.shadowMainLooper().idle();
         assertTrue(setUrl.resolved);
@@ -1025,7 +1026,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
-    public void queuedShowKeepsNewerSetUrlOfOtherWebView() throws Exception {
+    public void queuedShowTargetsActivatedWebViewAndKeepsNewerSetUrlOfOtherOne() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
         register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/page"), false);
@@ -1040,7 +1041,8 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
 
         assertTrue(activate.resolved);
         assertEquals("B", activeWebViewId(plugin));
-        assertEquals("https://a.example/newer", currentUrl(plugin));
+        assertEquals("https://b.example/page", currentUrl(plugin));
+        assertEquals("https://a.example/newer", requestedUrl(plugin, "A"));
     }
 
     @Test
@@ -1056,8 +1058,9 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
             plugin.show(activate);
             plugin.setUrl(setUrlCall("C", "https://c.example/newer"));
         });
-        assertEquals("https://c.example/newer", currentUrl(plugin));
+        assertEquals("https://c.example/newer", requestedUrl(plugin, "C"));
         unregister(plugin, "C");
+        assertNull(requestedUrl(plugin, "C"));
         assertEquals("https://a.example/page", currentUrl(plugin));
         ShadowLooper.shadowMainLooper().idle();
 
@@ -1285,7 +1288,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
-    public void queuedOpenWebViewRegistrationKeepsNewerRealSetUrl() throws Exception {
+    public void queuedOpenWebViewRegistrationReplacesNewerRealSetUrlOfPreviousWebView() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
         register(plugin, "A", dialogWithTrackedUrl(activity, "https://a.example/page"), true);
@@ -1301,11 +1304,12 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         register(plugin, queuedId.get(), dialogWithTrackedUrl(activity, "https://queued.example/initial", null), true);
 
         assertEquals(queuedId.get(), activeWebViewId(plugin));
-        assertEquals("https://a.example/newer", currentUrl(plugin));
+        assertEquals("https://queued.example/initial", currentUrl(plugin));
+        assertEquals("https://a.example/newer", requestedUrl(plugin, "A"));
     }
 
     @Test
-    public void queuedShowUsesInitialUrlAfterNavigationReplacedSetUrlOfActivatedWebView() throws Exception {
+    public void queuedShowKeepsSetUrlOfActivatedWebViewAfterNavigationOfPreviousOne() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
         register(plugin, "B", dialogWithTrackedUrl(activity, "https://b.example/initial", null), false);
@@ -1316,16 +1320,15 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
             plugin.show(activate);
             plugin.setUrl(setUrlCall("B", "https://b.example/newer"));
         });
-        assertEquals("https://b.example/newer", currentUrl(plugin));
+        assertEquals("https://a.example/page", currentUrl(plugin));
         reportNavigation(plugin, "A", "https://a.example/navigated");
         assertEquals("https://a.example/navigated", currentUrl(plugin));
         ShadowLooper.shadowMainLooper().idle();
 
-        // The navigation replaced the setUrl() publication, so show() falls back to the initial URL of B
-        // until B reports its own navigation.
+        // The navigation of A says nothing about the URL requested in B.
         assertTrue(activate.resolved);
         assertEquals("B", activeWebViewId(plugin));
-        assertEquals("https://b.example/initial", currentUrl(plugin));
+        assertEquals("https://b.example/newer", currentUrl(plugin));
 
         reportNavigation(plugin, "B", "https://b.example/newer");
         assertEquals("https://b.example/newer", currentUrl(plugin));
@@ -2595,7 +2598,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
-    public void rendererExitOfBlankOpenerReplacesItsUnloadedSetUrlWithPageOfItsOpener() throws Exception {
+    public void rendererExitOfBlankOpenerKeepsPageOfItsOpenerOverItsUnloadedSetUrl() throws Exception {
         AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
         WebViewDialog parent = dialogWithTrackedUrl(activity, "https://parent.example/page");
@@ -2605,7 +2608,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         String nestedId = openPopup(plugin, popup);
         // Off the main thread, so the URL is published but not loaded before the renderer exits.
         runOnPluginThread(() -> plugin.setUrl(setUrlCall(popupId, "https://requested.example/page")));
-        assertEquals("https://requested.example/page", currentUrl(plugin));
+        assertEquals("https://requested.example/page", requestedUrl(plugin, popupId));
 
         exitRenderer(popup);
         ShadowLooper.shadowMainLooper().idle();
@@ -3288,13 +3291,13 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     }
 
     @Test
-    public void unrelatedCloseReplacesBackgroundSetUrlWithNewerSetUrlOverSupersededLiveUrl() throws Exception {
+    public void unrelatedCloseKeepsNewerSetUrlOverSupersededLiveUrlAndBackgroundSetUrl() throws Exception {
         TestPlugin plugin = pluginWithParent();
         String backgroundUrl = "https://background.example/page";
         register(plugin, "unrelated", dialogWithTrackedUrl(plugin.host, "https://unrelated.example/page"), true);
         otherWithSupersededLiveUrl(plugin, false);
         setUrlAndIdle(plugin, "parent", backgroundUrl);
-        assertEquals(backgroundUrl, currentUrl(plugin));
+        assertEquals(backgroundUrl, requestedUrl(plugin, "parent"));
 
         close(plugin, "unrelated");
         assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
@@ -4166,8 +4169,8 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
     @Test
     public void closeIntermediateBlankOpenerKeepsUnrelatedUrls() throws Exception {
         String unrelatedUrl = "https://unrelated.example/page";
-        // Custom Tab, pending openWebView(), and setUrl() of a WebView outside the opener chain.
-        for (String source : new String[] { null, "pending", "X" }) {
+        // Custom Tab and pending openWebView().
+        for (String source : new String[] { null, "pending" }) {
             TestPlugin plugin = pluginWithParent();
             register(plugin, "X", dialogWithTrackedUrl(plugin.host, "https://x.example/page"), false);
             String popupId = openPopup(plugin, plugin.getDialog("parent"));
@@ -4362,7 +4365,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
             plugin.setUrl(setUrl);
         });
         if (!exitBeforeSetUrl) {
-            assertEquals(requestedUrl, currentUrl(plugin));
+            assertEquals(requestedUrl, requestedUrl(plugin, "C"));
             exitRenderer(crashed);
         }
         ShadowLooper.shadowMainLooper().idle();
@@ -4453,12 +4456,13 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
             activation.accept(plugin, activate);
             plugin.setUrl(setUrl);
         });
-        // Runs only the queued activation, which keeps the newer URL while C can still load it.
+        // Runs only the queued activation. The newer URL stays with C while C can still load it.
         ShadowLooper.shadowMainLooper().runOneTask();
         assertTrue(activate.resolved);
         assertFalse(setUrl.resolved);
         assertEquals("B", activeWebViewId(plugin));
-        assertEquals(requestedUrl, currentUrl(plugin));
+        assertEquals(requestedUrl, requestedUrl(plugin, "C"));
+        assertEquals(liveUrl, currentUrl(plugin));
 
         if (exitBeforeLoad) {
             exitRenderer(crashed);
@@ -4477,6 +4481,385 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertNull(clear.rejection);
         assertEquals("session=del", CookieManager.getInstance().getCookie(liveUrl));
         assertEquals("session=requested", CookieManager.getInstance().getCookie(requestedUrl));
+    }
+
+    @Test
+    public void closePopupUsesLastPageOfOpenerThatReturnedToBlank() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        installWebViewClient(parent);
+        commitPage(parent, PARENT_URL);
+        String id = openPopup(plugin, parent);
+        commitPage(parent, NEXT_URL);
+        commitPage(parent, "about:blank");
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        close(plugin, id);
+        assertEquals("parent", activeWebViewId(plugin));
+        assertEquals(NEXT_URL, parent.getLastCommittedUrl());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void queuedShowKeepsSetUrlOfActivatedWebViewOverNewerOneOfFormerActive() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = dialogWithTrackedUrl(plugin.host, OWN_URL, null);
+        register(plugin, "other", other, false);
+        TestCall activate = callWithId("other");
+        TestCall requested = setUrlCall("other", NEXT_URL);
+        TestCall old = setUrlCall("parent", NEWER_URL);
+        runOnPluginThread(() -> {
+            plugin.show(activate);
+            plugin.setUrl(requested);
+            plugin.setUrl(old);
+        });
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue(activate.resolved && requested.resolved && old.resolved);
+        assertEquals("other", activeWebViewId(plugin));
+        assertTrue(other.hasPendingRequestedNavigation());
+        assertEquals(NEXT_URL, other.getOptions().getUrl());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void popupOfLaterPageThatOnlyStartedInheritsCommittedPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        parent.getOptions().setTitle("Parent");
+        installWebViewClient(parent);
+        commitPage(parent, PARENT_URL);
+        startPage(parent, NEXT_URL);
+        assertEquals(PARENT_URL, parent.getLastCommittedUrl());
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void popupOfInactiveOpenerInheritsItsPageWhileUnrelatedWebViewLoads() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        publishCurrentUrl(plugin, OWN_URL, "other");
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL, null), true);
+        String id = openPopup(plugin, plugin.getDialog("parent"));
+        assertEquals(PARENT_URL, plugin.getDialog(id).getOptions().getInheritedUrl().url);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, OWN_URL);
+    }
+
+    @Test
+    public void popupOfLaterPageInheritsItOnceCommitted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        parent.getOptions().setTitle("Parent");
+        installWebViewClient(parent);
+        commitPage(parent, PARENT_URL);
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void closePopupUsesLivePageOfNavigatedOpener() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        installWebViewClient(parent);
+        commitPage(parent, PARENT_URL);
+        String id = openPopup(plugin, parent);
+        commitPage(parent, NEXT_URL);
+        close(plugin, id);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void queuedShowKeepsSetUrlOfActivatedWebViewWithoutLiveUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL, null), false);
+        runOnPluginThread(() -> {
+            plugin.show(callWithId("other"));
+            plugin.setUrl(setUrlCall("other", NEXT_URL));
+        });
+        ShadowLooper.shadowMainLooper().idle();
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void popupOfInactiveOpenerInheritsItsPageAfterUnrelatedWebViewCommitted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        publishCurrentUrl(plugin, OWN_URL, "other");
+        WebViewDialog other = dialogWithTrackedUrl(plugin.host, OWN_URL, null);
+        register(plugin, "other", other, true);
+        connectCallbacks(plugin, other);
+        installWebViewClient(other);
+        commitPage(other, OWN_URL);
+        openPopup(plugin, plugin.getDialog("parent"));
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, OWN_URL);
+    }
+
+    @Test
+    public void rendererExitAfterLaterPageOnlyStartedKeepsCommittedPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = inactiveOtherWithoutPage(plugin);
+        show(plugin, "other");
+        commitPage(other, OWN_URL);
+        startPage(other, NEXT_URL);
+        close(plugin, "parent");
+        assertEquals(OWN_URL, other.getLastCommittedUrl());
+        exitRenderer(other);
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void queuedShowKeepsSetUrlOfActivatedWebViewOverOlderOneOfFormerActive() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL, null), false);
+        runOnPluginThread(() -> {
+            plugin.show(callWithId("other"));
+            plugin.setUrl(setUrlCall("parent", NEWER_URL));
+            plugin.setUrl(setUrlCall("other", NEXT_URL));
+        });
+        ShadowLooper.shadowMainLooper().idle();
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void popupOfInactiveOpenerInheritsItsPageWhileRealOpenWebViewLoads() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        plugin.host.setTheme(com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
+        plugin.bridge = bridgeWithWebView(plugin.host);
+        JSObject data = new JSObject();
+        data.put("url", OWN_URL);
+        TestCall open = new TestCall(data) {
+            @Override
+            public void resolve(JSObject result) {
+                super.resolve();
+            }
+        };
+        plugin.openWebView(open);
+        assertNull(open.rejection);
+        assertTrue(open.resolved);
+        assertFalse("parent".equals(activeWebViewId(plugin)));
+        assertEquals("", plugin.getDialog(activeWebViewId(plugin)).getLastCommittedUrl());
+        String id = openPopup(plugin, plugin.getDialog("parent"));
+        assertEquals(PARENT_URL, plugin.getDialog(id).getOptions().getInheritedUrl().url);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, OWN_URL);
+    }
+
+    @Test
+    public void rendererExitAfterLaterPageCommittedKeepsIt() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog other = inactiveOtherWithoutPage(plugin);
+        show(plugin, "other");
+        commitPage(other, OWN_URL);
+        startPage(other, NEXT_URL);
+        commitPage(other, NEXT_URL);
+        close(plugin, "parent");
+        exitRenderer(other);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void queuedActivationsKeepTheLatestSetUrlOfEachWebView() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        String firstUrl = "https://first.example/page";
+        String thirdUrl = "https://third.example/requested";
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL, null), false);
+        register(plugin, "third", dialogWithTrackedUrl(plugin.host, "https://third.example/initial", null), false);
+        runOnPluginThread(() -> {
+            plugin.show(callWithId("third"));
+            plugin.show(callWithId("other"));
+            plugin.setUrl(setUrlCall("other", firstUrl));
+            plugin.setUrl(setUrlCall("third", thirdUrl));
+            plugin.setUrl(setUrlCall("other", NEXT_URL));
+            plugin.setUrl(setUrlCall("parent", NEWER_URL));
+        });
+        // The first activation runs before any request is loaded.
+        ShadowLooper.shadowMainLooper().runOneTask();
+        assertEquals("third", activeWebViewId(plugin));
+        assertEquals(thirdUrl, currentUrl(plugin));
+        ShadowLooper.shadowMainLooper().runOneTask();
+        assertEquals("other", activeWebViewId(plugin));
+        assertEquals(NEXT_URL, currentUrl(plugin));
+        // Loading the replaced request does not end the newer one of the same WebView.
+        ShadowLooper.shadowMainLooper().runOneTask();
+        show(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, firstUrl);
+        show(plugin, "third");
+        assertClearCookiesClearsOnly(plugin, thirdUrl, NEXT_URL);
+    }
+
+    @Test
+    public void queuedShowPrefersTheNewerOfSetUrlAndCustomTab() throws Exception {
+        String tabUrl = "https://tab.example/page";
+        for (boolean tabIsNewer : new boolean[] { false, true }) {
+            TestPlugin plugin = pluginWithParent();
+            register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL, null), false);
+            TestCall activate = callWithId("other");
+            TestCall setUrl = setUrlCall("other", NEXT_URL);
+            runOnPluginThread(() -> {
+                plugin.show(activate);
+                if (tabIsNewer) {
+                    plugin.setUrl(setUrl);
+                }
+            });
+            publishCurrentUrl(plugin, tabUrl, null);
+            if (!tabIsNewer) {
+                runOnPluginThread(() -> plugin.setUrl(setUrl));
+            }
+            ShadowLooper.shadowMainLooper().idle();
+            assertTrue(setUrl.resolved);
+            assertEquals("other", activeWebViewId(plugin));
+            assertClearCookiesClearsOnly(plugin, tabIsNewer ? tabUrl : NEXT_URL, tabIsNewer ? NEXT_URL : tabUrl);
+        }
+    }
+
+    @Test
+    public void popupKeepsUrlOfOpenWebViewThatIsNotRegisteredYet() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        publishCurrentUrl(plugin, OWN_URL, "queued");
+        openPopup(plugin, plugin.getDialog("parent"));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, PARENT_URL);
+        register(plugin, "queued", dialogWithTrackedUrl(plugin.host, OWN_URL, null), true);
+        assertClearCookiesClearsOnly(plugin, OWN_URL, PARENT_URL);
+    }
+
+    @Test
+    public void closePopupPrefersOwnPendingSetUrlOfReplacementWithoutPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        inactiveOtherWithoutPage(plugin);
+        setUrlAndIdle(plugin, "other", OWN_URL);
+        register(plugin, "top", dialogWithTrackedUrl(plugin.host, "https://top.example/page"), true);
+        setUrlAndIdle(plugin, "parent", NEXT_URL);
+        close(plugin, "top");
+        assertEquals("other", activeWebViewId(plugin));
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void closePopupUsesRequestedUrlOfOpenerWithoutLivePage() throws Exception {
+        for (boolean queued : new boolean[] { false, true }) {
+            TestPlugin plugin = pluginWithParent();
+            WebViewDialog parent = plugin.getDialog("parent");
+            installWebViewClient(parent);
+            commitPage(parent, PARENT_URL);
+            String id = openPopup(plugin, parent);
+            commitPage(parent, "about:blank");
+            TestCall setUrl = setUrlCall("parent", NEXT_URL);
+            if (queued) {
+                TestCall closePopup = callWithId(id);
+                // Opening the popup posted its own messages, which must not take the place of the queued close.
+                ShadowLooper.shadowMainLooper().idle();
+                runOnPluginThread(() -> {
+                    plugin.close(closePopup);
+                    plugin.setUrl(setUrl);
+                });
+                ShadowLooper.shadowMainLooper().runOneTask();
+                assertFalse(setUrl.resolved);
+            } else {
+                setUrlAndIdle(plugin, "parent", NEXT_URL);
+                close(plugin, id);
+            }
+            assertEquals("parent", activeWebViewId(plugin));
+            assertEquals(NEXT_URL, currentUrl(plugin));
+            assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+        }
+    }
+
+    /** The parent committed a page, and then an ordinary navigation started without committing. */
+    private static WebViewDialog parentWithStartedNavigation(TestPlugin plugin) throws Exception {
+        WebViewDialog parent = plugin.getDialog("parent");
+        parent.getOptions().setTitle("Parent");
+        installWebViewClient(parent);
+        commitPage(parent, PARENT_URL);
+        startPage(parent, NEXT_URL);
+        assertTrue(parent.isUncommittedLiveUrl(NEXT_URL));
+        return parent;
+    }
+
+    @Test
+    public void startedNavigationIsNoTargetForReactivationAndUnrelatedClose() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL), false);
+        WebViewDialog parent = parentWithStartedNavigation(plugin);
+        show(plugin, "other");
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        close(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        assertFalse(parent.isUncommittedLiveUrl(NEXT_URL));
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void lateCommitOfPreviousPageKeepsStartedNavigationUncommitted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithStartedNavigation(plugin);
+        for (String late : new String[] { PARENT_URL + "#section", "about:blank" }) {
+            WebView view = parent.getManagedWebView();
+            view.getWebViewClient().doUpdateVisitedHistory(view, late, false);
+            assertTrue(parent.isUncommittedLiveUrl(NEXT_URL));
+        }
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void htmlLoadedWithBaseUrlIsCommittedByItsDataUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL), false);
+        WebViewDialog parent = parentWithStartedNavigation(plugin);
+        WebView view = parent.getManagedWebView();
+        view.getWebViewClient().doUpdateVisitedHistory(view, "data:text/html;charset=utf-8;base64,", false);
+        assertFalse(parent.isUncommittedLiveUrl(NEXT_URL));
+        close(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void setUrlThatReplacesStartedNavigationKeepsItUncommitted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithStartedNavigation(plugin);
+        setUrlAndIdle(plugin, "parent", NEWER_URL);
+        assertEquals(PARENT_URL, parent.getConfirmedFallbackUrl());
+        assertTrue(parent.isUncommittedLiveUrl(NEXT_URL));
+        String id = openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        close(plugin, id);
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+        // Its late commit does not confirm the newer request.
+        commitPage(parent, NEXT_URL);
+        assertTrue(parent.hasPendingRequestedNavigation());
+        commitPage(parent, NEWER_URL);
+        assertFalse(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void explicitBlankThatReplacesStartedNavigationKeepsCommittedPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithStartedNavigation(plugin);
+        setUrlAndIdle(plugin, "parent", "about:blank");
+        assertEquals(NEXT_URL, parent.getUrl());
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void popupWhoseFirstPageOnlyStartedKeepsInheritedPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL), false);
+        String id = openPopup(plugin, plugin.getDialog("parent"));
+        WebViewDialog popup = plugin.getDialog(id);
+        popup.getOptions().setTitle("Popup");
+        WebView view = popup.getManagedWebView();
+        reportLiveUrl(view, NEXT_URL);
+        view.getWebViewClient().onPageStarted(view, NEXT_URL, null);
+        show(plugin, "parent");
+        show(plugin, id);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        close(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+        commitPage(popup, NEXT_URL);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
     }
 
     /** Connects the dialog to the plugin the way openWebView() does through the options. */
@@ -4589,7 +4972,7 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         assertTrue(activate.resolved);
         assertFalse(setUrl.resolved);
         assertEquals(popupId, activeWebViewId(plugin));
-        assertEquals(requestedUrl, currentUrl(plugin));
+        assertEquals(requestedUrl, requestedUrl(plugin, "parent"));
 
         exitRenderer(opener);
         ShadowLooper.shadowMainLooper().idle();
@@ -4864,6 +5247,19 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         Field field = CapgoInAppBrowserPlugin.class.getDeclaredField("currentUrl");
         field.setAccessible(true);
         return (String) field.get(plugin);
+    }
+
+    /** URL of the latest setUrl() for this WebView, or null without one. */
+    private static String requestedUrl(TestPlugin plugin, String id) throws Exception {
+        Field requests = CapgoInAppBrowserPlugin.class.getDeclaredField("urlRequests");
+        requests.setAccessible(true);
+        Object request = ((Map<?, ?>) requests.get(plugin)).get(id);
+        if (request == null) {
+            return null;
+        }
+        Field url = request.getClass().getDeclaredField("url");
+        url.setAccessible(true);
+        return (String) url.get(request);
     }
 
     private static String activeWebViewId(TestPlugin plugin) throws Exception {
