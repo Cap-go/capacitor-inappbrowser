@@ -5859,7 +5859,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             bundledAssetLoader = null;
             _options.setUrl(resolution.url);
             String requestedUrl = CapgoInAppBrowserPlugin.usableUrl(resolution.url);
-            if (!requestedUrl.isEmpty()) {
+            if (requestedUrl.isEmpty()) {
+                // loadUrl("about:blank") cancels an earlier request, and no commit of a usable URL will confirm this one.
+                retirePendingRequestedNavigation();
+            } else {
                 // Whatever an earlier pending request did says nothing about this one.
                 pendingNavigationStarted = false;
                 pendingNavigationReturned = false;
