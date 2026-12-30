@@ -197,19 +197,22 @@ jobs:
   maestro_android_visual_regression:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Repro only, do not merge: the same CPU load on every entry, and only the control skips the fix.
+    # Repro only, do not merge: the same CPU load on every entry, and only the controls skip the fix.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - variant: loaded-control-without-fix
+          - variant: loaded-control-without-fix-1
+            skip_stop: "1"
+          - variant: loaded-control-without-fix-2
+            skip_stop: "1"
+          - variant: loaded-control-without-fix-3
             skip_stop: "1"
           - variant: loaded-with-fix-1
             skip_stop: ""
           - variant: loaded-with-fix-2
             skip_stop: ""
     env:
-      REPRO_CPU_LOAD: "1"
       REPRO_SKIP_STOP: ${{ matrix.skip_stop }}
     name: Android Maestro visual regression (${{ matrix.variant }})
     steps:
@@ -241,6 +244,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Start CPU load (repro only, do not merge)
+        run: |
+          # Each loop ends by itself after 9 minutes, before the job limit.
+          for _ in 1 2; do
+            nohup timeout 540 sha1sum /dev/zero >/dev/null 2>&1 </dev/null &
+          done
+          sleep 1
+          echo "[repro] CPU load: $(pgrep -xc sha1sum) sha1sum loops on $(nproc) cores"
+          echo "[repro] load average before the emulator: $(cat /proc/loadavg)"
       - name: Run Maestro visual regression (Android)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -251,11 +263,15 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: |
             set -eu
+            echo "[repro] load average after the boot: $(cat /proc/loadavg), sha1sum loops $(pgrep -xc sha1sum)"
             sh ./scripts/prepare-maestro-visual-regression.sh android
             sh ./scripts/install-android-apk-with-retry.sh example-app/android/app/build/outputs/apk/debug/app-debug.apk
             sh ./scripts/start-android-maestro-app.sh app.capgo.inappbrowser app.capgo.inappbrowser/.MainActivity
             export MAESTRO_DRIVER_STARTUP_TIMEOUT=300000 MAESTRO_CLI_NO_ANALYTICS=1
             sh ./scripts/run-android-maestro-repro-loop.sh
+      - name: Stop CPU load (repro only, do not merge)
+        if: always()
+        run: pkill -x sha1sum || true
       - name: Upload Maestro visual regression artifacts
         if: always()
         uses: actions/upload-artifact@v4

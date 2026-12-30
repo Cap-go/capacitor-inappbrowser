@@ -280,14 +280,19 @@ case "$*" in
     fi
     ;;
   'exec-out screencap -p') printf screen ;;
-  'logcat -d -v threadtime') cat "$WORKSPACE/logcat-input" ;;
+  'logcat -d -v threadtime' | 'logcat -d -v threadtime -T 12-30 10:34:00.000') cat "$WORKSPACE/logcat-input" ;;
+  "shell date '+%m-%d %H:%M:%S.000'") echo '12-30 10:34:00.000' ;;
+  'logcat -v threadtime -T 12-30 10:34:00.000')
+    [ -z "\${CAPTURE_ENDS:-}" ] || exit 0
+    cat "$WORKSPACE/logcat-input"
+    # Like the real stream, it goes on until its reader is gone.
+    while echo '12-30 10:35:00.000  4000  4000 I Maestro : leak'; do /bin/sleep 0.1; done
+    ;;
 esac
 `,
         // A clock that only sleep moves forward keeps the bounded wait instant.
         sleep: '#!/bin/sh\necho "$1" >> "$WORKSPACE/slept"\n',
         date: '#!/bin/sh\necho "$(($(/bin/date +%s) + $(cat "$WORKSPACE/slept" 2>/dev/null | wc -l)))"\n',
-        nproc: '#!/bin/sh\necho 3\n',
-        sha1sum: '#!/bin/sh\necho $$ >> "$WORKSPACE/load"\nexec /bin/sleep 60\n',
         // macOS has no timeout command.
         timeout: `#!/bin/sh
 case "$1" in -k | -s) shift 2 ;; esac
@@ -534,18 +539,33 @@ exec "$@"
         });
       });
 
-      it('loads every core during the loop and stops the load at the end', () => {
-        withWorkspace((workspace) => {
-          const result = runAndroid(workspace, { REPRO_CPU_LOAD: '1', FAIL_RUNS: '2' }, loop);
-          expect(result.status).toBe(7);
-          expect(result.stdout).toContain('CPU load: 3 sha1sum loops on 3 cores');
-          const pids = readFileSync(path.join(workspace.workspaceDir, 'load'), 'utf8').trim().split('\n');
-          expect(pids).toHaveLength(3);
-          for (const pid of pids) {
-            expect(() => process.kill(Number(pid), 0)).toThrow();
-          }
+      const kill =
+        '12-30 10:34:46.553   581   600 I ActivityManager: Killing 4141:app.capgo.inappbrowser/u0a141 (adj -10000): remove task';
+      const otherKill =
+        '12-30 10:34:46.554   581   600 I ActivityManager: Killing 99:com.example/u0a9 (adj 900): remove task';
+
+      for (const [name, env] of [
+        ['a running capture', {}],
+        ['a capture that stops', { CAPTURE_ENDS: '1' }],
+      ] as [string, Record<string, string>][]) {
+        it(`keeps only allowlisted logcat lines and counts timers and kills with ${name}`, () => {
+          withWorkspace((workspace) => {
+            const lines = [...keptLogcat, kill, otherKill];
+            writeFileSync(
+              path.join(workspace.workspaceDir, 'logcat-input'),
+              `${[...lines, ...droppedLogcat].join('\n')}\n`,
+            );
+            const result = runAndroid(workspace, { ...env, REPRO_MAX_REPETITIONS: '1' }, loop);
+            expect(result.status).toBe(0);
+            const counts = 'remove-task timers 1, remove-task kills 1, captured lines 10';
+            expect(result.stdout).toContain(`[repro] so far: ${counts}`);
+            expect(result.stdout).toContain(`[repro] whole loop: ${counts}`);
+            const log = path.join(workspace.workspaceDir, 'maestro-artifacts', 'repro-lifecycle-logcat.txt');
+            expect(readFileSync(log, 'utf8')).toBe(`${lines.join('\n')}\n`);
+            expect(result.stdout.includes('capture had stopped')).toBe('CAPTURE_ENDS' in env);
+          });
         });
-      });
+      }
 
       it('passes without diagnostics after the maximum number of repetitions', () => {
         withWorkspace((workspace) => {
