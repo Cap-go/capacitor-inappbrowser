@@ -25,6 +25,14 @@ export function syncMaestroNativeStatus(message, details = "") {
   });
 }
 
+export function syncMaestroNativeReady(ready) {
+  withMaestroNativeHarness((harness) => {
+    if (typeof harness.setReady === "function") {
+      harness.setReady(Boolean(ready));
+    }
+  });
+}
+
 export function scheduleHarnessAttach(attach, getState) {
   if (getState().attached) {
     return;

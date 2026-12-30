@@ -13,6 +13,7 @@ export default defineConfig({
       input: {
         main: path.resolve(exampleRoot, "src/index.html"),
         visualRegressionProbe: path.resolve(exampleRoot, "src/visual-regression-probe.html"),
+        safeAreaFullscreenProbe: path.resolve(exampleRoot, "src/safe-area-fullscreen-probe.html"),
       },
     },
   },

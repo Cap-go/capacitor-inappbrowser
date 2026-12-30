@@ -1225,7 +1225,8 @@ export interface OpenWebViewOptions {
    * isPresentAfterPageLoad: if true, the browser will be presented after the page is loaded, if false, the browser will be presented immediately.
    * Promise timing: on Android, `openWebView()` resolves with the webview id when the webview is ready to be controlled
    * (immediately for hidden/immediate presentation, after the first page load when `isPresentAfterPageLoad` is `true`).
-   * On iOS, the promise resolves with the id as soon as the native webview is created, even if presentation is deferred.
+   * On iOS, the promise resolves with the id as soon as the native webview is created when presentation is deferred.
+   * See `openWebView()` for the iOS timing of immediate opens.
    * @since 0.1.0
    * @default false
    * @example
@@ -1974,7 +1975,13 @@ export interface InAppBrowserPlugin {
    * - `window.mobileApp.takeScreenshot()` when `allowScreenshotsFromWebPage` is true
    *
    * Promise timing differs by platform when `isPresentAfterPageLoad` is used.
-   * Android resolves with `{ id }` after the dialog is ready to control, while iOS resolves with `{ id }` immediately after creating the native webview.
+   * Android resolves with `{ id }` after the dialog is ready to control. iOS resolves with `{ id }` immediately after creating
+   * the native webview when it is opened with `hidden`, `toBack`, `width`, `height` or `isPresentAfterPageLoad`.
+   *
+   * Full-size iOS opens that are presented immediately resolve once iOS has accepted the presentation. If iOS refuses it, the
+   * promise rejects, the webview is discarded and no id stays valid, so call `openWebView()` again to retry.
+   * A resolved id means the webview can be controlled. It does not guarantee that the webview is already visible and frontmost,
+   * so `setFullscreen()` can still reject. Use the `fullscreen` option to open in fullscreen from the first visible frame.
    *
    * @returns Promise that resolves with the created webview id.
    * @since 0.1.0

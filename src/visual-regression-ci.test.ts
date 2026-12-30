@@ -45,6 +45,7 @@ const createWorkspace = () => {
   copyTree(
     [
       'scripts/run-maestro-visual-regression.sh',
+      'scripts/collect-maestro-labeled-screenshot.sh',
       '.maestro/visual-regression-assert.yaml',
       '.maestro/visual-regression-record.yaml',
     ],
@@ -63,6 +64,11 @@ for arg in "$@"; do
     *visual-regression-record.yaml*) printf '%s\\n' RECORD_FLOW >> "$log" ;;
     *visual-regression-assert.yaml*) printf '%s\\n' ASSERT_FLOW >> "$log" ;;
   esac
+  if [ "\${previous:-}" = "--debug-output" ]; then
+    mkdir -p "$arg/.maestro/tests/run"
+    printf png > "$arg/.maestro/tests/run/after-head.png"
+  fi
+  previous="$arg"
 done
 exit 0
 `,
@@ -204,10 +210,12 @@ run="$(grep -c run "$WORKSPACE/maestro-runs")"
 prev=""
 for arg in "$@"; do
   if [ "$prev" = "--debug-output" ]; then
+    debug_dir="$arg/.maestro/tests/run"
     mkdir -p "$arg/.maestro/tests/run"
     printf '%s\\n' '{"hierarchy":"tree '"$run"'","token":"json-secret","text":"kept"}' > "$arg/.maestro/tests/run/commands-(a:b).json"
     printf png > "$arg/.maestro/tests/run/screenshot-failed.png"
   fi
+  case "$arg" in *safe-area-814-android.yaml) printf png > "$debug_dir/after-head.png" ;; esac
   prev="$arg"
 done
 echo "maestro run $run"
@@ -313,6 +321,22 @@ esac
       });
     });
 
+    it('saves the diagnostics of every failing safe area attempt', () => {
+      withWorkspace((workspace) => {
+        // Runs 1 and 3 are the main flow, runs 2 and 4 the safe area flow.
+        expect(runAndroid(workspace, { FAIL_RUNS: '2 4' }, withRetry).status).toBe(7);
+        const root = path.join(workspace.workspaceDir, diagnosticsRoot);
+        expect(readdirSync(root).sort()).toEqual(['1-safe-area-814-android', '2-safe-area-814-android']);
+        for (const attempt of [1, 2]) {
+          const dir = path.join(root, `${attempt}-safe-area-814-android`);
+          expect(readFileSync(path.join(dir, 'maestro-output.log'), 'utf8')).toBe(`maestro run ${attempt * 2}\n`);
+          expect(readFileSync(path.join(dir, 'screenshot.png'), 'utf8')).toBe('screen');
+          expect(readFileSync(path.join(dir, 'logcat.txt'), 'utf8')).toContain('I/App: ready');
+          expect(readdirSync(path.join(dir, 'maestro-debug'))).toContain('run_screenshot-failed.png');
+        }
+      });
+    });
+
     it('keeps the Maestro exit status when capture commands fail', () => {
       withWorkspace((workspace) => {
         expect(runAndroid(workspace, { FAIL_RUNS: '1', FAIL_CAPTURE: '1' }).status).toBe(7);
@@ -359,7 +383,10 @@ esac
     const runWithAndroidEnv = (script: string, args: string[], platform: 'android' | 'ios') => {
       const workspace = createWorkspace();
       try {
-        copyTree(['scripts/run-ios-maestro-deep-link-prevented.sh'], workspace.workspaceDir);
+        copyTree(
+          ['scripts/run-ios-maestro-deep-link-prevented.sh', 'scripts/run-ios-maestro-multi-open-active-selection.sh'],
+          workspace.workspaceDir,
+        );
         provisionMaestro(workspace);
         writeFileSync(baselinePath(workspace.workspaceDir, platform), Buffer.alloc(600, 1));
         const result = spawnSync('sh', [path.join('scripts', script), ...args], {
@@ -389,6 +416,12 @@ esac
 
     it('hides the Android SDK from the deep link run', () => {
       const log = runWithAndroidEnv('run-ios-maestro-deep-link-prevented.sh', [], 'ios');
+      expect(log[0]).toStartWith(`maestro --udid ${iosUdid} test `);
+      expect(log).toContain('android-env:');
+    });
+
+    it('hides the Android SDK from the multi-open run', () => {
+      const log = runWithAndroidEnv('run-ios-maestro-multi-open-active-selection.sh', [], 'ios');
       expect(log[0]).toStartWith(`maestro --udid ${iosUdid} test `);
       expect(log).toContain('android-env:');
     });
@@ -608,6 +641,7 @@ esac
       'start-ios-maestro-simulator-boot-ci.sh',
       'run-maestro-visual-regression.sh',
       'run-ios-maestro-deep-link-prevented.sh',
+      'run-ios-maestro-multi-open-active-selection.sh',
     ]) {
       expect(readScript(scriptName)).not.toContain('/tmp/maestro-');
     }

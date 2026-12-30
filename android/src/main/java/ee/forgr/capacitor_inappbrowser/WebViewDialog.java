@@ -566,6 +566,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         return SystemBarsControllerState.capture(hostWindow).isStatusVisible();
     }
 
+    private int resolveStatusBarTopFallback() {
+        return isHostStatusBarVisible() && !isFullscreen() ? getSystemStatusBarHeight() : 0;
+    }
+
     private void updateFullscreenExitInsets(WindowInsetsCompat insets) {
         if (fullscreenExitButton == null || insets == null) return;
         // Hidden status bars need no space in landscape; cutouts and navigation gestures always do.
@@ -1183,6 +1187,31 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
         call.reject(message);
         openWebViewResolved = true;
+        if (!isInitialized) {
+            rollbackUninitializedOpenWebView();
+        }
+    }
+
+    private void rollbackUninitializedOpenWebView() {
+        Runnable rollbackRunnable = () -> {
+            if (_options != null && _options.getCallbacks() != null) {
+                _options.getCallbacks().releaseManagedInstance();
+            }
+            if (isDismissing) {
+                return;
+            }
+            try {
+                dismiss();
+            } catch (Exception e) {
+                Log.w("InAppBrowser", "Failed to dismiss browser after open rejection: " + e.getMessage());
+            }
+        };
+
+        if (activity != null) {
+            activity.runOnUiThread(rollbackRunnable);
+        } else {
+            rollbackRunnable.run();
+        }
     }
 
     private void releaseManagedWebViewRegistrationIfNeeded() {
@@ -4331,6 +4360,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         if (isFullscreen()) {
             nativeFullscreenWindow.enter();
             updateFullscreenExitInsets(ViewCompat.getRootWindowInsets(getWindow().getDecorView()));
+            requestSafeAreaInsets();
+            reapplyInsetsFromWindowRoot();
             return;
         }
         if (isDismissing || _webView == null) {
@@ -4535,6 +4566,22 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     : 0;
                 container.setPadding(0, 0, 0, imeBottom);
             }
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            Insets navigationBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            Insets systemGestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures());
+            Insets mandatoryGestures = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
+            publishSafeAreaCssFromInsetTypes(
+                bars,
+                cutout,
+                navigationBars,
+                systemGestures,
+                mandatoryGestures,
+                isAndroid15Plus,
+                0,
+                false,
+                true
+            );
             return;
         }
         Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -4657,13 +4704,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             isEdgeToEdge,
             layoutBehindNavigationBar
         );
-        boolean hostStatusBarVisible = isHostStatusBarVisible();
         int statusBarTop = SafeAreaInsetsSupport.resolveStatusBarTop(
             bars.top,
             bars.bottom,
             bars.left,
             bars.right,
-            hostStatusBarVisible ? getSystemStatusBarHeight() : 0
+            resolveStatusBarTopFallback()
         );
         int fallbackBottomInset = applyBottomInset ? getSystemNavigationBarHeight() : 0;
         int safeBottomInset = SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(
@@ -4700,7 +4746,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             // instead of the status_bar_height resource used for the initial layout.
             View toolbarView = findBrowserContentDescendant(R.id.tool_bar);
             if (toolbarView != null && toolbarView.getParent() instanceof com.google.android.material.appbar.AppBarLayout appBarLayout) {
-                int appBarTopInset = hostStatusBarVisible ? statusBarTop : 0;
+                int appBarTopInset = isHostStatusBarVisible() ? statusBarTop : 0;
                 applyAppBarTopInset(appBarLayout, appBarTopInset);
             }
         }
@@ -4714,14 +4760,107 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             container.setPadding(bars.left, padTop, bars.right, padBottom);
         }
 
-        int cssTop = SafeAreaInsetsSupport.cssTopInset(_options.getEnabledSafeTopMargin(), padTop);
-        int cssBottom = SafeAreaInsetsSupport.cssBottomInset(_options.getEnabledSafeMargin(), safeBottomInset);
+        publishSafeAreaCssFromInsetTypes(
+            bars,
+            Insets.NONE,
+            navigationBars,
+            systemGestures,
+            mandatoryGestures,
+            isEdgeToEdge,
+            padTop,
+            appBarHandlesTopInset,
+            false
+        );
+    }
+
+    private void publishSafeAreaCssFromInsetTypes(
+        Insets bars,
+        Insets displayCutout,
+        Insets navigationBars,
+        Insets systemGestures,
+        Insets mandatoryGestures,
+        boolean isEdgeToEdge,
+        int containerTopPaddingForCss,
+        boolean appBarHandlesTopInset,
+        boolean nativeFullscreenCss
+    ) {
+        if (_webView == null || _options == null) {
+            return;
+        }
+
+        boolean layoutBehindNavigationBar =
+            !backLayerActive && SystemUiChromeSupport.usesLayoutBehindNavigationBar(Build.VERSION.SDK_INT, isEdgeToEdge);
+        boolean applyBottomInset = SafeAreaInsetsSupport.shouldInsetBottomForContainer(
+            _options.getEnabledSafeMargin(),
+            isEdgeToEdge,
+            layoutBehindNavigationBar
+        );
+        int statusBarTop = SafeAreaInsetsSupport.resolveStatusBarTop(
+            bars.top,
+            bars.bottom,
+            bars.left,
+            bars.right,
+            resolveStatusBarTopFallback()
+        );
+        int fallbackBottomInset = applyBottomInset ? getSystemNavigationBarHeight() : 0;
+        // A window with its own size may touch no system bar, so its zero insets are real.
+        boolean trustsZeroInsets = _options.getHeight() != null;
+        int systemBarsTopForFallback = SafeAreaInsetsSupport.systemBarsTopForBottomInsetFallback(bars.top, displayCutout.top);
+        int safeBottomInset = SafeAreaInsetsSupport.resolveSafeBottomInsetWithFallback(
+            systemBarsTopForFallback,
+            bars.bottom,
+            navigationBars.bottom,
+            systemGestures.bottom,
+            mandatoryGestures.bottom,
+            bars.left,
+            bars.right,
+            navigationBars.left,
+            navigationBars.right,
+            fallbackBottomInset,
+            applyBottomInset
+        );
+        int cssBottomInset = SafeAreaInsetsSupport.resolveCssBottomInset(
+            _options.getEnabledSafeMargin(),
+            safeBottomInset,
+            bars.top,
+            bars.bottom,
+            navigationBars.bottom,
+            systemGestures.bottom,
+            mandatoryGestures.bottom,
+            bars.left,
+            bars.right,
+            navigationBars.left,
+            navigationBars.right,
+            trustsZeroInsets ? 0 : getSystemNavigationBarHeight()
+        );
+        Insets edgeInsets = Insets.max(bars, displayCutout);
+        int safeTopInset = Math.max(trustsZeroInsets ? 0 : statusBarTop, edgeInsets.top);
+        // In back-layer mode the host activity owns the system bar insets, as for the container padding.
+        boolean ownsEdgeToEdgeInsets = isEdgeToEdge && !backLayerActive;
+        int cssTop = SafeAreaInsetsSupport.cssTopInset(
+            _options.getEnabledSafeTopMargin(),
+            containerTopPaddingForCss,
+            safeTopInset,
+            nativeFullscreenCss,
+            // A visible toolbar already keeps the page below the status bar.
+            ownsEdgeToEdgeInsets && !appBarHandlesTopInset
+        );
+        int cssBottom = SafeAreaInsetsSupport.cssBottomInsetForPublish(
+            SafeAreaInsetsSupport.cssBottomInset(
+                _options.getEnabledSafeMargin(),
+                cssBottomInset,
+                nativeFullscreenCss,
+                ownsEdgeToEdgeInsets
+            ),
+            displayCutout.bottom,
+            nativeFullscreenCss
+        );
         float density = _context.getResources().getDisplayMetrics().density;
         injectSafeAreaCssVariables(
             SafeAreaInsetsSupport.physicalToCssPixels(cssTop, density),
             SafeAreaInsetsSupport.physicalToCssPixels(cssBottom, density),
-            SafeAreaInsetsSupport.physicalToCssPixels(bars.left, density),
-            SafeAreaInsetsSupport.physicalToCssPixels(bars.right, density)
+            SafeAreaInsetsSupport.physicalToCssPixels(edgeInsets.left, density),
+            SafeAreaInsetsSupport.physicalToCssPixels(edgeInsets.right, density)
         );
     }
 
@@ -7651,6 +7790,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (!openWebViewResolved && _options != null && _options.getPluginCall() != null) {
                         finalizeFailedOpenWebView("WebView renderer process exited");
                     } else {
+                        WebViewCallbacks callbacks = _options != null ? _options.getCallbacks() : null;
+                        if (callbacks != null) {
+                            String currentUrl = getUrl();
+                            callbacks.closeEvent(currentUrl != null ? currentUrl : "");
+                        }
                         dismiss();
                     }
                     return true;
