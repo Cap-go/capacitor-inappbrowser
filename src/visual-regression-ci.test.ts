@@ -27,6 +27,8 @@ const copyTree = (relativePaths: string[], workspaceDir: string) => {
   }
 };
 
+const launcherActivity = '        * Hist  #0: ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}';
+
 const createWorkspace = () => {
   const workspaceDir = mkdtempSync(path.join(tmpdir(), 'maestro-vr-'));
   const stubLogPath = path.join(workspaceDir, 'maestro-stub.log');
@@ -68,6 +70,8 @@ exit 0
 `,
   );
   chmodSync(stubMaestro, 0o755);
+  // The app is not running, and the real adb and its devices stay out of these tests.
+  writeFileSync(path.join(stubBinDir, 'adb'), `#!/bin/sh\necho '${launcherActivity}'\n`, { mode: 0o755 });
   chmodSync(path.join(workspaceDir, 'scripts', 'run-maestro-visual-regression.sh'), 0o755);
 
   return { workspaceDir, stubLogPath, stubBinDir, emptyHome };
@@ -200,6 +204,7 @@ describe('visual regression CI wiring (issue #722)', () => {
       const stubs = {
         maestro: `#!/usr/bin/env sh
 echo run >> "$WORKSPACE/maestro-runs"
+echo maestro >> "$WORKSPACE/events"
 run="$(grep -c run "$WORKSPACE/maestro-runs")"
 prev=""
 for arg in "$@"; do
@@ -215,8 +220,30 @@ case " \${FAIL_RUNS:-} " in *" $run "*) exit 7 ;; esac
 exit 0
 `,
         adb: `#!/usr/bin/env sh
-if [ -n "\${FAIL_CAPTURE:-}" ] && [ "$1" != wait-for-device ]; then exit 42; fi
+if [ -n "\${FAIL_CAPTURE:-}" ]; then
+  case "$1" in exec-out | logcat) exit 42 ;; esac
+fi
 case "$*" in
+  'shell am force-stop app.capgo.inappbrowser')
+    echo force-stop >> "$WORKSPACE/events"
+    echo "\${ACTIVITY_POLLS:-0}" > "$WORKSPACE/polls-left"
+    exit "\${FORCE_STOP_STATUS:-0}"
+    ;;
+  'shell dumpsys activity activities')
+    echo dumpsys >> "$WORKSPACE/events"
+    case "\${ACTIVITY_LIST:-}" in
+      fails) exit 1 ;;
+      unknown) echo 'some other output'; exit 0 ;;
+    esac
+    echo '${launcherActivity}'
+    # Only a history entry means that the activity still exists.
+    echo '  mLastPausedActivity: ActivityRecord{2 u0 app.capgo.inappbrowser/.MainActivity t12}'
+    left="$(cat "$WORKSPACE/polls-left")"
+    if [ "$left" -gt 0 ]; then
+      echo '        * Hist  #0: ActivityRecord{2 u0 app.capgo.inappbrowser/.MainActivity t12}'
+      echo "$((left - 1))" > "$WORKSPACE/polls-left"
+    fi
+    ;;
   'exec-out screencap -p') printf screen ;;
   'logcat -d')
     echo 'I/App: ready'
@@ -226,6 +253,9 @@ case "$*" in
     ;;
 esac
 `,
+        // A clock that only sleep moves forward keeps the bounded wait instant.
+        sleep: '#!/bin/sh\necho "$1" >> "$WORKSPACE/slept"\n',
+        date: '#!/bin/sh\necho "$(($(/bin/date +%s) + $(cat "$WORKSPACE/slept" 2>/dev/null | wc -l)))"\n',
         // macOS has no timeout command.
         timeout: '#!/bin/sh\nif [ "$1" = -k ]; then shift 2; fi\nshift\nexec "$@"\n',
       };
@@ -328,6 +358,54 @@ esac
         // A file in the way makes the diagnostics directory impossible to create.
         writeFileSync(path.join(workspace.workspaceDir, 'maestro-artifacts'), '');
         expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+      });
+    });
+
+    describe('previous app removal before the flow', () => {
+      const events = (workspaceDir: string) =>
+        readFileSync(path.join(workspaceDir, 'events'), 'utf8').trim().split('\n');
+
+      it('stops the app and starts the flow once its activities are gone', () => {
+        withWorkspace((workspace) => {
+          const result = runAndroid(workspace, { ACTIVITY_POLLS: '2' });
+          expect(result.status).toBe(0);
+          expect(result.stdout).toContain('Previous app.capgo.inappbrowser activities are gone');
+          expect(events(workspace.workspaceDir).slice(0, 5)).toEqual([
+            'force-stop',
+            'dumpsys',
+            'dumpsys',
+            'dumpsys',
+            'maestro',
+          ]);
+        });
+      });
+
+      for (const [name, env, error] of [
+        ['activities stay present', { ACTIVITY_POLLS: '999' }, 'within 20s before the Maestro flow: its activities'],
+        ['the activity list cannot be read', { ACTIVITY_LIST: 'fails' }, 'activity list could not be read'],
+        ['the activity list has no entries', { ACTIVITY_LIST: 'unknown' }, 'activity list could not be read'],
+        ['the app cannot be stopped', { FORCE_STOP_STATUS: '1' }, 'could not force-stop app.capgo.inappbrowser'],
+      ] as const) {
+        it(`fails without running Maestro when ${name}`, () => {
+          withWorkspace((workspace) => {
+            const result = runAndroid(workspace, env);
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain('ERROR: ');
+            expect(result.stderr).toContain(error);
+            expect(events(workspace.workspaceDir)).not.toContain('maestro');
+            // One poll per second, and one at the limit.
+            expect(events(workspace.workspaceDir).length).toBeLessThanOrEqual(22);
+          });
+        });
+      }
+
+      it('does not touch adb on iOS', () => {
+        withWorkspace((workspace) => {
+          writeFileSync(baselinePath(workspace.workspaceDir, 'ios'), Buffer.alloc(600, 1));
+          const result = runAndroid(workspace, {}, ['run-maestro-visual-regression.sh', 'ios', 'assert']);
+          expect(result.status).toBe(0);
+          expect(events(workspace.workspaceDir)).toEqual(['maestro']);
+        });
       });
     });
 
