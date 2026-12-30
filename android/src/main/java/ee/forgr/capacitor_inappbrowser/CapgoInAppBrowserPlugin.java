@@ -199,13 +199,18 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
 
             @Override
             public void urlChangeEvent(String url) {
+                urlChangeEvent(url, url);
+            }
+
+            @Override
+            public void urlChangeEvent(String url, String committedUrl) {
                 notifyListeners("urlChangeEvent", new JSObject().put("id", webViewId).put("url", url));
                 WebViewDialog dialog = registeredDialog(webViewId);
                 if (dialog != null && !dialog.isDismissed()) {
-                    dialog.clearPendingRequestedNavigation(url);
+                    dialog.clearPendingRequestedNavigation(committedUrl);
                 }
                 if (webViewId.equals(activeWebViewId)) {
-                    String usable = usableUrl(url);
+                    String usable = usableUrl(committedUrl);
                     if (!usable.isEmpty()) {
                         updateCurrentUrl(usable, webViewId, true);
                     }

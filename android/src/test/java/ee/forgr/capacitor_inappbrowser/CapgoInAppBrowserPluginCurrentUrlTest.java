@@ -29,9 +29,11 @@ import com.getcapacitor.PluginConfig;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -4806,8 +4808,8 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         TestPlugin plugin = pluginWithParent();
         register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL), false);
         WebViewDialog parent = parentWithStartedNavigation(plugin);
-        WebView view = parent.getManagedWebView();
-        view.getWebViewClient().doUpdateVisitedHistory(view, "data:text/html;charset=utf-8;base64,", false);
+        loadHtmlWithBaseUrl(parent, NEXT_URL);
+        reportHistory(parent, HTML_HISTORY);
         assertFalse(parent.isUncommittedLiveUrl(NEXT_URL));
         close(plugin, "other");
         assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
@@ -5011,15 +5013,325 @@ public class CapgoInAppBrowserPluginCurrentUrlTest {
         WebViewDialog parent = plugin.getDialog("parent");
         parent.getOptions().setTitle("Parent");
         installWebViewClient(parent);
-        Field base = WebViewDialog.class.getDeclaredField("bootstrapBaseUrl");
-        base.setAccessible(true);
-        base.set(parent, PARENT_URL);
+        loadHtmlWithBaseUrl(parent, PARENT_URL);
         reportLiveUrl(parent.getManagedWebView(), PARENT_URL);
         reportStart(parent, PARENT_URL);
         reportHistory(parent, "data:text/html;charset=utf-8;base64,");
         assertEquals(PARENT_URL, parent.getLastCommittedUrl());
         assertFalse(parent.isUncommittedLiveUrl(PARENT_URL));
         assertPopupInheritsParentPageOnceLive(plugin, parent, NEXT_URL);
+    }
+
+    private static final String HTML_HISTORY = "data:text/html;charset=utf-8;base64,";
+    private static final String DIRECT_HISTORY = "data:text/html,second";
+
+    /** The legacy proxy loaded the first page of the parent as HTML with a base URL, which committed. */
+    private static WebViewDialog parentWithProxyPage(TestPlugin plugin, String base) throws Exception {
+        return parentWithProxyPage(plugin, base, HTML_HISTORY);
+    }
+
+    private static WebViewDialog parentWithProxyPage(TestPlugin plugin, String base, String history) throws Exception {
+        WebViewDialog parent = plugin.getDialog("parent");
+        parent.getOptions().setTitle("Parent");
+        installWebViewClient(parent);
+        loadHtmlWithBaseUrl(parent, base);
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = base;
+        reportLiveUrl(parent.getManagedWebView(), base);
+        reportStart(parent, base);
+        reportHistory(parent, history);
+        assertEquals(base, parent.getLastCommittedUrl());
+        return parent;
+    }
+
+    @Test
+    public void clearCookiesRightAfterInitialProxyLoadTargetsItsBaseUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        parentWithProxyPage(plugin, NEXT_URL);
+        CookieManager.getInstance().setCookie(NEXT_URL, "session=target");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNull(clear.rejection);
+        assertEquals("session=del", CookieManager.getInstance().getCookie(NEXT_URL));
+    }
+
+    @Test
+    public void popupInheritsBaseUrlOfInitialProxyLoad() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, NEXT_URL);
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, PARENT_URL);
+    }
+
+    @Test
+    public void popupOfDataUrlAfterInitialProxyLoadLeavesProxyPageAlone() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL);
+        setUrlAndIdle(plugin, "parent", DIRECT_HISTORY);
+        startPage(parent, DIRECT_HISTORY);
+        commitPage(parent, DIRECT_HISTORY);
+        openPopup(plugin, parent);
+        CookieManager.getInstance().setCookie(PARENT_URL, "session=other");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals("session=other", CookieManager.getInstance().getCookie(PARENT_URL));
+        assertEquals(DIRECT_HISTORY, parent.getLastCommittedUrl());
+        assertFalse(parent.hasPendingRequestedNavigation());
+    }
+
+    @Test
+    public void dataUrlWithoutProxyCommitsAsItself() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", DIRECT_HISTORY);
+        startPage(parent, DIRECT_HISTORY);
+        commitPage(parent, DIRECT_HISTORY);
+        assertEquals(DIRECT_HISTORY, parent.getLastCommittedUrl());
+        assertFalse(parent.hasPendingRequestedNavigation());
+        openPopup(plugin, parent);
+        assertEquals(DIRECT_HISTORY, currentUrl(plugin));
+    }
+
+    @Test
+    public void dataUrlAfterInitialProxyLoadAndBlankCommitsAsItself() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL);
+        setUrlAndIdle(plugin, "parent", "about:blank");
+        commitPage(parent, "about:blank");
+        setUrlAndIdle(plugin, "parent", DIRECT_HISTORY);
+        startPage(parent, DIRECT_HISTORY);
+        commitPage(parent, DIRECT_HISTORY);
+        assertEquals(DIRECT_HISTORY, parent.getLastCommittedUrl());
+    }
+
+    @Test
+    public void showKeepsSetUrlOfPopupWhoseFirstPageOnlyStarted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog popup = popupWithStartedFirstPage(plugin);
+        close(plugin, "parent");
+        setUrlAndIdle(plugin, popup.getInstanceId(), NEWER_URL);
+        assertEquals(NEWER_URL, currentUrl(plugin));
+        reportLiveUrl(popup.getManagedWebView(), NEXT_URL);
+        assertTrue(popup.isFirstLoadUncommitted());
+        show(plugin, popup.getInstanceId());
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void showKeepsLiveSetUrlOfPopupWhoseFirstPageOnlyStarted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog popup = popupWithStartedFirstPage(plugin);
+        close(plugin, "parent");
+        setUrlAndIdle(plugin, popup.getInstanceId(), NEWER_URL);
+        reportLiveUrl(popup.getManagedWebView(), NEWER_URL);
+        show(plugin, popup.getInstanceId());
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void lateDataUrlCommitDoesNotRecordStartedPage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", DIRECT_HISTORY);
+        startPage(parent, DIRECT_HISTORY);
+        startPage(parent, NEXT_URL);
+        reportHistory(parent, DIRECT_HISTORY);
+        openPopup(plugin, parent);
+        CookieManager.getInstance().setCookie(NEXT_URL, "session=other");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertEquals("session=other", CookieManager.getInstance().getCookie(NEXT_URL));
+        assertEquals(DIRECT_HISTORY, parent.getLastCommittedUrl());
+    }
+
+    @Test
+    public void dataUrlAfterInitialProxyLoadAndOtherPageCommitsAsItself() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL);
+        startPage(parent, NEXT_URL);
+        commitPage(parent, NEXT_URL);
+        setUrlAndIdle(plugin, "parent", DIRECT_HISTORY);
+        startPage(parent, DIRECT_HISTORY);
+        commitPage(parent, DIRECT_HISTORY);
+        assertEquals(DIRECT_HISTORY, parent.getLastCommittedUrl());
+        assertFalse(parent.hasPendingRequestedNavigation());
+    }
+
+    @Test
+    public void unrelatedCloseKeepsSetUrlOfPopupWhoseFirstPageOnlyStarted() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        register(plugin, "other", dialogWithTrackedUrl(plugin.host, OWN_URL), false);
+        WebViewDialog popup = popupWithStartedFirstPage(plugin);
+        close(plugin, "parent");
+        setUrlAndIdle(plugin, popup.getInstanceId(), NEWER_URL);
+        reportLiveUrl(popup.getManagedWebView(), NEXT_URL);
+        close(plugin, "other");
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    @Test
+    public void failurePageOfInitialProxyLoadTargetsItsBaseUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL, "data:text/plain;charset=utf-8;base64,");
+        assertEquals(PARENT_URL, parent.getLastCommittedUrl());
+        assertEquals(PARENT_URL, currentUrl(plugin));
+    }
+
+    @Test
+    public void setUrlAfterOverlappingStartsIsTarget() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        startPage(parent, NEXT_URL);
+        reportStart(parent, OWN_URL);
+        reportHistory(parent, PARENT_URL);
+        setUrlAndIdle(plugin, "parent", NEWER_URL);
+        show(plugin, "parent");
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, PARENT_URL, NEXT_URL);
+    }
+
+    @Test
+    public void dataUrlAfterInitialProxyLoadCommitsAsItself() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, PARENT_URL);
+        setUrlAndIdle(plugin, "parent", DIRECT_HISTORY);
+        startPage(parent, DIRECT_HISTORY);
+        commitPage(parent, DIRECT_HISTORY);
+        assertEquals(DIRECT_HISTORY, parent.getLastCommittedUrl());
+        assertFalse(parent.hasPendingRequestedNavigation());
+    }
+
+    @Test
+    public void redirectAfterInitialProxyLoadReplacesItsBaseUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, NEXT_URL);
+        setUrlAndIdle(plugin, "parent", OWN_URL);
+        parent
+            .getManagedWebView()
+            .getWebViewClient()
+            .shouldOverrideUrlLoading(parent.getManagedWebView(), mainFrameRequest(NEWER_URL, true));
+        startPage(parent, NEWER_URL);
+        commitPage(parent, NEWER_URL);
+        assertFalse(parent.hasPendingRequestedNavigation());
+        openPopup(plugin, parent);
+        assertClearCookiesClearsOnly(plugin, NEWER_URL, NEXT_URL);
+    }
+
+    private static void loadHtmlWithBaseUrl(WebViewDialog dialog, String base) throws Exception {
+        Method load = WebViewDialog.class.getDeclaredMethod(
+            "loadHtmlWithBaseUrl",
+            WebView.class,
+            String.class,
+            String.class,
+            String.class,
+            String.class,
+            String.class
+        );
+        load.setAccessible(true);
+        load.invoke(dialog, dialog.getManagedWebView(), base, "<p>Page</p>", "text/html", "utf-8", base);
+    }
+
+    @Test
+    public void proxyPageKeepsItsBaseUrlForLaterCommitsOfTheSamePage() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, NEXT_URL);
+        // A navigation within the document while another page only started.
+        startPage(parent, OWN_URL);
+        reportHistory(parent, HTML_HISTORY);
+        assertEquals(NEXT_URL, parent.getLastCommittedUrl());
+        commitPage(parent, OWN_URL);
+        // Back to the proxy page, which getUrl() reports with its base URL.
+        startPage(parent, NEXT_URL);
+        reportHistory(parent, HTML_HISTORY);
+        assertEquals(NEXT_URL, parent.getLastCommittedUrl());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void proxyPageThatNeverCommittedIsForgottenOnceTheNewerPageCommits() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        loadHtmlWithBaseUrl(parent, NEXT_URL);
+        setUrlAndIdle(plugin, "parent", OWN_URL);
+        startPage(parent, OWN_URL);
+        commitPage(parent, OWN_URL);
+        assertFalse(parent.hasPendingRequestedNavigation());
+        reportHistory(parent, HTML_HISTORY);
+        assertEquals(HTML_HISTORY, parent.getLastCommittedUrl());
+    }
+
+    @Test
+    public void proxyPageCommitsAsItsBaseUrlAfterLateCommitOfEarlierSetUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        setUrlAndIdle(plugin, "parent", OWN_URL);
+        loadHtmlWithBaseUrl(parent, NEXT_URL);
+        // The callbacks of the earlier page arrive after the HTML was loaded.
+        startPage(parent, OWN_URL);
+        commitPage(parent, OWN_URL);
+        startPage(parent, NEXT_URL);
+        reportHistory(parent, HTML_HISTORY);
+        assertEquals(NEXT_URL, parent.getLastCommittedUrl());
+        assertClearCookiesClearsOnly(plugin, NEXT_URL, OWN_URL);
+    }
+
+    @Test
+    public void lateCommitOfProxyPageDoesNotConfirmNewerSetUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithCommittedPage(plugin);
+        loadHtmlWithBaseUrl(parent, NEXT_URL);
+        setUrlAndIdle(plugin, "parent", OWN_URL);
+        ((UrlTrackingWebView) parent.getManagedWebView()).trackedUrl = NEXT_URL;
+        reportStart(parent, HTML_HISTORY);
+        reportHistory(parent, HTML_HISTORY);
+        assertEquals(NEXT_URL, parent.getLastCommittedUrl());
+        assertTrue(parent.hasPendingRequestedNavigation());
+        startPage(parent, OWN_URL);
+        commitPage(parent, OWN_URL);
+        assertFalse(parent.hasPendingRequestedNavigation());
+        assertClearCookiesClearsOnly(plugin, OWN_URL, NEXT_URL);
+    }
+
+    @Test
+    public void inlineHtmlAfterProxyPageDoesNotTakeItsBaseUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = parentWithProxyPage(plugin, NEXT_URL);
+        // Loaded with about:blank as its base URL, while getUrl() still reports the proxy page.
+        setUrlAndIdle(plugin, "parent", "data:text/html;base64,PHA+SGk8L3A+");
+        reportHistory(parent, HTML_HISTORY);
+        assertEquals(HTML_HISTORY, parent.getLastCommittedUrl());
+        CookieManager.getInstance().setCookie(NEXT_URL, "session=other");
+        TestCall clear = new TestCall(new JSObject());
+        plugin.clearCookies(clear);
+        ShadowLooper.shadowMainLooper().idle();
+        assertNotNull(clear.rejection);
+        assertEquals("session=other", CookieManager.getInstance().getCookie(NEXT_URL));
+    }
+
+    @Test
+    public void urlChangeEventOfProxyPageKeepsItsDataUrl() throws Exception {
+        TestPlugin plugin = pluginWithParent();
+        WebViewDialog parent = plugin.getDialog("parent");
+        WebViewCallbacks target = parent.getOptions().getCallbacks();
+        List<String> reported = new ArrayList<>();
+        parent.getOptions().setCallbacks(
+            (WebViewCallbacks) java.lang.reflect.Proxy.newProxyInstance(
+                WebViewCallbacks.class.getClassLoader(),
+                new Class<?>[] { WebViewCallbacks.class },
+                (proxy, method, args) -> {
+                    if (method.getName().equals("urlChangeEvent")) {
+                        reported.add(args[0] + " " + args[1]);
+                    }
+                    return method.invoke(target, args);
+                }
+            )
+        );
+        parentWithProxyPage(plugin, NEXT_URL);
+        assertEquals(Collections.singletonList(HTML_HISTORY + " " + NEXT_URL), reported);
+        assertEquals(NEXT_URL, currentUrl(plugin));
     }
 
     /** Connects the dialog to the plugin the way openWebView() does through the options. */

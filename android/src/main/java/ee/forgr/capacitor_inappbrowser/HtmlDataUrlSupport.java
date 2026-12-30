@@ -19,6 +19,11 @@ final class HtmlDataUrlSupport {
         return url != null && url.toLowerCase(Locale.ROOT).startsWith("data:");
     }
 
+    /** loadDataWithBaseURL() commits as a data: URL that ends where the content would start. */
+    static boolean isDataUrlWithoutContent(String url) {
+        return isDataUrl(url) && url.indexOf(',') == url.length() - 1;
+    }
+
     static String parseHtml(String url) {
         if (url == null || url.isEmpty()) {
             return null;

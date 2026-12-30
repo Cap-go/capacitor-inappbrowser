@@ -725,8 +725,11 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private volatile String urlBeforePendingRequest = "";
     // Canonical URL of the latest navigation that was requested or started, until it commits, or empty. A setUrl() replaces it.
     private volatile String uncommittedNavigationUrl = "";
-    // Base URL of the HTML that the legacy proxy loads as the first page, or empty. Such a page commits as a data: URL.
-    private volatile String bootstrapBaseUrl = "";
+    // Main thread only. Base URL of the latest loadDataWithBaseURL() call until its page or a newer navigation commits, or null.
+    // It is empty for about:blank.
+    private String bootstrapBaseUrl = null;
+    // Main thread only, in canonical form. Base URLs of all pages loaded this way, which the history may return to.
+    private final Set<String> htmlBaseUrls = new HashSet<>();
     // Main thread only. Together they tell a requested navigation that ended on the page it started from apart from a late
     // callback of that page.
     private boolean pendingNavigationStarted = false;
@@ -880,27 +883,46 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
     /** Ends the navigation that committed. A late commit of another page says nothing about it. */
     private void recordNavigationCommit(String usableUrl) {
-        if (uncommittedNavigationUrl.equals(BundledAssetSupport.canonicalHistoryUrl(usableUrl))) {
+        if (!usableUrl.isEmpty() && uncommittedNavigationUrl.equals(BundledAssetSupport.canonicalHistoryUrl(usableUrl))) {
             uncommittedNavigationUrl = "";
+            // The latest navigation replaced any HTML that did not commit before it.
+            bootstrapBaseUrl = null;
         }
     }
 
+    private void loadHtmlWithBaseUrl(WebView webView, String baseUrl, String html, String mimeType, String encoding, String historyUrl) {
+        recordUncommittedNavigation(baseUrl);
+        bootstrapBaseUrl = CapgoInAppBrowserPlugin.usableUrl(baseUrl);
+        if (!bootstrapBaseUrl.isEmpty()) {
+            htmlBaseUrls.add(BundledAssetSupport.canonicalHistoryUrl(bootstrapBaseUrl));
+        }
+        webView.loadDataWithBaseURL(baseUrl, html, mimeType, encoding, historyUrl);
+    }
+
     /**
-     * The URL that getUrl() reports for a page that committed as this one. loadDataWithBaseURL() commits as a data: URL, while
-     * getUrl() reports its base URL, or already a later navigation.
+     * The URL of the page that committed as this one, to be called once per commit. loadDataWithBaseURL() commits as a data: URL
+     * without content, which stands for its base URL. A data: URL that was loaded directly stands for itself, whatever page is
+     * live or started.
      */
-    private String committedPageUrl(String url) {
-        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
+    private String takeCommittedPageUrl(String usableUrl) {
         String live = CapgoInAppBrowserPlugin.usableUrl(getUrl());
-        if (live.isEmpty() || !usable.trim().regionMatches(true, 0, "data:", 0, 5)) {
-            return usable;
+        if (!HtmlDataUrlSupport.isDataUrlWithoutContent(usableUrl) || live.equals(usableUrl)) {
+            return usableUrl;
         }
         String base = bootstrapBaseUrl;
-        String committed = lastCommittedUrl;
-        if (!base.isEmpty() && (committed.isEmpty() || committed.equals(base) || BundledAssetSupport.historyUrlsEquivalent(base, live))) {
-            return base;
+        if (base != null) {
+            bootstrapBaseUrl = null;
+            return base.isEmpty() ? usableUrl : base;
         }
-        return uncommittedNavigationUrl.equals(BundledAssetSupport.canonicalHistoryUrl(live)) ? live : usable;
+        // Without a new load this is a reload, a return through the history or a navigation within the current document.
+        if (live.isEmpty()) {
+            return usableUrl;
+        }
+        if (htmlBaseUrls.contains(BundledAssetSupport.canonicalHistoryUrl(live))) {
+            return live;
+        }
+        String committed = lastCommittedUrl;
+        return htmlBaseUrls.contains(BundledAssetSupport.canonicalHistoryUrl(committed)) ? committed : usableUrl;
     }
 
     /**
@@ -944,7 +966,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private void beginRequestedNavigation(String requestedUrl) {
         String live = CapgoInAppBrowserPlugin.usableUrl(getUrl());
         if (!hasPendingRequestedNavigation && !hasPendingBlankRequest) {
-            boolean uncommitted = isUncommittedNavigationUrl(live);
+            // A first page that only started is no previous page either.
+            boolean uncommitted = !live.isEmpty() && (isFirstLoadUncommitted() || isUncommittedNavigationUrl(live));
             urlBeforePendingRequest = uncommitted ? lastCommittedUrl : live;
             // The request replaces these navigations as well.
             if (uncommitted) {
@@ -971,7 +994,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     }
 
     void clearPendingRequestedNavigation(String url) {
-        String usable = committedPageUrl(url);
+        String usable = CapgoInAppBrowserPlugin.usableUrl(url);
         if (usable.isEmpty() || (!hasPendingRequestedNavigation && !hasPendingBlankRequest)) {
             return;
         }
@@ -1054,20 +1077,25 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         hasShownPage |= !CapgoInAppBrowserPlugin.usableUrl(url).isEmpty();
     }
 
-    private void recordCommittedUrl(String url) {
-        String usable = committedPageUrl(url);
+    /** Returns the URL of the committed page, or an empty one for about:blank. */
+    private String recordCommittedUrl(String url) {
+        String reported = CapgoInAppBrowserPlugin.usableUrl(url);
+        String usable = takeCommittedPageUrl(reported);
         recordNavigationCommit(usable);
+        // The start of HTML with a base URL may be reported with its data: URL.
+        recordNavigationCommit(reported);
         if (usable.isEmpty()) {
             // Either an explicit about:blank took effect, or the page that the requested navigation returned to was left before
             // it finished.
             if ((hasPendingBlankRequest || pendingNavigationReturned) && isLiveUrl(usable)) {
                 retirePendingRequestedNavigation();
             }
-            return;
+            return usable;
         }
         lastCommittedUrl = usable;
         hasShownPage = true;
         clearPendingRequestedNavigation(usable);
+        return usable;
     }
 
     private View getBrowserContentView() {
@@ -2728,7 +2756,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                         return;
                     }
 
-                    webView.loadDataWithBaseURL("https://download-preview.local/", previewHtml, "text/html", "utf-8", null);
+                    loadHtmlWithBaseUrl(webView, "https://download-preview.local/", previewHtml, "text/html", "utf-8", null);
                     notifyDownloadCompleted(downloadId, file, mimeType, sourceUrl, "inAppBrowser");
                 });
             } catch (IOException ioException) {
@@ -7979,13 +8007,13 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (view == null || _webView == null) {
                         return;
                     }
-                    recordCommittedUrl(url);
+                    String committedUrl = recordCommittedUrl(url);
                     applyTrustedBundledFileCrossOriginSettings(url);
                     if (BlockedHostSupport.shouldTrackUrlChangeEvent(url)) {
                         syncBundledAssetLoaderForHistoryUrl(view, url, isReload);
                     }
                     if (!isReload && BlockedHostSupport.shouldTrackUrlChangeEvent(url) && _options.getCallbacks() != null) {
-                        _options.getCallbacks().urlChangeEvent(url);
+                        _options.getCallbacks().urlChangeEvent(url, committedUrl);
                     }
                     updateNavigationButtonsState();
                     super.doUpdateVisitedHistory(view, url, isReload);
@@ -8599,7 +8627,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             return false;
         }
 
-        _webView.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
+        loadHtmlWithBaseUrl(_webView, "about:blank", html, "text/html", "utf-8", null);
         return true;
     }
 
@@ -8697,8 +8725,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (_webView == null) {
                         return;
                     }
-                    bootstrapBaseUrl = CapgoInAppBrowserPlugin.usableUrl(bootstrapUrl);
-                    _webView.loadDataWithBaseURL(bootstrapUrl, body, metadata.mimeType(), encoding, bootstrapUrl);
+                    loadHtmlWithBaseUrl(_webView, bootstrapUrl, body, metadata.mimeType(), encoding, bootstrapUrl);
                 });
             } catch (IOException error) {
                 Log.e("InAppBrowserProxy", "Initial legacy proxy bootstrap failed for: " + initialUrl, error);
@@ -8713,8 +8740,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                     if (_webView == null) {
                         return;
                     }
-                    bootstrapBaseUrl = CapgoInAppBrowserPlugin.usableUrl(initialUrl);
-                    _webView.loadDataWithBaseURL(initialUrl, failureBody, "text/plain", "utf-8", initialUrl);
+                    loadHtmlWithBaseUrl(_webView, initialUrl, failureBody, "text/plain", "utf-8", initialUrl);
                 });
             }
         });
