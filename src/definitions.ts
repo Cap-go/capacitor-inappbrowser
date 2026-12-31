@@ -1338,7 +1338,8 @@ export interface OpenWebViewOptions {
    * (an object arrives as it is, a string as `rawMessage`). This lets pages written for another
    * bridge post unchanged: for example, a page written for cordova-plugin-inappbrowser posts to
    * `cordova_iab`. Names the plugin already registers, empty names and repeats are ignored.
-   * These handlers follow `javascriptBridgeOrigins`. An empty array disables registration.
+   * These handlers follow `javascriptBridgeOrigins`. An empty `extraMessageHandlerNames` array
+   * registers no extra handlers.
    * With an allowlist, messages from disallowed origins and subframes are rejected.
    *
    * @since 9.2.0

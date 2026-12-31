@@ -6372,7 +6372,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
 
             // Tint the buttons only when a toolbar color is set, so defaults stay as they were
             applyColorToAllButtons(iconColor);
-            ((TextView) _toolbar.findViewById(R.id.closeButtonText)).setTextColor(iconColor);
+            TextView closeButtonTextForColor = _toolbar.findViewById(R.id.closeButtonText);
+            if (closeButtonTextForColor != null) {
+                closeButtonTextForColor.setTextColor(iconColor);
+            }
 
             // Also ensure status bar gets the color
             if (getWindow() != null) {
@@ -6391,7 +6394,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             Integer explicitTextColor = parseExplicitToolbarTextColor();
             if (explicitTextColor != null) {
                 accentColor = explicitTextColor;
-                ((TextView) _toolbar.findViewById(R.id.closeButtonText)).setTextColor(accentColor);
+                TextView closeButtonTextForAccent = _toolbar.findViewById(R.id.closeButtonText);
+                if (closeButtonTextForAccent != null) {
+                    closeButtonTextForAccent.setTextColor(accentColor);
+                }
             }
         }
         styleCloseButtonTextFeedback(accentColor);
@@ -6763,6 +6769,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     /** Press feedback for the closeButtonText button, which only shows when closeButtonText is set. */
     private void styleCloseButtonTextFeedback(int feedbackColor) {
         TextView closeButtonText = _toolbar.findViewById(R.id.closeButtonText);
+        if (closeButtonText == null) {
+            return;
+        }
         closeButtonText.setBackground(
             new RippleDrawable(
                 ColorStateList.valueOf(ToolbarButtonFeedbackSupport.rippleColor(feedbackColor)),

@@ -1874,7 +1874,7 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
 
     fileprivate lazy var doneBarButtonItem: UIBarButtonItem = {
         if let closeButtonText = closeButtonText?.trimmingCharacters(in: .whitespacesAndNewlines), !closeButtonText.isEmpty {
-            let barButtonItem = UIBarButtonItem(title: closeButtonText, style: .done, target: self, action: #selector(doneDidClick(sender:)))
+            let barButtonItem = UIBarButtonItem(title: closeButtonText, style: .plain, target: self, action: #selector(doneDidClick(sender:)))
             if let tintColor = self.tintColor ?? self.navigationController?.navigationBar.tintColor {
                 barButtonItem.tintColor = tintColor
             }
