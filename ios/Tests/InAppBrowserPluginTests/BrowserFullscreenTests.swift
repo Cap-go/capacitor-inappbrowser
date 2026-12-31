@@ -24,10 +24,7 @@ final class BrowserFullscreenTests: XCTestCase {
             self.root = root
             self.useWindow = useWindow
             if useWindow {
-                let window = UIWindow(frame: UIScreen.main.bounds)
-                window.rootViewController = root
-                window.makeKeyAndVisible()
-                self.window = window
+                window = PluginIntegrationTestSupport.makeKeyWindow(root: root)
             } else {
                 root.loadViewIfNeeded()
             }

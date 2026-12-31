@@ -137,6 +137,90 @@ final class StackedWebViewPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testHideDuringQueuedOpenKeepsWebViewHidden() async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let queued = try await self.supersedeQueuedOpen(plugin: plugin, host: host, with: plugin.hide)
+            XCTAssertFalse(queued.webView.superview === queued.controller.view)
+
+            _ = try await PluginIntegrationTestSupport.call(plugin.show, options: ["id": queued.id])
+            XCTAssertTrue(queued.lower.presentedViewController === queued.navigation)
+        }
+    }
+
+    @MainActor
+    func testSendToBackDuringQueuedOpenKeepsWebViewBehind() async throws {
+        try await withHostedPlugin { plugin, host, _, _ in
+            let queued = try await self.supersedeQueuedOpen(plugin: plugin, host: host, with: plugin.sendToBack)
+            XCTAssertTrue(queued.controller.isLayeredBehind)
+            XCTAssertTrue(queued.navigation.view.superview === host.bridge?.webView)
+
+            _ = try await PluginIntegrationTestSupport.call(plugin.bringToFront, options: ["id": queued.id])
+            XCTAssertTrue(queued.lower.presentedViewController === queued.navigation)
+        }
+    }
+
+    private struct QueuedOpen {
+        let id: String
+        let lower: UIViewController
+        let navigation: UINavigationController
+        let controller: WKWebViewController
+        let webView: WKWebView
+    }
+
+    /// Opens two webviews back to back, then runs the action on the second while the first is still animating.
+    @MainActor
+    private func supersedeQueuedOpen(
+        plugin: CapgoInAppBrowserPlugin,
+        host: UIViewController,
+        with action: (CAPPluginCall) -> Void
+    ) async throws -> QueuedOpen {
+        let firstOpened = expectation(description: "first open resolves")
+        let secondOpened = expectation(description: "queued open resolves")
+        var secondId: String?
+        let firstCall = try XCTUnwrap(CAPPluginCall(
+            callbackId: UUID().uuidString,
+            methodName: "openWebView",
+            options: ["url": "https://first.example.test/"],
+            success: { _, _ in firstOpened.fulfill() },
+            error: { error in XCTFail(error?.message ?? "first open failed") }
+        ))
+        let secondCall = try XCTUnwrap(CAPPluginCall(
+            callbackId: UUID().uuidString,
+            methodName: "openWebView",
+            options: ["url": "https://second.example.test/"],
+            success: { result, _ in
+                secondId = result?.data?["id"] as? String
+                secondOpened.fulfill()
+            },
+            error: { error in XCTFail(error?.message ?? "queued open failed") }
+        ))
+
+        plugin.openWebView(firstCall)
+        plugin.openWebView(secondCall)
+        _ = try await PluginIntegrationTestSupport.call(action)
+        let lower = try XCTUnwrap(host.presentedViewController)
+        XCTAssertTrue(lower.isBeingPresented, "The first webview should still be animating")
+        let navigation = try XCTUnwrap(plugin.navigationWebViewController)
+        XCTAssertFalse(lower === navigation)
+
+        await fulfillment(of: [firstOpened, secondOpened], timeout: 5)
+        await waitUntilPluginCondition { !lower.isBeingPresented }
+        // Give an uncancelled retry time to run.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertNil(navigation.presentingViewController)
+        XCTAssertNil(lower.presentedViewController)
+
+        let controller = try XCTUnwrap(navigation.viewControllers.first as? WKWebViewController)
+        return QueuedOpen(
+            id: try XCTUnwrap(secondId),
+            lower: lower,
+            navigation: navigation,
+            controller: controller,
+            webView: try XCTUnwrap(controller.capableWebView)
+        )
+    }
+
+    @MainActor
     private func assertOpenReplacesDismissedStack(
         plugin: CapgoInAppBrowserPlugin,
         host: UIViewController,

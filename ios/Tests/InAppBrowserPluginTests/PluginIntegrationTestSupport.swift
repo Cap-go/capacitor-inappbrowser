@@ -48,6 +48,17 @@ enum PluginIntegrationTestSupport {
         }
     }
 
+    /// UIKit does not finish presentations in a window outside a scene, and hide() needs a scene's key window.
+    /// ios/TestHost provides that scene.
+    @MainActor
+    static func makeKeyWindow(root: UIViewController) -> UIWindow {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        return window
+    }
+
     @MainActor
     static func makeHostedPlugin() throws -> HostedPlugin {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -56,9 +67,7 @@ enum PluginIntegrationTestSupport {
 
         let host = BridgeHost()
         host.contentDirectory = directory
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
+        let window = makeKeyWindow(root: host)
 
         let plugin = CapgoInAppBrowserPlugin()
         try XCTUnwrap(host.bridge as? CapacitorBridge).registerPluginInstance(plugin)
