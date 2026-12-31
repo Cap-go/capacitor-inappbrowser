@@ -2,6 +2,8 @@ package ee.forgr.capacitor_inappbrowser;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.graphics.drawable.ColorDrawable;
@@ -14,6 +16,7 @@ import android.view.ViewGroup;
 import android.webkit.TestWebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
+import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toolbar;
@@ -114,6 +117,30 @@ public class ToolbarOptionsRobolectricTest {
         dialog.findViewById(R.id.closeButtonText).performClick();
 
         assertTrue(clicked[0]);
+    }
+
+    @Test
+    public void defaultToolbarButtonsKeepTheirTintAndBackground() {
+        WebViewDialog dialog = present(toolbarOptions());
+
+        // Without toolbarColor the layout's own tint and flat background stay untouched
+        ImageButton closeButton = dialog.findViewById(R.id.closeButton);
+        assertNull(closeButton.getColorFilter());
+        assertTrue(closeButton.getBackground() instanceof ColorDrawable);
+        assertEquals(0xFFEEEEEF, ((ColorDrawable) closeButton.getBackground()).getColor());
+        assertNull(((ImageButton) dialog.findViewById(R.id.reloadButton)).getColorFilter());
+        assertNull(((ImageButton) dialog.findViewById(R.id.shareButton)).getColorFilter());
+    }
+
+    @Test
+    public void toolbarColorStillTintsTheButtons() {
+        Options options = toolbarOptions();
+        options.setToolbarColor("#000000");
+        WebViewDialog dialog = present(options);
+
+        ImageButton button = dialog.findViewById(R.id.closeButton);
+        assertNotNull(button.getColorFilter());
+        assertTrue(button.getBackground() instanceof RippleDrawable);
     }
 
     @Test

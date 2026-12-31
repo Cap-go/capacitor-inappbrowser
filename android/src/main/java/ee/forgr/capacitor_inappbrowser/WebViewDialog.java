@@ -6370,6 +6370,10 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             // Set title text color directly
             titleText.setTextColor(iconColor);
 
+            // Tint the buttons only when a toolbar color is set, so defaults stay as they were
+            applyColorToAllButtons(iconColor);
+            ((TextView) _toolbar.findViewById(R.id.closeButtonText)).setTextColor(iconColor);
+
             // Also ensure status bar gets the color
             if (getWindow() != null) {
                 SystemUiChromeSupport.applyLegacyStatusBarColorViaView(findViewById(R.id.status_bar_color_view), toolbarColor);
@@ -6381,7 +6385,7 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             }
         }
 
-        applyColorToAllButtons(iconColor);
+        styleCloseButtonTextFeedback();
         ProgressBar progressBar = (ProgressBar) findBrowserContentDescendant(R.id.pageLoadProgress);
         if (progressBar != null) {
             progressBar.setProgressTintList(ColorStateList.valueOf(iconColor));
@@ -6733,12 +6737,9 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         progressBar.setVisibility(progress >= 100 ? View.GONE : View.VISIBLE);
     }
 
-    /**
-     * Applies background and tint colors to all buttons in the toolbar
-     */
-    private void applyColorToAllButtons(int iconColor) {
+    /** Press feedback for the closeButtonText button, which only shows when closeButtonText is set. */
+    private void styleCloseButtonTextFeedback() {
         TextView closeButtonText = _toolbar.findViewById(R.id.closeButtonText);
-        closeButtonText.setTextColor(iconColor);
         closeButtonText.setBackground(
             new RippleDrawable(
                 ColorStateList.valueOf(ToolbarButtonFeedbackSupport.rippleColor(iconColor)),
@@ -6746,7 +6747,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
                 new ColorDrawable(Color.WHITE)
             )
         );
+    }
 
+    /**
+     * Applies background and tint colors to all buttons in the toolbar
+     */
+    private void applyColorToAllButtons(int iconColor) {
         // Get all buttons
         ImageButton backButton = _toolbar.findViewById(R.id.backButton);
         ImageButton forwardButton = _toolbar.findViewById(R.id.forwardButton);
