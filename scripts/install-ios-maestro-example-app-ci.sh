@@ -45,11 +45,19 @@ bootstatus_poll_dir=""
 bootstatus_pid=""
 warmup_log="$(mktemp "${tmp_root}/maestro-ios-warmup.XXXXXX")"
 exported_warmup_log=0
+
+kill_bootstatus_group() {
+  # The private job-control group can outlive its leader, including during cancellation.
+  if [ -n "$bootstatus_pid" ] && [ "$bootstatus_pid" -gt 1 ] && kill -0 -- "-$bootstatus_pid" 2>/dev/null; then
+    kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
+  fi
+}
+
 cleanup() {
   # Bash 3.2 read -t can leave a pending SIGALRM when SIGTERM triggers EXIT.
   trap '' ALRM
-  if [ -n "$bootstatus_pid" ] && kill -0 "$bootstatus_pid" 2>/dev/null; then
-    kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
+  kill_bootstatus_group
+  if [ -n "$bootstatus_pid" ] && [ "$bootstatus_pid" -gt 1 ] && kill -0 "$bootstatus_pid" 2>/dev/null; then
     kill -KILL "$bootstatus_pid" 2>/dev/null || true
   fi
   exec 3>&- 4>&- 2>/dev/null || true
@@ -234,10 +242,8 @@ run_bootstatus_with_deadline() {
 
   local bootstatus_status=0
   wait "$bootstatus_pid" 2>/dev/null || bootstatus_status=$?
-  # The leader can fail while descendants still occupy its private job-control group.
-  if [ "$bootstatus_status" -ne 0 ] && [ "$capped" -eq 0 ] && [ "$bootstatus_pid" -gt 1 ] &&
-    kill -0 -- "-$bootstatus_pid" 2>/dev/null; then
-    kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
+  if [ "$bootstatus_status" -ne 0 ] && [ "$capped" -eq 0 ]; then
+    kill_bootstatus_group
   fi
   bootstatus_pid=""
 

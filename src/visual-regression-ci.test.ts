@@ -908,23 +908,30 @@ esac
   });
 
   for (const bashBin of existsSync('/bin/bash') ? [defaultBash, '/bin/bash'] : [defaultBash]) {
-    it(`cleans up temp files and descendants on SIGTERM with ${bashBin}`, () => {
-      withInstallerCase(
-        {
-          bashBin,
-          env: { BOOTSTATUS: 'timeout' },
-          setup: ({ stubBinDir }) => {
-            writeBootstatusStub(stubBinDir, { termInstaller: true });
+    for (const bootstatus of ['timeout', '137']) {
+      it(`cleans up temp files and descendants on SIGTERM with ${bashBin} (bootstatus ${bootstatus})`, () => {
+        withInstallerCase(
+          {
+            bashBin,
+            env: { BOOTSTATUS: bootstatus },
+            setup: ({ stubBinDir }) => {
+              writeBootstatusStub(stubBinDir, { termInstaller: bootstatus === 'timeout' });
+            },
+            // Cancel deterministically after polling detects leader exit, before normal failure cleanup.
+            scriptTransform:
+              bootstatus === '137'
+                ? (script) => script.replace('  local bootstatus_status=0', (line) => `  kill -TERM "$$"\n${line}`)
+                : undefined,
           },
-        },
-        ({ result, workspaceDir, installerTmpDir }) => {
-          expect(result.status === 143 || result.signal === 'SIGTERM').toBe(true);
-          expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(false);
-          expect(readdirSync(installerTmpDir)).toEqual([]);
-          expectProcessesExited(workspaceDir);
-        },
-      );
-    });
+          ({ result, workspaceDir, installerTmpDir }) => {
+            expect(result.status === 143 || result.signal === 'SIGTERM').toBe(true);
+            expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(false);
+            expect(readdirSync(installerTmpDir)).toEqual([]);
+            expectProcessesExited(workspaceDir);
+          },
+        );
+      });
+    }
   }
 
   if (existsSync('/bin/bash')) {
