@@ -8,21 +8,21 @@ import PackageDescription
 // plugins.CapgoInAppBrowser.httpProxySwizzle: true compiles the swizzle instead.
 let package = Package(
     name: "CapgoCapacitorInappbrowser",
-    platforms: [.iOS(.v15)],
+    defaultLocalization: "en",
+    platforms: [.iOS(.v16)],
     products: [
         .library(
             name: "CapgoCapacitorInappbrowser",
             targets: ["InappbrowserPlugin"])
     ],
     dependencies: [
-        .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", from: "8.0.0")
+        .package(url: "https://github.com/ionic-team/capacitor.git", from: "9.0.0")
     ],
     targets: [
         .target(
             name: "InappbrowserPlugin",
             dependencies: [
-                .product(name: "Capacitor", package: "capacitor-swift-pm"),
-                .product(name: "Cordova", package: "capacitor-swift-pm")
+                .product(name: "Capacitor", package: "capacitor")
             ],
             path: "ios/Sources/InAppBrowserPlugin",
             // http-proxy-swizzle:begin

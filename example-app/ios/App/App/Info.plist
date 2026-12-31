@@ -2,8 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
-    <key>CAPACITOR_DEBUG</key>
-    <string>$(CAPACITOR_DEBUG)</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+      <!-- Lets the Maestro download lifecycle flows reach the local test server on 127.0.0.1. -->
+      <key>NSAllowsLocalNetworking</key>
+      <true/>
+    </dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
@@ -26,8 +30,6 @@
     <true/>
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>
-    <key>UIMainStoryboardFile</key>
-    <string>Main</string>
     <key>UIRequiredDeviceCapabilities</key>
     <array>
       <string>armv7</string>
@@ -51,20 +53,6 @@
     <dict>
       <key>UIApplicationSupportsMultipleScenes</key>
       <false/>
-      <key>UISceneConfigurations</key>
-      <dict>
-        <key>UIWindowSceneSessionRoleApplication</key>
-        <array>
-          <dict>
-            <key>UISceneConfigurationName</key>
-            <string>Default Configuration</string>
-            <key>UISceneDelegateClassName</key>
-            <string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
-            <key>UISceneStoryboardFile</key>
-            <string>Main</string>
-          </dict>
-        </array>
-      </dict>
     </dict>
   </dict>
 </plist>

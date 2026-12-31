@@ -11,8 +11,8 @@ Pod::Spec.new do |s|
   s.author = package['author']
   s.source = { :git => package['repository']['url'], :tag => s.version.to_s }
   s.source_files = 'ios/Sources/**/*.{swift,h,m,c,cc,mm,cpp}'
-  s.resources = ['ios/Sources/InAppBrowserPlugin/Resources/proxy-bridge.js']
-  s.ios.deployment_target = '15.0'
+  s.resources = ['ios/Sources/InAppBrowserPlugin/Resources/proxy-bridge.js', 'ios/Sources/InAppBrowserPlugin/Resources/*.lproj']
+  s.ios.deployment_target = '16.0'
   s.dependency 'Capacitor'
   s.swift_version = '5.1'
   # cap sync rewrites this block. Default compiles the stub.

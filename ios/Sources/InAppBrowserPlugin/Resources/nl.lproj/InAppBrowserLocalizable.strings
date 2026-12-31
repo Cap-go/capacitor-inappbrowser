@@ -1,0 +1,9 @@
+/* In-app browser accessibility labels. Apps can override a key by defining "InAppBrowser.<key>" in their own Localizable.strings. */
+"Back" = "Terug";
+"Forward" = "Vooruit";
+"Reload" = "Laad opnieuw";
+"Stop" = "Stop";
+"Share" = "Deel";
+"Close" = "Sluit";
+"Exit fullscreen" = "Stop schermvullende weergave";
+"Restores the browser controls" = "Herstelt de browserbediening";

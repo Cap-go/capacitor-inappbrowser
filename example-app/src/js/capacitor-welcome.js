@@ -1,4 +1,7 @@
-import { CapacitorUpdater } from '@capgo/capacitor-updater';
+// @capgo/capacitor-updater has no Capacitor 9 release yet. No-op stand-in for the example app until it does.
+const CapacitorUpdater = {
+  notifyAppReady: async () => undefined,
+};
 import { Capacitor } from '@capacitor/core';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { SystemBars, SystemBarType } from '@capacitor/core';
@@ -11,7 +14,10 @@ import {
 import { setupProxyDemoButtons } from './proxy-demo.js';
 import { setupProxyRegression } from './proxy-regression.js';
 import { attachKeyboardRegressionHarness } from './keyboard-regression.js';
+import { attachVisualRegressionHarness } from './visual-regression.js';
 import { attachFeatureSmokeHarness } from './feature-smoke.js';
+import { attachDeepLinkPreventedRegressionHarness } from './deep-link-prevented-regression.js';
+import { attachDownloadLifecycleRegressionHarness } from './download-lifecycle-regression.js';
 import { setupFullscreenDemo } from './fullscreen-demo.js';
 import { url as configuredTestWebappUrl } from './url.js';
 import { openQaToolsPanel } from './qa-tools.js';
@@ -68,6 +74,11 @@ window.customElements.define(
         padding: 20px 16px 12px;
         background: linear-gradient(160deg, var(--brand) 0%, var(--brand-strong) 100%);
         color: #fff;
+      }
+      .app-header-inner {
+        /* Same width as the cards in main, so the header lines up on wide, unfolded screens. */
+        max-width: 696px;
+        margin: 0 auto;
       }
       .app-header h1 {
         margin: 0;
@@ -224,13 +235,15 @@ window.customElements.define(
     </style>
     <div>
       <header class="app-header">
-        <h1>InAppBrowser Test App</h1>
-        <p>Try common plugin flows on device or web. Maestro regression controls live in QA tools at the bottom of the page.</p>
-        <div class="chip-row">
-          <span class="chip">openWebView</span>
-          <span class="chip">toolbar options</span>
-          <span class="chip">downloads</span>
-          <span class="chip">messaging</span>
+        <div class="app-header-inner">
+          <h1>InAppBrowser Test App</h1>
+          <p>Try common plugin flows on device or web. Maestro regression controls live in the QA tools panel above.</p>
+          <div class="chip-row">
+            <span class="chip">openWebView</span>
+            <span class="chip">toolbar options</span>
+            <span class="chip">downloads</span>
+            <span class="chip">messaging</span>
+          </div>
         </div>
       </header>
       <main>
@@ -259,6 +272,7 @@ window.customElements.define(
               <option value="blank">Blank (no toolbar)</option>
             </select>
             <label class="check"><input type="checkbox" id="native-navigation-gestures-toggle" checked /><span>Native navigation gestures (swipe)</span></label>
+            <label class="check"><input type="checkbox" id="close-confirm-toggle" /><span>Ask for confirmation before closing</span></label>
             <div class="button-row">
               <button type="button" class="button" id="open-custom-url">Open custom URL</button>
             </div>
@@ -411,7 +425,10 @@ window.customElements.define(
       const self = this;
 
       attachKeyboardRegressionHarness();
+      attachVisualRegressionHarness();
       attachFeatureSmokeHarness();
+      attachDeepLinkPreventedRegressionHarness();
+      attachDownloadLifecycleRegressionHarness();
 
       // Helper function to validate URL
       function isValidUrl(string) {
@@ -470,13 +487,10 @@ window.customElements.define(
     <script>
       const status = document.getElementById("status");
       const blob = new Blob([${JSON.stringify(content)}], { type: "text/plain" });
-      const downloadUrl = URL.createObjectURL(blob);
       const downloadLink = document.createElement("a");
-      downloadLink.href = downloadUrl;
+      downloadLink.href = URL.createObjectURL(blob);
       downloadLink.download = "capgo-download-demo.txt";
-      downloadLink.textContent = "Download sample file";
-      document.body.appendChild(downloadLink);
-      status.textContent = "Starting download...";
+      status.textContent = "Starting detached link download (FileSaver pattern)...";
       window.setTimeout(() => downloadLink.click(), 300);
     </script>
   </body>
@@ -533,6 +547,35 @@ window.customElements.define(
         }
 
         downloadListenerHandles = await Promise.all([
+          InAppBrowser.addListener('downloadStarted', (event) => {
+            const label = event.sourceUrl ? `Started: ${event.downloadId}` : `Started download ${event.downloadId}`;
+            setDownloadStatus(label, {
+              backgroundColor: '#e0f2fe',
+              color: '#075985',
+            });
+          }),
+          InAppBrowser.addListener('downloadProgress', (event) => {
+            const expected =
+              event.bytesExpected >= 0
+                ? ` / ${event.bytesExpected}`
+                : '';
+            setDownloadStatus(`Progress: ${event.bytesReceived}${expected} bytes`, {
+              backgroundColor: '#e0f2fe',
+              color: '#075985',
+            });
+          }),
+          InAppBrowser.addListener('downloadCancelled', (event) => {
+            closeOnNextDownloadEvent = false;
+            setDownloadListenerButtonLabel('Event Cancelled');
+            setMaestroDownloadStatus('Event Cancelled');
+            if (maestroRunDownloadButton) {
+              maestroRunDownloadButton.disabled = false;
+            }
+            setDownloadStatus(`Download cancelled: ${event.downloadId}`, {
+              backgroundColor: '#fef9c3',
+              color: '#854d0e',
+            });
+          }),
           InAppBrowser.addListener('downloadCompleted', (event) => {
             const successLabel = `Event OK: ${event.fileName}`;
             setDownloadListenerButtonLabel(successLabel);
@@ -910,11 +953,20 @@ window.customElements.define(
           maestroReadyBanner.textContent = 'Maestro Ready';
         }
         openQaToolsPanel();
+        attachDeepLinkPreventedRegressionHarness();
         syncMaestroNativeReady(true);
       } else if (maestroReadyBanner) {
-        maestroReadyBanner.textContent = 'Maestro Unavailable';
-        window.__capgoRunMaestroProxy = undefined;
-        syncMaestroNativeReady(false);
+        const deepLinkRunButton = document.getElementById('maestro-run-deep-link-prevented');
+        const deepLinkHarnessReady = deepLinkRunButton && !deepLinkRunButton.disabled;
+        if (deepLinkHarnessReady) {
+          maestroReadyBanner.textContent = 'Maestro Ready';
+          openQaToolsPanel();
+          syncMaestroNativeReady(true);
+        } else {
+          maestroReadyBanner.textContent = 'Maestro Unavailable';
+          window.__capgoRunMaestroProxy = undefined;
+          syncMaestroNativeReady(false);
+        }
       }
 
       setupProxyDemoButtons(self.shadowRoot);
@@ -940,6 +992,7 @@ window.customElements.define(
           const spoofUserAgent = spoofUserAgentToggle.checked;
           const toolbarType = toolbarTypeSelect.value;
           const nativeNavigationGestures = nativeNavigationGesturesToggle.checked;
+          const closeConfirm = self.shadowRoot.querySelector('#close-confirm-toggle').checked;
 
           if (!url) {
             alert('Please enter a URL');
@@ -1066,7 +1119,19 @@ window.customElements.define(
             preventDeeplink: preventDeeplink,
             enableGooglePaySupport: enableGooglePay,
             activeNativeNavigationForWebview: nativeNavigationGestures,
-            buttonNearDone: {
+          };
+
+          if (closeConfirm) {
+            options.closeModal = true;
+            options.closeModalTitle = 'Close this page?';
+            options.closeModalDescription = 'You will leave the in-app browser and return to the demo.';
+            options.closeModalOk = 'Close';
+            options.closeModalCancel = 'Stay';
+          }
+
+          // buttonNearDone is only supported by the compact toolbar; the plugin rejects it for the others.
+          if (toolbarType === 'compact') {
+            options.buttonNearDone = {
               ios: {
                 iconType: 'sf-symbol',
                 icon: 'eye.slash',
@@ -1077,8 +1142,8 @@ window.customElements.define(
                 width: 24,
                 height: 24,
               },
-            },
-          };
+            };
+          }
 
           if (spoofUserAgent) {
             options.headers = {

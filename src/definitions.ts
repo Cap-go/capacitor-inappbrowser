@@ -72,6 +72,24 @@ export type ConfirmBtnListener = (state: BtnEvent) => void;
 export type ButtonNearListener = (state: ButtonNearDoneEvent) => void;
 export type CustomSchemeInterceptedListener = (state: CustomSchemeInterceptedEvent) => void;
 
+/**
+ * Event emitted when `preventDeeplink` blocks a link that would otherwise leave the in-app browser.
+ *
+ * @since 8.28.0
+ */
+export interface DeepLinkPreventedEvent {
+  /**
+   * Webview instance id.
+   */
+  id?: string;
+  /**
+   * URL the user attempted to open while deeplink prevention was enabled.
+   */
+  url: string;
+}
+
+export type DeepLinkPreventedListener = (state: DeepLinkPreventedEvent) => void;
+
 export type WebViewPointerInputEventType = 'click' | 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel';
 export type WebViewInputEventType = WebViewPointerInputEventType | 'scroll';
 
@@ -386,6 +404,10 @@ export interface DownloadCompletedEvent {
    */
   id?: string;
   /**
+   * Identifies this download when `downloadStarted` was emitted for the same transfer.
+   */
+  downloadId?: string;
+  /**
    * Original URL that triggered the download when available.
    */
   sourceUrl?: string;
@@ -422,6 +444,10 @@ export interface DownloadFailedEvent {
    */
   id?: string;
   /**
+   * Identifies this download when `downloadStarted` was emitted for the same transfer.
+   */
+  downloadId?: string;
+  /**
    * Original URL that triggered the download when available.
    */
   sourceUrl?: string;
@@ -437,6 +463,87 @@ export interface DownloadFailedEvent {
    * Native error message.
    */
   error: string;
+}
+
+/**
+ * Event emitted when managed download handling begins.
+ *
+ * @since 8.28.0
+ */
+export interface DownloadStartedEvent {
+  /**
+   * Source webview instance id.
+   */
+  id?: string;
+  /**
+   * Identifies this download in every later event about it.
+   */
+  downloadId: string;
+  /**
+   * Original URL that triggered the download when available.
+   */
+  sourceUrl?: string;
+}
+
+/**
+ * Event emitted while a managed download is in progress.
+ * Native runtimes throttle this to at most four events per second per download.
+ *
+ * @since 8.28.0
+ */
+export interface DownloadProgressEvent {
+  /**
+   * Source webview instance id.
+   */
+  id?: string;
+  /**
+   * Same id as the matching `downloadStarted` event.
+   */
+  downloadId: string;
+  /**
+   * Bytes saved so far. The last event before `downloadCompleted` carries the final byte count.
+   */
+  bytesReceived: number;
+  /**
+   * Total size when known; `-1` when the server did not report a length.
+   */
+  bytesExpected: number;
+  /**
+   * Saved filename once known.
+   */
+  fileName?: string;
+}
+
+/**
+ * Event emitted when a managed download is cancelled before it finishes.
+ *
+ * @since 8.28.0
+ */
+export interface DownloadCancelledEvent {
+  /**
+   * Source webview instance id.
+   */
+  id?: string;
+  /**
+   * Same id as the matching `downloadStarted` event.
+   */
+  downloadId: string;
+  /**
+   * Original URL that triggered the download when available.
+   */
+  sourceUrl?: string;
+}
+
+/**
+ * Options for `cancelDownload`.
+ *
+ * @since 8.28.0
+ */
+export interface CancelDownloadOptions {
+  /**
+   * The `downloadId` from `downloadStarted` or `downloadProgress`.
+   */
+  downloadId: string;
 }
 
 /**
@@ -942,10 +1049,6 @@ export interface OpenWebViewOptions {
    */
   clientCertificate?: 'none' | 'prompt';
   /**
-   * @deprecated Use `clientCertificate: "prompt"` instead.
-   */
-  clientCertificatePrompt?: boolean;
-  /**
    * Automatically handles downloads triggered inside the webview without requiring a custom JavaScript bridge.
    *
    * When enabled:
@@ -953,7 +1056,8 @@ export interface OpenWebViewOptions {
    * - `blob:` downloads are also captured when the platform supports them.
    * - Previewable files reopen inside the in-app browser when possible (see `downloadPreview`).
    * - Other files are handed off to the native preview or viewer flow.
-   * - `downloadCompleted` and `downloadFailed` events notify the host app about the saved file.
+   * - `downloadStarted`, throttled `downloadProgress`, `downloadCompleted`, `downloadFailed`, and `downloadCancelled` events notify the host app.
+   * - Use `cancelDownload({ downloadId })` to stop a running managed download.
    *
    * @default false
    * @since 8.6.0
@@ -1462,6 +1566,8 @@ export interface OpenWebViewOptions {
    * On iOS, listing a custom scheme under `LSApplicationQueriesSchemes` is only required when
    * you rely on `canOpenURL` for that scheme (for example `instagram://`). It is not required
    * for HTTPS `authorizedAppLinks`, and `mailto`/`tel`/`sms` open without that Info.plist entry.
+   * When a blocked link would have opened externally, listen for the `deepLinkPrevented` event to
+   * receive `{ url }` (and optional `id`). The web implementation does not emit this event.
    * @since 0.1.0
    * @default false
    * @example
@@ -1469,6 +1575,21 @@ export interface OpenWebViewOptions {
    * Test URL: https://aasa-tester.capgo.app/
    */
   preventDeeplink?: boolean;
+
+  /**
+   * When true, Android sanitizes page-controlled `intent:` URLs before launching an external activity:
+   * strips an explicit component and selector, adds `CATEGORY_BROWSABLE`, and refuses to launch when
+   * the host app package would resolve to a non-exported activity (including multi-match resolver UI
+   * cases). Refusal may load `browser_fallback_url` when present and valid.
+   * When false (default), `intent:` URLs use legacy parsing and launching without those checks.
+   * **Android only**. Ignored on iOS and web.
+   *
+   * @since 8.28.0
+   * @default false
+   * @example
+   * restrictIntentToBrowsable: true
+   */
+  restrictIntentToBrowsable?: boolean;
 
   /**
    * **iOS only** — ignored on Android, which already attempts to open any custom scheme.
@@ -1537,6 +1658,9 @@ export interface OpenWebViewOptions {
    * If false, the webView will extend behind the status bar for true full-screen immersive content.
    * When true (default), respects the safe area at the top of the screen.
    * Works independently of toolbarType - use for full-screen video players, games, or immersive web apps.
+   * On iOS it also covers the side safe areas (a landscape notch, or the side status bar of devices with a
+   * vertical bar such as the iPhone Duo): when true the webView stays inside them and
+   * `--safe-area-inset-left/right` are 0; when false the webView runs edge to edge and those variables carry the insets.
    * On Android, when a toolbar is visible the toolbar itself provides that safe area; with
    * `toolbarType: 'blank'` on Android 15+ the status bar inset is applied to the webView instead.
    * @since 8.2.0
@@ -2013,6 +2137,13 @@ export interface InAppBrowserPlugin {
     listenerFunc: CustomSchemeInterceptedListener,
   ): Promise<PluginListenerHandle>;
   /**
+   * Will be triggered when `preventDeeplink` blocks a link that would leave the in-app browser.
+   * Native Android and iOS only; the web implementation does not emit this event.
+   *
+   * @since 8.28.0
+   */
+  addListener(eventName: 'deepLinkPrevented', listenerFunc: DeepLinkPreventedListener): Promise<PluginListenerHandle>;
+  /**
    * Will be triggered after native download handling saves a file locally.
    * Enable this with `handleDownloads: true` when opening the webview.
    *
@@ -2032,6 +2163,43 @@ export interface InAppBrowserPlugin {
     eventName: 'downloadFailed',
     listenerFunc: (event: DownloadFailedEvent) => void,
   ): Promise<PluginListenerHandle>;
+  /**
+   * Will be triggered when native download handling starts.
+   * Enable this with `handleDownloads: true` when opening the webview.
+   *
+   * @since 8.28.0
+   */
+  addListener(
+    eventName: 'downloadStarted',
+    listenerFunc: (event: DownloadStartedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  /**
+   * Will be triggered while a managed download is in progress (throttled on native).
+   * Enable this with `handleDownloads: true` when opening the webview.
+   *
+   * @since 8.28.0
+   */
+  addListener(
+    eventName: 'downloadProgress',
+    listenerFunc: (event: DownloadProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  /**
+   * Will be triggered when a managed download is cancelled, either by `cancelDownload` or because the webview closed mid-transfer.
+   * Enable this with `handleDownloads: true` when opening the webview.
+   *
+   * @since 8.28.0
+   */
+  addListener(
+    eventName: 'downloadCancelled',
+    listenerFunc: (event: DownloadCancelledEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  /**
+   * Ends a running managed download. The download then emits `downloadCancelled`.
+   * Resolves whether or not the download was still running.
+   *
+   * @since 8.28.0
+   */
+  cancelDownload(options: CancelDownloadOptions): Promise<void>;
   /**
    * Will be triggered whenever a page opens a popup/new window.
    * Use the returned popup id with `executeScript`, `postMessage`, `show`, `hide`, and `close`.
