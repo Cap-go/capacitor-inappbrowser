@@ -934,6 +934,29 @@ exec /bin/rm "$@"
       );
     });
 
+    it(`stops bootstatus when SIGTERM arrives before its PID is recorded with ${bashBin}`, () => {
+      withInstallerCase(
+        {
+          bashBin,
+          env: { BOOTSTATUS: 'timeout' },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir);
+          },
+          // Cancel deterministically between the launch and the PID assignment.
+          scriptTransform: (script) =>
+            script.replace('  bootstatus_pid=$!', (line) => `  echo "$!" >launched.pid\n  kill -TERM "$$"\n${line}`),
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          const launchedPid = Number(readFileSync(path.join(workspaceDir, 'launched.pid'), 'utf8').trim());
+          expect(launchedPid).toBeGreaterThan(1);
+          expect(waitForPidExit(launchedPid)).toBe(true);
+          expect(result.status === 143 || result.signal === 'SIGTERM').toBe(true);
+          expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(false);
+          expect(readdirSync(installerTmpDir)).toEqual([]);
+        },
+      );
+    });
+
     for (const bootstatus of ['timeout', '137']) {
       it(`cleans up temp files and descendants on SIGTERM with ${bashBin} (bootstatus ${bootstatus})`, () => {
         withInstallerCase(

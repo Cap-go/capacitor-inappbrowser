@@ -194,8 +194,15 @@ run_bootstatus_with_deadline() {
     *m*) had_monitor=1 ;;
     *) set -m ;;
   esac
+  # Defer SIGTERM until the PID is recorded, because cleanup cannot stop an unknown child.
+  local term_pending=0
+  trap 'term_pending=1' TERM
   "$@" </dev/null >&3 2>&1 3>&- 4>&- &
   bootstatus_pid=$!
+  trap - TERM
+  if [ "$term_pending" -eq 1 ]; then
+    kill -TERM "$$"
+  fi
   if [ "$had_monitor" -eq 0 ]; then
     set +m
   fi
