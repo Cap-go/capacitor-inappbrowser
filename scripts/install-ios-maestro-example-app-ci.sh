@@ -55,7 +55,8 @@ kill_bootstatus_group() {
 
 cleanup() {
   # Bash 3.2 read -t can leave a pending SIGALRM when SIGTERM triggers EXIT.
-  trap '' ALRM
+  # A late SIGTERM must not interrupt file removal or replace the original exit status.
+  trap '' ALRM TERM
   kill_bootstatus_group
   if [ -n "$bootstatus_pid" ] && [ "$bootstatus_pid" -gt 1 ] && kill -0 "$bootstatus_pid" 2>/dev/null; then
     kill -KILL "$bootstatus_pid" 2>/dev/null || true

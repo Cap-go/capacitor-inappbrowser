@@ -908,6 +908,32 @@ esac
   });
 
   for (const bashBin of existsSync('/bin/bash') ? [defaultBash, '/bin/bash'] : [defaultBash]) {
+    it(`preserves the failure status and removes temp files on SIGTERM during cleanup with ${bashBin}`, () => {
+      withInstallerCase(
+        {
+          bashBin,
+          env: { BOOTSTATUS: '23' },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir);
+            writeFileSync(
+              path.join(stubBinDir, 'rm'),
+              `#!/bin/sh
+case "$2" in
+  */maestro-ios-bootstatus.*) kill -TERM "$PPID" && touch sent-term ;;
+esac
+exec /bin/rm "$@"
+`,
+              { mode: 0o755 },
+            );
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expect(existsSync(path.join(workspaceDir, 'sent-term'))).toBe(true);
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, '23', 23, elapsedMs);
+        },
+      );
+    });
+
     for (const bootstatus of ['timeout', '137']) {
       it(`cleans up temp files and descendants on SIGTERM with ${bashBin} (bootstatus ${bootstatus})`, () => {
         withInstallerCase(
