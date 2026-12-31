@@ -8,3 +8,8 @@
 -keepclassmembers class ee.forgr.capacitor_inappbrowser.** {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# WebKit 1.15 rejects empty full versions through its setter. Preserve the field used to clear it.
+-keepclassmembers class androidx.webkit.UserAgentMetadata$Builder {
+    java.lang.String mFullVersion;
+}
