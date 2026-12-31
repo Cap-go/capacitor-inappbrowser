@@ -383,6 +383,8 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
     private SwipeRefreshLayout swipeRefreshLayout;
     private boolean reloadFromGestureInProgress = false;
     private WebView _webView;
+    private UserAgentClientHintsSupport userAgentClientHints;
+    private boolean customUserAgentApplied;
     private FullscreenWindowState nativeFullscreenWindow;
     private FullscreenWindowState mediaFullscreenWindow;
     private MaterialButton fullscreenExitButton;
@@ -3097,6 +3099,20 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
 
         this._webView = findViewById(R.id.browser_view);
+        // Later setUrl calls reapply the override, so capture the original only once.
+        WebSettings initialSettings = _webView.getSettings();
+        customUserAgentApplied = false;
+        userAgentClientHints = null;
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                userAgentClientHints = new UserAgentClientHintsSupport(
+                    initialSettings.getUserAgentString(),
+                    WebSettingsCompat.getUserAgentMetadata(initialSettings)
+                );
+            }
+        } catch (Exception e) {
+            Log.w("InAppBrowser", "Could not capture default user agent client hints: " + e.getMessage());
+        }
 
         this.swipeRefreshLayout = findViewById(R.id.content_browser_layout);
         if (this.swipeRefreshLayout != null) {
@@ -5672,8 +5688,26 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         }
 
         String userAgent = resolveWebViewUserAgent();
-        if (!TextUtils.isEmpty(userAgent)) {
-            _webView.getSettings().setUserAgentString(userAgent);
+        boolean hasCustomUserAgent = !TextUtils.isEmpty(userAgent);
+        if (hasCustomUserAgent || customUserAgentApplied) {
+            _webView.getSettings().setUserAgentString(hasCustomUserAgent ? userAgent : null);
+            customUserAgentApplied = hasCustomUserAgent;
+        }
+        alignUserAgentClientHints(userAgent);
+    }
+
+    // WebView sends user agent client hints (Sec-CH-UA and related headers) on every request,
+    // including redirects, and setUserAgentString doesn't change them. They keep the "Android
+    // WebView" brand, so servers that read client hints see a different browser than the custom
+    // user agent names. When the custom UA matches a known browser, align the WebView brand entry.
+    private void alignUserAgentClientHints(String userAgent) {
+        if (userAgentClientHints == null) {
+            return;
+        }
+        try {
+            userAgentClientHints.align(userAgent, (metadata) -> WebSettingsCompat.setUserAgentMetadata(_webView.getSettings(), metadata));
+        } catch (Exception e) {
+            Log.w("InAppBrowser", "Could not align user agent client hints: " + e.getMessage());
         }
     }
 
@@ -6125,12 +6159,12 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         applyTrustedBundledFileCrossOriginSettings(url);
 
         try {
+            applyWebViewUserAgent();
             if (loadHtmlDataUrlIfNeeded(url)) {
                 return;
             }
 
             Map<String, String> requestHeaders = buildRequestHeadersExcludingUserAgent();
-            applyWebViewUserAgent();
             _webView.loadUrl(url, requestHeaders);
         } catch (Exception e) {
             Log.e("InAppBrowser", "Error setting URL: " + e.getMessage());
