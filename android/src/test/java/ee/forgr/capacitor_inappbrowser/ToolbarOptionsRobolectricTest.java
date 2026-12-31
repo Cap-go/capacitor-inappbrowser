@@ -144,6 +144,73 @@ public class ToolbarOptionsRobolectricTest {
     }
 
     @Test
+    public void toolbarTextColorStylesCloseTextAndProgressWithoutToolbarColor() {
+        Options options = toolbarOptions();
+        options.setToolbarColor("");
+        options.setToolbarTextColor("#FF0000");
+        options.setCloseButtonText("Done");
+        options.setShowProgressBar(true);
+        WebViewDialog dialog = present(options);
+
+        assertEquals(0xFFFF0000, ((TextView) dialog.findViewById(R.id.closeButtonText)).getCurrentTextColor());
+        ProgressBar progressBar = dialog.findViewById(R.id.pageLoadProgress);
+        assertEquals(0xFFFF0000, progressBar.getProgressTintList().getDefaultColor());
+        // Image buttons keep their layout styling when no toolbarColor is set
+        ImageButton closeButton = dialog.findViewById(R.id.closeButton);
+        assertNull(closeButton.getColorFilter());
+        assertTrue(closeButton.getBackground() instanceof ColorDrawable);
+    }
+
+    @Test
+    public void toolbarTextColorStylesCloseTextAndProgressWhenToolbarColorIsUnset() {
+        Options options = toolbarOptions();
+        options.setToolbarTextColor("#00FF00");
+        options.setCloseButtonText("Done");
+        options.setShowProgressBar(true);
+        WebViewDialog dialog = present(options);
+
+        assertEquals(0xFF00FF00, ((TextView) dialog.findViewById(R.id.closeButtonText)).getCurrentTextColor());
+        assertEquals(0xFF00FF00, ((ProgressBar) dialog.findViewById(R.id.pageLoadProgress)).getProgressTintList().getDefaultColor());
+    }
+
+    @Test
+    public void invalidToolbarTextColorKeepsTheDefaultsWithoutToolbarColor() {
+        Options options = toolbarOptions();
+        options.setToolbarTextColor("not-a-color");
+        options.setCloseButtonText("Done");
+        options.setShowProgressBar(true);
+        WebViewDialog dialog = present(options);
+
+        assertEquals(0xFF262626, ((TextView) dialog.findViewById(R.id.closeButtonText)).getCurrentTextColor());
+        assertEquals(0xFF000000, ((ProgressBar) dialog.findViewById(R.id.pageLoadProgress)).getProgressTintList().getDefaultColor());
+    }
+
+    @Test
+    public void closeTextAndProgressKeepTheirDefaultsWithoutAnyToolbarColors() {
+        Options options = toolbarOptions();
+        options.setCloseButtonText("Done");
+        options.setShowProgressBar(true);
+        WebViewDialog dialog = present(options);
+
+        assertEquals(0xFF262626, ((TextView) dialog.findViewById(R.id.closeButtonText)).getCurrentTextColor());
+        assertEquals(0xFF000000, ((ProgressBar) dialog.findViewById(R.id.pageLoadProgress)).getProgressTintList().getDefaultColor());
+    }
+
+    @Test
+    public void toolbarTextColorStillWinsWithAToolbarColor() {
+        Options options = toolbarOptions();
+        options.setToolbarColor("#FFFFFF");
+        options.setToolbarTextColor("#0000FF");
+        options.setCloseButtonText("Done");
+        options.setShowProgressBar(true);
+        WebViewDialog dialog = present(options);
+
+        assertEquals(0xFF0000FF, ((TextView) dialog.findViewById(R.id.closeButtonText)).getCurrentTextColor());
+        assertEquals(0xFF0000FF, ((ProgressBar) dialog.findViewById(R.id.pageLoadProgress)).getProgressTintList().getDefaultColor());
+        assertNotNull(((ImageButton) dialog.findViewById(R.id.closeButton)).getColorFilter());
+    }
+
+    @Test
     public void closeButtonKeepsItsIconWithoutText() {
         Options options = toolbarOptions();
         options.setCloseButtonText("");

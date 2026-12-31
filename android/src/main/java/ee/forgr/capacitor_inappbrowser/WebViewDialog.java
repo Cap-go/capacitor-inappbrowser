@@ -6385,10 +6385,19 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
             }
         }
 
-        styleCloseButtonTextFeedback();
+        // The close text and progress bar honor an explicit toolbarTextColor even when no toolbarColor is set
+        int accentColor = this.iconColor;
+        if (TextUtils.isEmpty(_options.getToolbarColor())) {
+            Integer explicitTextColor = parseExplicitToolbarTextColor();
+            if (explicitTextColor != null) {
+                accentColor = explicitTextColor;
+                ((TextView) _toolbar.findViewById(R.id.closeButtonText)).setTextColor(accentColor);
+            }
+        }
+        styleCloseButtonTextFeedback(accentColor);
         ProgressBar progressBar = (ProgressBar) findBrowserContentDescendant(R.id.pageLoadProgress);
         if (progressBar != null) {
-            progressBar.setProgressTintList(ColorStateList.valueOf(iconColor));
+            progressBar.setProgressTintList(ColorStateList.valueOf(accentColor));
         }
 
         ImageButton closeButtonView = _toolbar.findViewById(R.id.closeButton);
@@ -6737,12 +6746,26 @@ public class WebViewDialog extends ComponentDialog implements ProxyResponseRouti
         progressBar.setVisibility(progress >= 100 ? View.GONE : View.VISIBLE);
     }
 
+    /** The parsed toolbarTextColor, or null when it is missing or not a valid color. */
+    private Integer parseExplicitToolbarTextColor() {
+        String textColor = _options.getToolbarTextColor();
+        if (textColor == null || textColor.isEmpty()) {
+            return null;
+        }
+        try {
+            return Color.parseColor(textColor);
+        } catch (IllegalArgumentException e) {
+            Log.e("InAppBrowser", "Invalid toolbar text color, using default: " + e.getMessage());
+            return null;
+        }
+    }
+
     /** Press feedback for the closeButtonText button, which only shows when closeButtonText is set. */
-    private void styleCloseButtonTextFeedback() {
+    private void styleCloseButtonTextFeedback(int feedbackColor) {
         TextView closeButtonText = _toolbar.findViewById(R.id.closeButtonText);
         closeButtonText.setBackground(
             new RippleDrawable(
-                ColorStateList.valueOf(ToolbarButtonFeedbackSupport.rippleColor(iconColor)),
+                ColorStateList.valueOf(ToolbarButtonFeedbackSupport.rippleColor(feedbackColor)),
                 null,
                 new ColorDrawable(Color.WHITE)
             )
