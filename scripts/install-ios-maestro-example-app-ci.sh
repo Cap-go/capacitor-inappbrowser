@@ -234,6 +234,11 @@ run_bootstatus_with_deadline() {
 
   local bootstatus_status=0
   wait "$bootstatus_pid" 2>/dev/null || bootstatus_status=$?
+  # The leader can fail while descendants still occupy its private job-control group.
+  if [ "$bootstatus_status" -ne 0 ] && [ "$capped" -eq 0 ] && [ "$bootstatus_pid" -gt 1 ] &&
+    kill -0 -- "-$bootstatus_pid" 2>/dev/null; then
+    kill -KILL -- "-$bootstatus_pid" 2>/dev/null || true
+  fi
   bootstatus_pid=""
 
   # Only a process killed by our deadline SIGKILL (status 137) counts as a cap.

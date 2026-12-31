@@ -1,3 +1,4 @@
+import { which } from 'bun';
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import {
@@ -439,8 +440,17 @@ esac
     expect(readdirSync(installerTmpDir)).toEqual([]);
   };
 
+  // Resolve before the installer workspace restricts PATH to stubs and system tools.
+  const defaultBash = which('bash');
+  if (!defaultBash) throw new Error('bash is required for installer tests');
+
   // Run the installer from a file, because it finds its boot helper next to itself.
-  const runInstaller = (installer: string, workspaceDir: string, env: Record<string, string>, bashBin = 'bash') => {
+  const runInstaller = (
+    installer: string,
+    workspaceDir: string,
+    env: Record<string, string>,
+    bashBin: string = defaultBash,
+  ) => {
     copyTree(['scripts/boot-ios-simulator-if-needed-ci.sh'], workspaceDir);
     writeFileSync(path.join(workspaceDir, 'scripts', 'install.sh'), installer);
     return spawnSync(bashBin, ['scripts/install.sh', 'App.app'], { cwd: workspaceDir, env, encoding: 'utf8' });
@@ -545,11 +555,11 @@ esac
         echo "$message"
       fi
     done${stallSnippet}
-    if [ "$BOOTSTATUS" = timeout ]; then
+    if [ "$BOOTSTATUS" = timeout ] || [ "$BOOTSTATUS" = 137 ] || [ "$BOOTSTATUS" = SIGKILL ]; then
       echo $$ > bootstatus.pid
       sleep 5 3>&- 4>&- >/dev/null 2>&1 &
       echo $! > descendant.pid${termSnippet}
-      exec sleep 5
+      if [ "$BOOTSTATUS" = timeout ]; then exec sleep 5; fi
     fi
     if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
     if [ "$BOOTSTATUS" = SIGKILL ]; then kill -KILL $$; fi
@@ -590,6 +600,9 @@ esac
     expect(readdirSync(installerTmpDir)).toEqual([]);
     if (bootstatus === 'timeout') {
       expectTimeoutEvidence(workspaceDir, elapsedMs);
+    }
+    if (expectedStatus === 137) {
+      expectProcessesExited(workspaceDir);
     }
     if (expectedStatus === 0) {
       // The success summary prints the first and last lines of the log.
@@ -894,7 +907,7 @@ esac
     }
   });
 
-  for (const bashBin of existsSync('/bin/bash') ? (['bash', '/bin/bash'] as const) : (['bash'] as const)) {
+  for (const bashBin of existsSync('/bin/bash') ? [defaultBash, '/bin/bash'] : [defaultBash]) {
     it(`cleans up temp files and descendants on SIGTERM with ${bashBin}`, () => {
       withInstallerCase(
         {
@@ -919,6 +932,10 @@ esac
       ['timeout', 0, false],
       ['23', 23, false],
       ['23', 23, true],
+      ['137', 137, false],
+      ['137', 137, true],
+      ['SIGKILL', 137, false],
+      ['SIGKILL', 137, true],
     ] as const) {
       it(`handles simctl bootstatus ${bootstatus}${stallInstaller ? ' with stalled installer' : ''} with /bin/bash`, () => {
         withInstallerCase(
