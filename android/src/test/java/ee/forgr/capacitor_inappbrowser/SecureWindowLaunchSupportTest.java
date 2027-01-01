@@ -9,6 +9,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -84,5 +85,23 @@ public class SecureWindowLaunchSupportTest {
 
         assertFalse(launched);
         assertTrue(fallbacks.isEmpty());
+    }
+
+    @Test
+    public void selectEphemeralProviderPrefersDefaultWhenItSupportsEphemeral() {
+        List<String> providers = Arrays.asList("a", "b");
+        assertEquals("b", SecureWindowLaunchSupport.selectEphemeralProvider(providers, "b", (pkg) -> true));
+    }
+
+    @Test
+    public void selectEphemeralProviderSkipsProvidersWithoutEphemeralSupport() {
+        List<String> providers = Arrays.asList("a", "b", "c");
+        assertEquals("c", SecureWindowLaunchSupport.selectEphemeralProvider(providers, "a", "c"::equals));
+    }
+
+    @Test
+    public void selectEphemeralProviderReturnsNullWhenNoneSupportsEphemeral() {
+        assertNull(SecureWindowLaunchSupport.selectEphemeralProvider(Arrays.asList("a"), "a", (pkg) -> false));
+        assertNull(SecureWindowLaunchSupport.selectEphemeralProvider(new ArrayList<>(), null, (pkg) -> true));
     }
 }

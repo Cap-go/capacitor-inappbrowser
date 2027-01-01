@@ -694,8 +694,9 @@ export interface OpenSecureWindowOptions {
    * If true, the browser session will be ephemeral (no cookies or browsing data are shared with the system browser).
    * On iOS, this sets `prefersEphemeralWebBrowserSession = true` on `ASWebAuthenticationSession`.
    * On Android, this enables Custom Tabs ephemeral browsing via `setEphemeralBrowsingEnabled(true)`.
-   * On Android, when no Custom Tabs browser is available, the call is rejected instead of falling back to a regular
-   * browser window (which could not keep the session isolated).
+   * On Android, the session is opened only in a Custom Tabs browser that declares ephemeral browsing support; when
+   * none is installed, the call is rejected instead of opening a regular browser window (which could not keep the
+   * session isolated).
    * @default false
    * @since 6.6.0
    */

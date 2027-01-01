@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -28,6 +29,7 @@ import androidx.browser.customtabs.CustomTabColorSchemeParams;
 import androidx.browser.customtabs.CustomTabsCallback;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.browser.customtabs.CustomTabsService;
 import androidx.browser.customtabs.CustomTabsServiceConnection;
 import androidx.browser.customtabs.CustomTabsSession;
 import androidx.core.content.ContextCompat;
@@ -2156,7 +2158,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         customTabsClient = null;
         currentSession = null;
-        claimOpenSecureWindowCall(null, false);
+        // Claim atomically (a launch may be failing on the plugin thread) and settle outside the lock.
+        PluginCall pendingSecureWindowCall = claimOpenSecureWindowCall(null, true);
+        if (pendingSecureWindowCall != null) {
+            pendingSecureWindowCall.reject("Plugin destroyed before authentication completed");
+        }
         super.handleOnDestroy();
     }
 
@@ -2285,6 +2291,17 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
 
         boolean ephemeral = Boolean.TRUE.equals(call.getBoolean("prefersEphemeralWebBrowserSession", false));
+        String ephemeralProvider = null;
+        if (ephemeral) {
+            ephemeralProvider = findEphemeralCustomTabsProvider();
+            if (ephemeralProvider == null) {
+                PluginCall failedCall = claimOpenSecureWindowCall(call, true);
+                if (failedCall != null) {
+                    failedCall.reject("No Custom Tabs browser supporting ephemeral sessions found to open auth endpoint: " + authEndpoint);
+                }
+                return;
+            }
+        }
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
         builder.setUrlBarHidingEnabled(true);
         builder.setShareState(CustomTabsIntent.SHARE_STATE_OFF);
@@ -2293,6 +2310,10 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         customTabsIntent.intent.setFlags(Intent.FLAG_ACTIVITY_NO_HISTORY | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         customTabsIntent.intent.putExtra(CustomTabsIntent.EXTRA_ENABLE_INSTANT_APPS, false);
         customTabsIntent.intent.putExtra(CustomTabsIntent.EXTRA_DISABLE_BACKGROUND_INTERACTION, false);
+        if (ephemeralProvider != null) {
+            // Target the provider that supports ephemeral browsing so a regular browser can never handle this launch.
+            customTabsIntent.intent.setPackage(ephemeralProvider);
+        }
         Uri authUri = Uri.parse(authEndpoint);
         boolean launched = SecureWindowLaunchSupport.launch(
             () -> customTabsIntent.launchUrl(getActivity(), authUri),
@@ -2310,6 +2331,32 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
                         : "No browser found to open auth endpoint: " + authEndpoint
                 );
             }
+        }
+    }
+
+    /** @return the package of a Custom Tabs provider that supports ephemeral browsing, or null when none is installed. */
+    private String findEphemeralCustomTabsProvider() {
+        Context context = getContext();
+        List<String> providers = new ArrayList<>();
+        try {
+            List<ResolveInfo> services = context
+                .getPackageManager()
+                .queryIntentServices(new Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION), 0);
+            for (ResolveInfo info : services) {
+                if (info.serviceInfo != null && !providers.contains(info.serviceInfo.packageName)) {
+                    providers.add(info.serviceInfo.packageName);
+                }
+            }
+            if (providers.isEmpty()) {
+                return null;
+            }
+            String preferred = CustomTabsClient.getPackageName(context, providers);
+            return SecureWindowLaunchSupport.selectEphemeralProvider(providers, preferred, (pkg) ->
+                CustomTabsClient.isEphemeralBrowsingSupported(context, pkg)
+            );
+        } catch (RuntimeException e) {
+            Log.w("InAppBrowser", "Could not look up Custom Tabs providers: " + e.getMessage());
+            return null;
         }
     }
 
