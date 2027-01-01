@@ -25,6 +25,19 @@
             android:id="@+id/tool_bar"
             layout="@layout/tool_bar" />
 
+        <!-- showProgressBar: drawn over the toolbar's bottom edge, so showing it moves nothing. -->
+        <ProgressBar
+            android:id="@+id/pageLoadProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="-3dp"
+            android:elevation="8dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progressBackgroundTint="@android:color/transparent"
+            android:visibility="gone" />
+
     </com.google.android.material.appbar.AppBarLayout>
 
     <include layout="@layout/content_browser" />
