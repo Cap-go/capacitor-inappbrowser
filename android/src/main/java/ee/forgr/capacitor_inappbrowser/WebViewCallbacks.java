@@ -6,7 +6,23 @@ public interface WebViewCallbacks {
     /** Drops plugin registration when openWebView fails without a user close. */
     default void releaseManagedWebViewRegistration() {}
 
+    /** Called after a renderer exit dismissed an open WebView, which stays registered. */
+    default void dismissedAfterRendererExit() {}
+
+    /** A setUrl() request ended without a commit of its own, on the page it started from or on about:blank. */
+    default void requestedNavigationRetired() {}
+
     public void urlChangeEvent(String url);
+
+    /** committedUrl is the URL of the page that committed as this one. It differs only for HTML that has a base URL. */
+    default void urlChangeEvent(String url, String committedUrl) {
+        urlChangeEvent(url);
+    }
+
+    /** Notifies listeners about a blocked navigation without marking it as the committed URL. */
+    default void blockedUrlChangeEvent(String url) {
+        urlChangeEvent(url);
+    }
 
     public void closeEvent(String url);
 

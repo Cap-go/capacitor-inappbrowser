@@ -228,6 +228,8 @@ public class Options {
     private String httpMethod = null;
     private String httpBody = null;
     private boolean popupWindowMode = false;
+    private String openerWebViewId = null;
+    private InheritedUrl inheritedUrl = null;
     private boolean hiddenPopupWindow = false;
 
     public Integer getWidth() {
@@ -882,6 +884,44 @@ public class Options {
 
     public void setHttpBody(String httpBody) {
         this.httpBody = httpBody;
+    }
+
+    /** Id of the WebView that opened this popup, or null when this is not a popup. */
+    public String getOpenerWebViewId() {
+        return openerWebViewId;
+    }
+
+    public void setOpenerWebViewId(String openerWebViewId) {
+        this.openerWebViewId = openerWebViewId;
+    }
+
+    /** URL whose origin and cookies a popup shares until it commits its own page, captured when it was opened. */
+    static final class InheritedUrl {
+
+        final String url;
+        // False when the URL was only requested in the options of the opener, not reported by its page.
+        final boolean confirmed;
+        // Ids from the opener up to the WebView that supplied the URL. They differ when the opener was a blank popup too.
+        final List<String> openerIds;
+
+        InheritedUrl(String url, boolean confirmed, List<String> openerIds) {
+            this.url = url;
+            this.confirmed = confirmed;
+            this.openerIds = openerIds;
+        }
+
+        String sourceId() {
+            return openerIds.get(openerIds.size() - 1);
+        }
+    }
+
+    /** Null when this is not a popup, or before the popup is registered. */
+    InheritedUrl getInheritedUrl() {
+        return inheritedUrl;
+    }
+
+    void setInheritedUrl(InheritedUrl inheritedUrl) {
+        this.inheritedUrl = inheritedUrl;
     }
 
     public boolean isPopupWindowMode() {

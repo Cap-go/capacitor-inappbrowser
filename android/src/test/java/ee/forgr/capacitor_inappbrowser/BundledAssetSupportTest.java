@@ -128,6 +128,106 @@ public class BundledAssetSupportTest {
     }
 
     @Test
+    public void canonicalHistoryUrlDropsOnlyTheDefaultPortOfTheScheme() {
+        assertEquals("https://next.example/page", BundledAssetSupport.canonicalHistoryUrl("https://next.example:443/page"));
+        assertEquals("http://next.example/page?q=1#top", BundledAssetSupport.canonicalHistoryUrl("HTTP://next.example:80/page?q=1#top"));
+        assertEquals("https://next.example:80/page", BundledAssetSupport.canonicalHistoryUrl("https://next.example:80/page"));
+        assertEquals("http://next.example:443/page", BundledAssetSupport.canonicalHistoryUrl("http://next.example:443/page"));
+        assertEquals("https://next.example:8443/page", BundledAssetSupport.canonicalHistoryUrl("https://next.example:8443/page"));
+        assertEquals("http://next.example:8080/page", BundledAssetSupport.canonicalHistoryUrl("http://next.example:8080/page"));
+        assertEquals("myapp://next.example:443/page", BundledAssetSupport.canonicalHistoryUrl("myapp://next.example:443/page"));
+    }
+
+    @Test
+    public void canonicalHistoryUrlTreatsPlainAndEncodedFormsAsEquivalent() {
+        String[][] forms = {
+            { "https://next.example/page?q=\u00e9", "https://next.example/page?q=%C3%A9" },
+            { "https://next.example/page?q=a b&c=\"d\"", "https://next.example/page?q=a%20b&c=%22d%22" },
+            { "https://next.example/page?q=it's", "https://next.example/page?q=it%27s" },
+            { "https://next.example/page?q=<{|}>", "https://next.example/page?q=%3C{|}%3E" },
+            { "https://next.example/page#\u00e9 top", "https://next.example/page#%C3%A9%20top" },
+            { "https://next.example/caf\u00e9 bar?q=1", "https://next.example/caf%C3%A9%20bar?q=1" },
+            { "https:\\\\next.example\\a\\b?q=1", "https://next.example/a/b?q=1" },
+            { "https://user:secret@NEXT.example:443?q=1", "https://next.example/?q=1" }
+        };
+        for (String[] form : forms) {
+            assertEquals(BundledAssetSupport.canonicalHistoryUrl(form[1]), BundledAssetSupport.canonicalHistoryUrl(form[0]));
+        }
+        assertEquals("https://next.example/page?q=%C3%A9", BundledAssetSupport.canonicalHistoryUrl(forms[0][0]));
+    }
+
+    @Test
+    public void canonicalHistoryUrlSerializesIpAddressesAndPathsLikeWebView() {
+        String[][] forms = {
+            { "https://[2001:0db8:0:0:0:0:0:1]/", "https://[2001:db8::1]/" },
+            { "https://[2001:DB8:0:0:1:0:0:1]:443/", "https://[2001:db8::1:0:0:1]/" },
+            { "https://[1:0:2:3:4:5:6:7]/", "https://[1:0:2:3:4:5:6:7]/" },
+            { "https://[1::2:3:4:5:6:7]/", "https://[1:0:2:3:4:5:6:7]/" },
+            { "https://[0:0:0:0:0:0:0:0]:8443/", "https://[::]:8443/" },
+            { "https://[1:0:0:0:0:0:0:0]/", "https://[1::]/" },
+            { "https://[::ffff:127.0.0.1]/", "https://[::ffff:7f00:1]/" },
+            { "https://127.1/", "https://127.0.0.1/" },
+            { "https://0x7f.0.0.01:8443/", "https://127.0.0.1:8443/" },
+            { "https://2130706433/", "https://127.0.0.1/" },
+            { "https://192.168.257/", "https://192.168.1.1/" },
+            { "https://127.0.0.1./", "https://127.0.0.1/" },
+            { "https://next.example/../../page", "https://next.example/page" },
+            { "https://next.example/a/%2E%2e/%2e/page", "https://next.example/page" },
+            { "https://next.example/a/b/..", "https://next.example/a/" },
+            { "https://next.example/a/.", "https://next.example/a/" },
+            { "https://next.example/..", "https://next.example/" },
+            { "https://next.example/a//../page", "https://next.example/a/page" },
+            { "https:/next.example/page", "https://next.example/page" },
+            { "https:////next.example/page", "https://next.example/page" }
+        };
+        for (String[] form : forms) {
+            assertEquals(form[1], BundledAssetSupport.canonicalHistoryUrl(form[0]));
+            assertEquals(form[1], BundledAssetSupport.canonicalHistoryUrl(form[1]));
+        }
+    }
+
+    @Test
+    public void canonicalHistoryUrlKeepsInvalidIpAddressesAndDifferentPathsApart() {
+        String[] unchanged = {
+            "https://1.2.3.4.5/",
+            "https://256.1.1.1/",
+            "https://1..2/",
+            "https://4294967296/",
+            "https://08.1/",
+            "https://127.1.example/",
+            "https://[1::2::3]/",
+            "https://[1:2:3]/",
+            "https://[::12345]/",
+            "https://[1:2:3:4:5:6:7:8:9]/",
+            "https://[1:2:3:4:5:6:7:8::]/",
+            "https://[::1.2.3]/",
+            "https://[::1:]/",
+            "https://[:1::]/",
+            "myapp://127.1/"
+        };
+        for (String url : unchanged) {
+            assertEquals(url, BundledAssetSupport.canonicalHistoryUrl(url));
+        }
+        assertFalse(BundledAssetSupport.historyUrlsEquivalent("https://next.example/a//b", "https://next.example/a/b"));
+        assertFalse(BundledAssetSupport.historyUrlsEquivalent("https://next.example/a%2Fb", "https://next.example/a/b"));
+    }
+
+    @Test
+    public void canonicalHistoryUrlKeepsDifferentUrlsApart() {
+        String[][] urls = {
+            { "https://next.example/page?q=\u00e9", "https://next.example/page?q=e" },
+            { "https://next.example/page?q=a+b", "https://next.example/page?q=a%20b" },
+            { "https://next.example/page?q=1", "https://next.example/page" },
+            { "https://next_a.example/page", "https://next_b.example/page" },
+            { "data:text/html,first", "data:text/html,second" }
+        };
+        for (String[] url : urls) {
+            assertFalse(url[0], BundledAssetSupport.historyUrlsEquivalent(url[0], url[1]));
+        }
+        assertEquals("https://next.example/page?q=100%25", BundledAssetSupport.canonicalHistoryUrl("https://next.example/page?q=100%"));
+    }
+
+    @Test
     public void keepsSameHostHttpsRemoteWithCustomAndroidScheme() {
         BundledAssetSupport.LocalConfig localConfig = new BundledAssetSupport.LocalConfig("myapp", "portal.example.com");
         String remoteUrl = "https://portal.example.com/auth/signin?state=example";
