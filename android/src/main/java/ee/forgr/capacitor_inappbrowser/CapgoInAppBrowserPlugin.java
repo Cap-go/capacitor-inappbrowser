@@ -108,8 +108,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private ActivityResultLauncher<String[]> webPermissionLauncher;
     private PluginCall pendingCameraPermissionCall;
 
-    // Guards openSecureWindowSavedCall/openSecureWindowRedirectUri: the launch runs on the plugin thread while
-    // onResume/onNewIntent run on the main thread, so the pending call must be claimed atomically before it is settled.
+    // Guards openSecureWindowSavedCall/openSecureWindowRedirectUri: registration and provider discovery run on the plugin
+    // thread, while the ownership check, the launch and onResume/onNewIntent/onDestroy run on the main thread, so the
+    // pending call must be claimed atomically before it is settled.
     private final Object openSecureWindowLock = new Object();
     private PluginCall openSecureWindowSavedCall;
     private String openSecureWindowRedirectUri;
@@ -2160,8 +2161,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         customTabsClient = null;
         currentSession = null;
-        // Claim atomically (a launch may be failing on the plugin thread) and settle outside the lock. Marking the plugin
-        // destroyed under the same lock makes calls still queued on the plugin thread reject instead of launching.
+        // Claim atomically (a plugin-thread registration or failure path may race with this main-thread callback) and settle
+        // outside the lock. Marking the plugin destroyed under the same lock makes calls still queued on the plugin thread
+        // reject instead of registering and launching.
         PluginCall pendingSecureWindowCall;
         synchronized (openSecureWindowLock) {
             openSecureWindowDestroyed = true;
@@ -2329,12 +2331,18 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             customTabsIntent.intent.setPackage(ephemeralProvider);
         }
         Uri authUri = Uri.parse(authEndpoint);
-        // Provider discovery stays on the plugin thread; the final ownership check and the launch run on the main thread
-        // so they are serialized with handleOnResume/handleOnNewIntent/handleOnDestroy.
+        // Registration and provider discovery stay on the plugin thread; the final ownership check and the launch run on the
+        // main thread so they are serialized with handleOnResume/handleOnNewIntent/handleOnDestroy.
         getActivity().runOnUiThread(() -> launchSecureWindow(call, customTabsIntent, authUri, authEndpoint, ephemeral));
     }
 
-    /** Main thread only: launches the auth endpoint unless a lifecycle callback already settled the call. */
+    /**
+     * Main thread only: launches the auth endpoint unless a lifecycle callback already settled the call.
+     *
+     * <p>The lock is released before the activity starts on purpose: the lifecycle callbacks that could settle the call
+     * also run on the main thread, so they cannot interleave between the ownership check and the launch, and holding the
+     * lock across startActivity would only block plugin-thread claims for no benefit.
+     */
     private void launchSecureWindow(
         PluginCall call,
         CustomTabsIntent customTabsIntent,
