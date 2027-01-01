@@ -113,6 +113,8 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private final Object openSecureWindowLock = new Object();
     private PluginCall openSecureWindowSavedCall;
     private String openSecureWindowRedirectUri;
+    // Set once by handleOnDestroy under openSecureWindowLock: calls still queued on the plugin thread are rejected.
+    private boolean openSecureWindowDestroyed;
 
     /**
      * Atomically removes the pending openSecureWindow call so exactly one path settles it.
@@ -2158,8 +2160,13 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         customTabsClient = null;
         currentSession = null;
-        // Claim atomically (a launch may be failing on the plugin thread) and settle outside the lock.
-        PluginCall pendingSecureWindowCall = claimOpenSecureWindowCall(null, true);
+        // Claim atomically (a launch may be failing on the plugin thread) and settle outside the lock. Marking the plugin
+        // destroyed under the same lock makes calls still queued on the plugin thread reject instead of launching.
+        PluginCall pendingSecureWindowCall;
+        synchronized (openSecureWindowLock) {
+            openSecureWindowDestroyed = true;
+            pendingSecureWindowCall = claimOpenSecureWindowCall(null, true);
+        }
         if (pendingSecureWindowCall != null) {
             pendingSecureWindowCall.reject("Plugin destroyed before authentication completed");
         }
@@ -2276,14 +2283,21 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
 
+        boolean destroyed;
         boolean alreadyInProgress;
         synchronized (openSecureWindowLock) {
+            // A call queued behind other plugin work can run after handleOnDestroy: nothing could settle it later.
+            destroyed = openSecureWindowDestroyed;
             // Like iOS, never replace an active session: that would strand the first call without a response.
-            alreadyInProgress = openSecureWindowSavedCall != null;
-            if (!alreadyInProgress) {
+            alreadyInProgress = !destroyed && openSecureWindowSavedCall != null;
+            if (!destroyed && !alreadyInProgress) {
                 openSecureWindowSavedCall = call;
                 openSecureWindowRedirectUri = redirectUri;
             }
+        }
+        if (destroyed) {
+            call.reject("Plugin destroyed before authentication completed");
+            return;
         }
         if (alreadyInProgress) {
             call.reject("An authentication session is already in progress");
@@ -2315,6 +2329,25 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             customTabsIntent.intent.setPackage(ephemeralProvider);
         }
         Uri authUri = Uri.parse(authEndpoint);
+        // Provider discovery stays on the plugin thread; the final ownership check and the launch run on the main thread
+        // so they are serialized with handleOnResume/handleOnNewIntent/handleOnDestroy.
+        getActivity().runOnUiThread(() -> launchSecureWindow(call, customTabsIntent, authUri, authEndpoint, ephemeral));
+    }
+
+    /** Main thread only: launches the auth endpoint unless a lifecycle callback already settled the call. */
+    private void launchSecureWindow(
+        PluginCall call,
+        CustomTabsIntent customTabsIntent,
+        Uri authUri,
+        String authEndpoint,
+        boolean ephemeral
+    ) {
+        synchronized (openSecureWindowLock) {
+            if (openSecureWindowSavedCall != call) {
+                // Resume, redirect or destroy settled the call while the launch was queued: never open an orphaned browser.
+                return;
+            }
+        }
         boolean launched = SecureWindowLaunchSupport.launch(
             () -> customTabsIntent.launchUrl(getActivity(), authUri),
             (fallback) -> getActivity().startActivity(fallback),

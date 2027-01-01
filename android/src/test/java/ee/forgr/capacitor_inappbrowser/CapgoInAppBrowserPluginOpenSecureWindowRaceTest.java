@@ -13,6 +13,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Looper;
 import androidx.appcompat.app.AppCompatActivity;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
@@ -29,56 +30,154 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowPackageManager;
 
 /**
- * Regression test: openSecureWindow launches on Capacitor's plugin thread while handleOnResume runs on the main thread.
- * If the activity resumes while the fallback browser launch is in progress and that launch then fails, the call must
- * still receive exactly one response and no pending secure-window state may remain.
+ * Regression tests: openSecureWindow runs on Capacitor's plugin thread while handleOnResume, handleOnNewIntent and
+ * handleOnDestroy run on the main thread. Provider discovery stays on the plugin thread; the ownership check and the
+ * browser launch are posted to the main thread. Whatever the ordering, the call must receive exactly one response,
+ * no browser may open for a call that was already settled, and no pending secure-window state may remain.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
 
     @Test
-    public void resumeDuringFailingFallbackLaunchSettlesCallExactlyOnce() throws Exception {
-        CountDownLatch inFallbackLaunch = new CountDownLatch(1);
-        CountDownLatch resumed = new CountDownLatch(1);
-        NoBrowserActivity activity = Robolectric.buildActivity(NoBrowserActivity.class).get();
-        activity.inFallbackLaunch = inFallbackLaunch;
-        activity.resumed = resumed;
+    public void resumeWhileLaunchIsQueuedSkipsLaunchAndSettlesCallExactlyOnce() throws Exception {
+        BrowserActivity activity = Robolectric.buildActivity(BrowserActivity.class).get();
         TestPlugin plugin = new TestPlugin(activity);
+        RecordingCall call = new RecordingCall(plainData());
 
-        JSObject data = new JSObject();
-        data.put("authEndpoint", "https://example.com/authorize");
-        data.put("redirectUri", "myapp://callback");
-        RecordingCall call = new RecordingCall(data);
-
-        AtomicReference<Throwable> pluginThreadError = new AtomicReference<>();
-        Thread pluginThread = new Thread(() -> {
-            try {
-                plugin.openSecureWindow(call);
-            } catch (Throwable t) {
-                pluginThreadError.set(t);
-            }
-        }, "CapacitorPlugins-test");
-        pluginThread.start();
-
-        // Custom Tabs failed and the plugin thread is now inside the fallback launch: resume the activity on the main thread.
-        assertTrue("fallback launch never started", inFallbackLaunch.await(10, TimeUnit.SECONDS));
+        runOnPluginThread(() -> plugin.openSecureWindow(call));
+        // The launch is now queued on the main thread; the activity resumes first.
+        assertEquals("launch must run on the main thread, not the plugin thread", 0, activity.launchAttempts);
         plugin.handleOnResume();
-        resumed.countDown();
+        ShadowLooper.idleMainLooper();
 
-        pluginThread.join(10_000);
-        assertTrue("plugin thread did not finish", !pluginThread.isAlive());
-        if (pluginThreadError.get() != null) {
-            throw new AssertionError("openSecureWindow threw", pluginThreadError.get());
-        }
-
-        assertEquals(2, activity.launchAttempts);
+        assertEquals("a call settled by resume must not open an orphaned browser", 0, activity.launchAttempts);
         assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
         assertEquals("reject:OAuth cancelled or no callback received", call.responses.get(0));
         assertNull(readField(plugin, "openSecureWindowSavedCall"));
+    }
+
+    @Test
+    public void failingFallbackLaunchFromPluginThreadThenResumeSettlesCallExactlyOnce() throws Exception {
+        NoBrowserActivity activity = Robolectric.buildActivity(NoBrowserActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        RecordingCall call = new RecordingCall(plainData());
+
+        runOnPluginThread(() -> plugin.openSecureWindow(call));
+        ShadowLooper.idleMainLooper();
+        plugin.handleOnResume();
+
+        assertEquals(2, activity.launchAttempts);
+        assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
+        assertEquals("reject:No browser found to open auth endpoint: https://example.com/authorize", call.responses.get(0));
+        assertNull(readField(plugin, "openSecureWindowSavedCall"));
+        assertNull(readField(plugin, "openSecureWindowRedirectUri"));
+    }
+
+    @Test
+    public void callQueuedBehindDestroyIsRejectedWithoutLaunching() throws Exception {
+        BrowserActivity activity = Robolectric.buildActivity(BrowserActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        RecordingCall call = new RecordingCall(plainData());
+
+        // Capacitor destroys the plugin and then calls quitSafely(): work already queued on the plugin thread still runs.
+        plugin.handleOnDestroy();
+        runOnPluginThread(() -> plugin.openSecureWindow(call));
+        ShadowLooper.idleMainLooper();
+
+        assertEquals("nothing may launch after destroy", 0, activity.launchAttempts);
+        assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
+        assertEquals("reject:Plugin destroyed before authentication completed", call.responses.get(0));
+        assertNull(readField(plugin, "openSecureWindowSavedCall"));
+        assertNull(readField(plugin, "openSecureWindowRedirectUri"));
+    }
+
+    @Test
+    public void destroyWhileLaunchIsQueuedSkipsLaunchAndSettlesCallExactlyOnce() throws Exception {
+        BrowserActivity activity = Robolectric.buildActivity(BrowserActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+        RecordingCall call = new RecordingCall(plainData());
+
+        runOnPluginThread(() -> plugin.openSecureWindow(call));
+        plugin.handleOnDestroy();
+        ShadowLooper.idleMainLooper();
+
+        assertEquals("a call rejected by destroy must not open an orphaned browser", 0, activity.launchAttempts);
+        assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
+        assertEquals("reject:Plugin destroyed before authentication completed", call.responses.get(0));
+        assertNull(readField(plugin, "openSecureWindowSavedCall"));
+        assertNull(readField(plugin, "openSecureWindowRedirectUri"));
+    }
+
+    @Test
+    public void destroyDuringEphemeralProviderLookupSkipsLaunchAndSettlesCallExactlyOnce() throws Exception {
+        BrowserActivity activity = Robolectric.buildActivity(BrowserActivity.class).get();
+        registerCustomTabsService(activity, "com.example.ephemeraltabs", true);
+        TestPlugin plugin = new TestPlugin(activity);
+        plugin.inProviderLookup = new CountDownLatch(1);
+        plugin.releaseProviderLookup = new CountDownLatch(1);
+        RecordingCall call = new RecordingCall(ephemeralData());
+
+        Thread pluginThread = startPluginThread(() -> plugin.openSecureWindow(call));
+        assertTrue("provider lookup never started", plugin.inProviderLookup.await(10, TimeUnit.SECONDS));
+        plugin.handleOnDestroy();
+        assertEquals("destroy must reject the pending call", 1, call.responses.size());
+        plugin.releaseProviderLookup.countDown();
+        joinPluginThread(pluginThread);
+        ShadowLooper.idleMainLooper();
+
+        assertEquals("lookup finishing after destroy must not open an orphaned browser", 0, activity.launchAttempts);
+        assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
+        assertEquals("reject:Plugin destroyed before authentication completed", call.responses.get(0));
+        assertNull(readField(plugin, "openSecureWindowSavedCall"));
+        assertNull(readField(plugin, "openSecureWindowRedirectUri"));
+    }
+
+    @Test
+    public void resumeDuringEphemeralProviderLookupSkipsLaunchAndSettlesCallExactlyOnce() throws Exception {
+        BrowserActivity activity = Robolectric.buildActivity(BrowserActivity.class).get();
+        registerCustomTabsService(activity, "com.example.ephemeraltabs", true);
+        TestPlugin plugin = new TestPlugin(activity);
+        plugin.inProviderLookup = new CountDownLatch(1);
+        plugin.releaseProviderLookup = new CountDownLatch(1);
+        RecordingCall call = new RecordingCall(ephemeralData());
+
+        Thread pluginThread = startPluginThread(() -> plugin.openSecureWindow(call));
+        assertTrue("provider lookup never started", plugin.inProviderLookup.await(10, TimeUnit.SECONDS));
+        plugin.handleOnResume();
+        plugin.releaseProviderLookup.countDown();
+        joinPluginThread(pluginThread);
+        ShadowLooper.idleMainLooper();
+
+        assertEquals("lookup finishing after resume must not open an orphaned browser", 0, activity.launchAttempts);
+        assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
+        assertEquals("reject:OAuth cancelled or no callback received", call.responses.get(0));
+        assertNull(readField(plugin, "openSecureWindowSavedCall"));
+    }
+
+    @Test
+    public void ephemeralLaunchFromPluginThreadRunsOnMainThreadAndStaysPending() throws Exception {
+        BrowserActivity activity = Robolectric.buildActivity(BrowserActivity.class).get();
+        registerCustomTabsService(activity, "com.example.ephemeraltabs", true);
+        TestPlugin plugin = new TestPlugin(activity);
+        RecordingCall call = new RecordingCall(ephemeralData());
+
+        runOnPluginThread(() -> plugin.openSecureWindow(call));
+        assertEquals(0, activity.launchAttempts);
+        ShadowLooper.idleMainLooper();
+
+        assertEquals(1, activity.launchAttempts);
+        assertEquals("com.example.ephemeraltabs", activity.lastIntent.getPackage());
+        assertEquals(Looper.getMainLooper().getThread(), activity.lastLaunchThread);
+        assertTrue("call must stay pending until redirect or resume", call.responses.isEmpty());
+
+        plugin.handleOnNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("myapp://callback?code=1")));
+        assertEquals("call must resolve exactly once, got " + call.responses, 1, call.responses.size());
+        assertEquals("resolve", call.responses.get(0));
     }
 
     @Test
@@ -158,44 +257,43 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
         assertTrue("call must stay pending until redirect or resume", call.responses.isEmpty());
     }
 
-    @Test
-    public void destroyDuringFailingFallbackLaunchSettlesCallExactlyOnce() throws Exception {
-        CountDownLatch inFallbackLaunch = new CountDownLatch(1);
-        CountDownLatch resumed = new CountDownLatch(1);
-        NoBrowserActivity activity = Robolectric.buildActivity(NoBrowserActivity.class).get();
-        activity.inFallbackLaunch = inFallbackLaunch;
-        activity.resumed = resumed;
-        TestPlugin plugin = new TestPlugin(activity);
-
+    private static JSObject plainData() {
         JSObject data = new JSObject();
         data.put("authEndpoint", "https://example.com/authorize");
         data.put("redirectUri", "myapp://callback");
-        RecordingCall call = new RecordingCall(data);
+        return data;
+    }
 
-        AtomicReference<Throwable> pluginThreadError = new AtomicReference<>();
-        Thread pluginThread = new Thread(() -> {
+    private interface ThrowingRunnable {
+        void run() throws Throwable;
+    }
+
+    private static final AtomicReference<Throwable> PLUGIN_THREAD_ERROR = new AtomicReference<>();
+
+    /** Starts work on a separate "plugin" thread, like Capacitor's CapacitorPlugins HandlerThread. */
+    private static Thread startPluginThread(ThrowingRunnable work) {
+        PLUGIN_THREAD_ERROR.set(null);
+        Thread thread = new Thread(() -> {
             try {
-                plugin.openSecureWindow(call);
+                work.run();
             } catch (Throwable t) {
-                pluginThreadError.set(t);
+                PLUGIN_THREAD_ERROR.set(t);
             }
         }, "CapacitorPlugins-test");
-        pluginThread.start();
+        thread.start();
+        return thread;
+    }
 
-        assertTrue("fallback launch never started", inFallbackLaunch.await(10, TimeUnit.SECONDS));
-        plugin.handleOnDestroy();
-        resumed.countDown();
-
-        pluginThread.join(10_000);
-        assertTrue("plugin thread did not finish", !pluginThread.isAlive());
-        if (pluginThreadError.get() != null) {
-            throw new AssertionError("openSecureWindow threw", pluginThreadError.get());
+    private static void joinPluginThread(Thread thread) throws InterruptedException {
+        thread.join(10_000);
+        assertTrue("plugin thread did not finish", !thread.isAlive());
+        if (PLUGIN_THREAD_ERROR.get() != null) {
+            throw new AssertionError("plugin thread threw", PLUGIN_THREAD_ERROR.get());
         }
+    }
 
-        assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
-        assertEquals("reject:Plugin destroyed before authentication completed", call.responses.get(0));
-        assertNull(readField(plugin, "openSecureWindowSavedCall"));
-        assertNull(readField(plugin, "openSecureWindowRedirectUri"));
+    private static void runOnPluginThread(ThrowingRunnable work) throws InterruptedException {
+        joinPluginThread(startPluginThread(work));
     }
 
     private static JSObject ephemeralData() {
@@ -272,21 +370,10 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
     public static class NoBrowserActivity extends AppCompatActivity {
 
         volatile int launchAttempts = 0;
-        CountDownLatch inFallbackLaunch;
-        CountDownLatch resumed;
 
         @Override
         public void startActivity(Intent intent, Bundle options) {
             launchAttempts++;
-            if (launchAttempts == 2 && inFallbackLaunch != null) {
-                // Fallback ACTION_VIEW launch: let the main thread resume the activity before this launch fails.
-                inFallbackLaunch.countDown();
-                try {
-                    resumed.await(10, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
             throw new ActivityNotFoundException("No Activity found to handle " + intent);
         }
     }
@@ -296,11 +383,13 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
 
         volatile int launchAttempts = 0;
         volatile Intent lastIntent;
+        volatile Thread lastLaunchThread;
 
         @Override
         public void startActivity(Intent intent, Bundle options) {
             launchAttempts++;
             lastIntent = intent;
+            lastLaunchThread = Thread.currentThread();
         }
     }
 
@@ -331,6 +420,9 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
     private static class TestPlugin extends CapgoInAppBrowserPlugin {
 
         private final AppCompatActivity host;
+        /** When set, the first getContext() call on the plugin thread (the start of provider lookup) pauses here. */
+        volatile CountDownLatch inProviderLookup;
+        volatile CountDownLatch releaseProviderLookup;
 
         TestPlugin(AppCompatActivity host) {
             this.host = host;
@@ -343,6 +435,15 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
 
         @Override
         public Context getContext() {
+            CountDownLatch entered = inProviderLookup;
+            if (entered != null && Thread.currentThread().getName().equals("CapacitorPlugins-test") && entered.getCount() > 0) {
+                entered.countDown();
+                try {
+                    releaseProviderLookup.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             return host;
         }
     }
