@@ -106,8 +106,32 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private ActivityResultLauncher<String[]> webPermissionLauncher;
     private PluginCall pendingCameraPermissionCall;
 
+    // Guards openSecureWindowSavedCall/openSecureWindowRedirectUri: the launch runs on the plugin thread while
+    // onResume/onNewIntent run on the main thread, so the pending call must be claimed atomically before it is settled.
+    private final Object openSecureWindowLock = new Object();
     private PluginCall openSecureWindowSavedCall;
     private String openSecureWindowRedirectUri;
+
+    /**
+     * Atomically removes the pending openSecureWindow call so exactly one path settles it.
+     *
+     * @param expected when non-null, only claim if the pending call is this call; when null, claim whatever is pending.
+     * @param clearRedirectUri also forget the redirect URI of the claimed call.
+     * @return the claimed call, or null if another path already claimed it.
+     */
+    private PluginCall claimOpenSecureWindowCall(PluginCall expected, boolean clearRedirectUri) {
+        synchronized (openSecureWindowLock) {
+            PluginCall pending = openSecureWindowSavedCall;
+            if (pending == null || (expected != null && pending != expected)) {
+                return null;
+            }
+            openSecureWindowSavedCall = null;
+            if (clearRedirectUri) {
+                openSecureWindowRedirectUri = null;
+            }
+            return pending;
+        }
+    }
 
     @Override
     public void load() {
@@ -2057,9 +2081,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         customTabsLifecycleSupport.onResume(customTabsBinder);
 
         // If we have a saved call and user returned without callback, reject
-        if (openSecureWindowSavedCall != null) {
-            openSecureWindowSavedCall.reject("OAuth cancelled or no callback received");
-            openSecureWindowSavedCall = null;
+        PluginCall pendingSecureWindowCall = claimOpenSecureWindowCall(null, false);
+        if (pendingSecureWindowCall != null) {
+            pendingSecureWindowCall.reject("OAuth cancelled or no callback received");
         }
     }
 
@@ -2132,7 +2156,7 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         customTabsClient = null;
         currentSession = null;
-        openSecureWindowSavedCall = null;
+        claimOpenSecureWindowCall(null, false);
         super.handleOnDestroy();
     }
 
@@ -2246,8 +2270,10 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
 
-        openSecureWindowSavedCall = call;
-        openSecureWindowRedirectUri = redirectUri;
+        synchronized (openSecureWindowLock) {
+            openSecureWindowSavedCall = call;
+            openSecureWindowRedirectUri = redirectUri;
+        }
 
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
         builder.setUrlBarHidingEnabled(true);
@@ -2264,11 +2290,11 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             authUri
         );
         if (!launched) {
-            if (openSecureWindowSavedCall == call) {
-                openSecureWindowSavedCall = null;
-                openSecureWindowRedirectUri = null;
+            // Only reject if no lifecycle callback (e.g. onResume) already settled this call meanwhile.
+            PluginCall failedCall = claimOpenSecureWindowCall(call, true);
+            if (failedCall != null) {
+                failedCall.reject("No browser found to open auth endpoint: " + authEndpoint);
             }
-            call.reject("No browser found to open auth endpoint: " + authEndpoint);
         }
     }
 
@@ -2285,27 +2311,30 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
 
-        if (openSecureWindowRedirectUri == null) {
-            return;
+        PluginCall redirectCall;
+        synchronized (openSecureWindowLock) {
+            if (openSecureWindowRedirectUri == null) {
+                return;
+            }
+
+            if (uri.getHost() == null || !uri.toString().startsWith(openSecureWindowRedirectUri)) {
+                return;
+            }
+
+            redirectCall = claimOpenSecureWindowCall(null, false);
         }
 
-        if (uri.getHost() == null || !uri.toString().startsWith(openSecureWindowRedirectUri)) {
+        if (redirectCall == null) {
             return;
         }
 
         try {
             // Resolve the original call with the callback url
-            if (openSecureWindowSavedCall != null) {
-                final JSObject ret = new JSObject();
-                ret.put("redirectedUri", uri.toString());
-                openSecureWindowSavedCall.resolve(ret);
-                openSecureWindowSavedCall = null;
-            }
+            final JSObject ret = new JSObject();
+            ret.put("redirectedUri", uri.toString());
+            redirectCall.resolve(ret);
         } catch (Exception e) {
-            if (openSecureWindowSavedCall != null) {
-                openSecureWindowSavedCall.reject("Failed to process OAuth callback", e);
-                openSecureWindowSavedCall = null;
-            }
+            redirectCall.reject("Failed to process OAuth callback", e);
         }
     }
 }
