@@ -2257,7 +2257,19 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         customTabsIntent.intent.setFlags(Intent.FLAG_ACTIVITY_NO_HISTORY | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         customTabsIntent.intent.putExtra(CustomTabsIntent.EXTRA_ENABLE_INSTANT_APPS, false);
         customTabsIntent.intent.putExtra(CustomTabsIntent.EXTRA_DISABLE_BACKGROUND_INTERACTION, false);
-        customTabsIntent.launchUrl(getActivity(), Uri.parse(authEndpoint));
+        Uri authUri = Uri.parse(authEndpoint);
+        boolean launched = SecureWindowLaunchSupport.launch(
+            () -> customTabsIntent.launchUrl(getActivity(), authUri),
+            (fallback) -> getActivity().startActivity(fallback),
+            authUri
+        );
+        if (!launched) {
+            if (openSecureWindowSavedCall == call) {
+                openSecureWindowSavedCall = null;
+                openSecureWindowRedirectUri = null;
+            }
+            call.reject("No browser found to open auth endpoint: " + authEndpoint);
+        }
     }
 
     @Override
