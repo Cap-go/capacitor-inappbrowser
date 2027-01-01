@@ -94,6 +94,57 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
         assertNull(readField(plugin, "openSecureWindowRedirectUri"));
     }
 
+    @Test
+    public void ephemeralRequestSkipsPlainFallbackAndRejectsOnce() throws Exception {
+        NoBrowserActivity activity = Robolectric.buildActivity(NoBrowserActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        JSObject data = new JSObject();
+        data.put("authEndpoint", "https://example.com/authorize");
+        data.put("redirectUri", "myapp://callback");
+        data.put("prefersEphemeralWebBrowserSession", true);
+        RecordingCall call = new RecordingCall(data);
+
+        plugin.openSecureWindow(call);
+        plugin.handleOnResume();
+
+        assertEquals("ephemeral request must not retry with a plain browser intent", 1, activity.launchAttempts);
+        assertEquals("call must be settled exactly once, got " + call.responses, 1, call.responses.size());
+        assertTrue(call.responses.get(0).startsWith("reject:"));
+        assertNull(readField(plugin, "openSecureWindowSavedCall"));
+        assertNull(readField(plugin, "openSecureWindowRedirectUri"));
+    }
+
+    @Test
+    public void overlappingCallIsRejectedAndFirstCallStillResolves() throws Exception {
+        BrowserActivity activity = Robolectric.buildActivity(BrowserActivity.class).get();
+        TestPlugin plugin = new TestPlugin(activity);
+
+        JSObject dataA = new JSObject();
+        dataA.put("authEndpoint", "https://example.com/authorize?a");
+        dataA.put("redirectUri", "myapp://callback-a");
+        RecordingCall callA = new RecordingCall(dataA);
+        JSObject dataB = new JSObject();
+        dataB.put("authEndpoint", "https://example.com/authorize?b");
+        dataB.put("redirectUri", "myapp://callback-b");
+        RecordingCall callB = new RecordingCall(dataB);
+
+        plugin.openSecureWindow(callA);
+        plugin.openSecureWindow(callB);
+
+        assertEquals("only the first call may launch a browser", 1, activity.launchAttempts);
+        assertEquals("second call must be rejected exactly once, got " + callB.responses, 1, callB.responses.size());
+        assertEquals("reject:An authentication session is already in progress", callB.responses.get(0));
+        assertTrue("first call must still be pending", callA.responses.isEmpty());
+
+        plugin.handleOnNewIntent(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("myapp://callback-a?code=1")));
+
+        assertEquals("first call must resolve exactly once, got " + callA.responses, 1, callA.responses.size());
+        assertEquals("resolve", callA.responses.get(0));
+        assertEquals(1, callB.responses.size());
+        assertNull(readField(plugin, "openSecureWindowSavedCall"));
+    }
+
     private static Object readField(CapgoInAppBrowserPlugin plugin, String name) throws Exception {
         Field field = CapgoInAppBrowserPlugin.class.getDeclaredField(name);
         field.setAccessible(true);
@@ -123,6 +174,17 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
         }
     }
 
+    /** Activity with a browser installed: every launch succeeds. */
+    public static class BrowserActivity extends AppCompatActivity {
+
+        volatile int launchAttempts = 0;
+
+        @Override
+        public void startActivity(Intent intent, Bundle options) {
+            launchAttempts++;
+        }
+    }
+
     private static class RecordingCall extends PluginCall {
 
         final List<String> responses = new CopyOnWriteArrayList<>();
@@ -133,6 +195,11 @@ public class CapgoInAppBrowserPluginOpenSecureWindowRaceTest {
 
         @Override
         public void successCallback(PluginResult successResult) {
+            responses.add("resolve");
+        }
+
+        @Override
+        public void resolve(JSObject data) {
             responses.add("resolve");
         }
 

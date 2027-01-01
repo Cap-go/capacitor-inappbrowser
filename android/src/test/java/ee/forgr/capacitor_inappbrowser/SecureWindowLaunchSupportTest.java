@@ -68,4 +68,21 @@ public class SecureWindowLaunchSupportTest {
 
         assertFalse(launched);
     }
+
+    @Test
+    public void skipsPlainFallbackWhenNotAllowed() {
+        List<Intent> fallbacks = new ArrayList<>();
+
+        boolean launched = SecureWindowLaunchSupport.launch(
+            () -> {
+                throw new ActivityNotFoundException("no custom tabs");
+            },
+            fallbacks::add,
+            AUTH_URI,
+            false
+        );
+
+        assertFalse(launched);
+        assertTrue(fallbacks.isEmpty());
+    }
 }

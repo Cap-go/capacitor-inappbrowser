@@ -2270,15 +2270,25 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
 
+        boolean alreadyInProgress;
         synchronized (openSecureWindowLock) {
-            openSecureWindowSavedCall = call;
-            openSecureWindowRedirectUri = redirectUri;
+            // Like iOS, never replace an active session: that would strand the first call without a response.
+            alreadyInProgress = openSecureWindowSavedCall != null;
+            if (!alreadyInProgress) {
+                openSecureWindowSavedCall = call;
+                openSecureWindowRedirectUri = redirectUri;
+            }
+        }
+        if (alreadyInProgress) {
+            call.reject("An authentication session is already in progress");
+            return;
         }
 
+        boolean ephemeral = Boolean.TRUE.equals(call.getBoolean("prefersEphemeralWebBrowserSession", false));
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
         builder.setUrlBarHidingEnabled(true);
         builder.setShareState(CustomTabsIntent.SHARE_STATE_OFF);
-        builder.setEphemeralBrowsingEnabled(Boolean.TRUE.equals(call.getBoolean("prefersEphemeralWebBrowserSession", false)));
+        builder.setEphemeralBrowsingEnabled(ephemeral);
         CustomTabsIntent customTabsIntent = builder.build();
         customTabsIntent.intent.setFlags(Intent.FLAG_ACTIVITY_NO_HISTORY | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         customTabsIntent.intent.putExtra(CustomTabsIntent.EXTRA_ENABLE_INSTANT_APPS, false);
@@ -2287,13 +2297,18 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         boolean launched = SecureWindowLaunchSupport.launch(
             () -> customTabsIntent.launchUrl(getActivity(), authUri),
             (fallback) -> getActivity().startActivity(fallback),
-            authUri
+            authUri,
+            !ephemeral
         );
         if (!launched) {
             // Only reject if no lifecycle callback (e.g. onResume) already settled this call meanwhile.
             PluginCall failedCall = claimOpenSecureWindowCall(call, true);
             if (failedCall != null) {
-                failedCall.reject("No browser found to open auth endpoint: " + authEndpoint);
+                failedCall.reject(
+                    ephemeral
+                        ? "No Custom Tabs browser found to open auth endpoint with an ephemeral session: " + authEndpoint
+                        : "No browser found to open auth endpoint: " + authEndpoint
+                );
             }
         }
     }
