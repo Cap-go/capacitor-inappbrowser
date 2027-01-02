@@ -1,4 +1,5 @@
 import { InAppBrowser, ToolBarType, addProxyHandler } from "@capgo/capacitor-inappbrowser";
+import { createProxyRegressionRunCoordinator } from "./proxy-regression-run-state.js";
 
 const ENTRY_URL = "https://proxy.capgo.test/entry";
 const SCRIPT_URL = "https://proxy.capgo.test/app.js";
@@ -123,11 +124,9 @@ export function setupProxyRegression(root, options = {}) {
       ? options.onRunningChange
       : () => {};
 
+  const runCoordinator = createProxyRegressionRunCoordinator();
   let proxyHandle = null;
   let listenerHandles = [];
-  let browserOpened = false;
-  let completed = false;
-  let keepBrowserOpenOnFinish = false;
 
   const resetState = async () => {
     const handles = listenerHandles;
@@ -151,31 +150,92 @@ export function setupProxyRegression(root, options = {}) {
     notifyStatusChange(message, details);
   };
 
-  const finish = async (message, details = "", shouldCloseBrowser = true) => {
-    completed = true;
-    setStatus(message, details);
-    runButton.disabled = false;
-    notifyRunningChange(false);
-    const shouldClose = browserOpened && shouldCloseBrowser && !keepBrowserOpenOnFinish;
-    browserOpened = false;
-    await resetState();
-    if (shouldClose) {
-      try {
-        await InAppBrowser.close();
-      } catch (_error) {}
-    }
-  };
-
   const runRegression = async (runOptions = {}) => {
     if (runButton.disabled) {
       return;
     }
 
-    keepBrowserOpenOnFinish = Boolean(runOptions.keepBrowserOpenOnFinish);
+    const run = runCoordinator.beginRun();
+    const runKeepBrowserOpenOnFinish = Boolean(runOptions.keepBrowserOpenOnFinish);
+    let runBrowserOpened = false;
+
+    const finishRun = async (message, details = "", shouldCloseBrowser = true) => {
+      if (!run.completeRun()) {
+        return;
+      }
+      setStatus(message, details);
+      const shouldClose = runBrowserOpened && shouldCloseBrowser && !runKeepBrowserOpenOnFinish;
+      const idToClose = run.runProxyWebViewId;
+      runBrowserOpened = false;
+      run.clearOpenedId();
+      await resetState();
+      if (shouldClose && idToClose) {
+        try {
+          await InAppBrowser.close({ id: idToClose });
+        } catch (_error) {}
+      } else if (shouldClose) {
+        try {
+          await InAppBrowser.close();
+        } catch (_error) {}
+      }
+      if (!run.isActiveRun()) {
+        return;
+      }
+      runButton.disabled = false;
+      notifyRunningChange(false);
+    };
+
+    const handleEarlyRendererClose = async () => {
+      if (!run.completeRun()) {
+        return;
+      }
+      runBrowserOpened = false;
+      run.clearOpenedId();
+      await resetState();
+      if (!run.isActiveRun()) {
+        return;
+      }
+      runButton.disabled = false;
+      setStatus("Proxy regression failed", "Browser closed before results arrived");
+      notifyRunningChange(false);
+    };
+
+    const maybeHandleCloseEvent = async (eventId) => {
+      const outcome = run.recordCloseEventId(eventId);
+      if (outcome === "early_close") {
+        await handleEarlyRendererClose();
+      }
+    };
+
+    const handleProxyRegressionMessage = async (detail) => {
+      if (detail.state === "passed") {
+        await finishRun(
+          "Proxy regression passed",
+          `${detail.scriptMessage} | ${detail.fetchMessage} | ${detail.xhrMessage}`,
+        );
+        return;
+      }
+      await finishRun("Proxy regression failed", detail.reason ?? "Unknown proxy error");
+    };
+
+    const replayBufferedEvents = async (drained) => {
+      if (!drained) {
+        return;
+      }
+      if (drained.pageLoadError) {
+        await finishRun("Proxy regression failed", "pageLoadError");
+        return;
+      }
+      for (const detail of drained.proxyMessages) {
+        await handleProxyRegressionMessage(detail);
+        if (run.runCompleted) {
+          return;
+        }
+      }
+    };
+
     runButton.disabled = true;
     notifyRunningChange(true);
-    browserOpened = false;
-    completed = false;
     setStatus("Proxy regression running...", "");
 
     await resetState();
@@ -208,52 +268,80 @@ export function setupProxyRegression(root, options = {}) {
 
     listenerHandles.push(
       await InAppBrowser.addListener("messageFromWebview", async (event) => {
+        if (!run.isActiveRun() || run.runCompleted) {
+          return;
+        }
         const detail = event.detail ?? {};
-        if (detail.type !== "proxyRegression") {
-          return;
-        }
-
-        if (detail.state === "passed") {
-          await finish(
-            "Proxy regression passed",
-            `${detail.scriptMessage} | ${detail.fetchMessage} | ${detail.xhrMessage}`,
-          );
-          return;
-        }
-
-        await finish("Proxy regression failed", detail.reason ?? "Unknown proxy error");
-      }),
-    );
-
-    listenerHandles.push(
-      await InAppBrowser.addListener("pageLoadError", async () => {
-        if (!completed) {
-          await finish("Proxy regression failed", "pageLoadError");
+        const outcome = run.recordProxyMessage(event.id, detail);
+        if (outcome === "deliver") {
+          await handleProxyRegressionMessage(detail);
         }
       }),
     );
 
     listenerHandles.push(
-      await InAppBrowser.addListener("closeEvent", async () => {
-        if (!completed) {
-          runButton.disabled = false;
-          browserOpened = false;
-          await resetState();
-          setStatus("Proxy regression failed", "Browser closed before results arrived");
+      await InAppBrowser.addListener("pageLoadError", async (event) => {
+        if (!run.isActiveRun() || run.runCompleted) {
+          return;
         }
+        const outcome = run.recordPageLoadError(event.id);
+        if (outcome === "deliver") {
+          await finishRun("Proxy regression failed", "pageLoadError");
+        }
+      }),
+    );
+
+    listenerHandles.push(
+      await InAppBrowser.addListener("closeEvent", async (event) => {
+        await maybeHandleCloseEvent(event.id);
       }),
     );
 
     try {
-      await InAppBrowser.openWebView({
+      const openResult = await InAppBrowser.openWebView({
         url: ENTRY_URL,
         proxyRequests: true,
         toolbarType: ToolBarType.BLANK,
       });
-      browserOpened = true;
+      if (!run.isActiveRun()) {
+        const openedId = openResult?.id ?? null;
+        if (openedId && !runKeepBrowserOpenOnFinish) {
+          try {
+            await InAppBrowser.close({ id: openedId });
+          } catch (_error) {}
+        }
+        return;
+      }
+      const openedId = openResult?.id ?? null;
+      if (run.runCompleted) {
+        if (openedId && !runKeepBrowserOpenOnFinish) {
+          try {
+            await InAppBrowser.close({ id: openedId });
+          } catch (_error) {}
+        }
+        return;
+      }
+      const openAssignment = run.assignOpenedProxyId(openedId);
+      if (openAssignment.status === "early_close") {
+        await handleEarlyRendererClose();
+        return;
+      }
+      if (openAssignment.status === "stale") {
+        if (openedId && !runKeepBrowserOpenOnFinish) {
+          try {
+            await InAppBrowser.close({ id: openedId });
+          } catch (_error) {}
+        }
+        return;
+      }
+      runBrowserOpened = true;
+      await replayBufferedEvents(openAssignment.drained);
     } catch (error) {
+      if (!run.isActiveRun()) {
+        return;
+      }
       const reason = error && error.message ? error.message : String(error);
-      await finish("Proxy regression failed", reason);
+      await finishRun("Proxy regression failed", reason);
     }
   };
 
