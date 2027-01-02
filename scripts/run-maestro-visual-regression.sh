@@ -81,17 +81,105 @@ print_timeline() {
   fi
 }
 
+# Keep a hung adb from using up the CI job time.
+bounded_adb() {
+  timeout -k 2s 15s adb "$@" </dev/null
+}
+
+# Save the screen, the lifecycle and crash lines of logcat, and the Maestro output of a failed run.
+# Logcat lines of any other tag are left out, because apps can log private values.
+# Best effort: it runs in a subshell and always returns 0, so it never changes the job result.
+save_android_diagnostics() {
+  (
+    set +e
+    logcat_tags="ActivityManager|ActivityTaskManager|WindowManager|Zygote|AndroidRuntime|lowmemorykiller|libc|DEBUG"
+    diagnostics_root="maestro-artifacts/android-diagnostics"
+    # The retry runs this script again, so use the first number that is not taken yet.
+    attempt=1
+    while ls -d "${diagnostics_root}/${attempt}-"* >/dev/null 2>&1; do
+      attempt=$((attempt + 1))
+    done
+    diagnostics_dir="${diagnostics_root}/${attempt}-$(basename "$1" .yaml)"
+    mkdir -p "$diagnostics_dir" || exit 0
+    echo "Saving Android Maestro diagnostics to ${diagnostics_dir}"
+    cp "$2" "${diagnostics_dir}/maestro-output.log"
+    if ! command -v timeout >/dev/null 2>&1; then
+      echo "Skipping the screenshot and logcat: no timeout command to bound adb"
+      exit 0
+    fi
+    bounded_adb exec-out screencap -p >"${diagnostics_dir}/screenshot.png"
+    # A line is: date time pid tid level tag: message
+    bounded_adb logcat -d -v threadtime |
+      grep -aE "^[0-9-]+ +[0-9:.]+ +[0-9]+ +[0-9]+ [A-Z] (${logcat_tags}) *: " >"${diagnostics_dir}/logcat.txt"
+  ) || true
+  return 0
+}
+
+# Stop the app and wait until Android has dropped its activities, or fail.
+# When launchApp clearState runs "pm clear" while the app still has a live activity, Android arms a
+# 1s "remove-task" kill timer. It kills every process of the package when it fires, including the
+# one launchApp has just started, and the app never appears. No live activity means no timer.
+stop_previous_android_app() {
+  stop_limit_seconds=20
+  stop_deadline=$(($(date +%s) + stop_limit_seconds))
+  if ! adb_before_deadline shell am force-stop "$app_id"; then
+    echo "ERROR: could not force-stop ${app_id} before the Maestro flow" >&2
+    return 1
+  fi
+  stop_problem="the Android activity list could not be read"
+  while [ "$(date +%s)" -lt "$stop_deadline" ]; do
+    activities="$(adb_before_deadline shell dumpsys activity activities)" || activities=""
+    # The launcher always has an entry, so a list without any entry was not read correctly.
+    activity_entries="$(printf '%s\n' "$activities" | grep -E '\* Hist +#')" || activity_entries=""
+    if [ -z "$activity_entries" ]; then
+      # A last read that the limit cut off says nothing new, so keep the earlier problem.
+      if [ "$(date +%s)" -lt "$stop_deadline" ]; then
+        stop_problem="the Android activity list could not be read"
+      fi
+    elif printf '%s\n' "$activity_entries" | grep -F " ${app_id}/"; then
+      stop_problem="its activities are still present"
+    elif [ "$(date +%s)" -lt "$stop_deadline" ]; then
+      echo "Previous ${app_id} activities are gone; starting the Maestro flow"
+      return 0
+    else
+      stop_problem="its activities were only gone after the limit"
+    fi
+    # The limit is reached, so do not sleep past it.
+    [ "$(date +%s)" -lt "$stop_deadline" ] || break
+    sleep 1
+  done
+  echo "ERROR: ${app_id} was not fully stopped within ${stop_limit_seconds}s before the Maestro flow: ${stop_problem}" >&2
+  return 1
+}
+
+# Run adb for at most the time left until stop_deadline.
+adb_before_deadline() {
+  adb_seconds_left=$((stop_deadline - $(date +%s)))
+  if [ "$adb_seconds_left" -le 0 ]; then
+    return 124
+  fi
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -s KILL "${adb_seconds_left}s" adb "$@" </dev/null
+  else
+    adb "$@" </dev/null
+  fi
+}
+
 run_flow() {
   set +e
   if [ "$platform" = "ios" ]; then
     rm -rf "$debug_dir"
     maestro_cmd test --debug-output "$debug_dir" -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   else
+    stop_previous_android_app || return 1
     maestro_cmd test -e "APP_ID=${app_id}" -e "BASELINE_PATH=${baseline_for_maestro}" "$flow_path" >"$log_file" 2>&1
   fi
   status=$?
   cat "$log_file"
   print_timeline
+  if [ "$platform" = "android" ] && [ "$status" -ne 0 ]; then
+    save_android_diagnostics "$flow_path" "$log_file"
+  fi
   return "$status"
 }
 

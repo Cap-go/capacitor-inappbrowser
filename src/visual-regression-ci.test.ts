@@ -27,6 +27,8 @@ const copyTree = (relativePaths: string[], workspaceDir: string) => {
   }
 };
 
+const launcherActivity = '        * Hist  #0: ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}';
+
 const createWorkspace = () => {
   const workspaceDir = mkdtempSync(path.join(tmpdir(), 'maestro-vr-'));
   const stubLogPath = path.join(workspaceDir, 'maestro-stub.log');
@@ -68,6 +70,8 @@ exit 0
 `,
   );
   chmodSync(stubMaestro, 0o755);
+  // The app is not running, and the real adb and its devices stay out of these tests.
+  writeFileSync(path.join(stubBinDir, 'adb'), `#!/bin/sh\necho '${launcherActivity}'\n`, { mode: 0o755 });
   chmodSync(path.join(workspaceDir, 'scripts', 'run-maestro-visual-regression.sh'), 0o755);
 
   return { workspaceDir, stubLogPath, stubBinDir, emptyHome };
@@ -181,6 +185,282 @@ describe('visual regression CI wiring (issue #722)', () => {
       } finally {
         rmSync(workspace.workspaceDir, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe('Android failure diagnostics (stub maestro and adb)', () => {
+    const diagnosticsRoot = path.join('maestro-artifacts', 'android-diagnostics');
+
+    const keptLogcat = [
+      '12-30 10:34:46.486   581   612 I ActivityManager: Start proc 4141:app.capgo.inappbrowser/u0a141',
+      '12-30 10:34:46.552   581   600 I ActivityTaskManager: Destroy timeout of remove-task, attempt to kill Task{12}',
+      '12-30 10:34:46.560   581   600 W WindowManager: Failed looking up window',
+      '12-30 10:34:46.570   322   322 I Zygote  : Process 4141 exited due to signal 9 (Killed)',
+      '12-30 10:34:46.580  4141  4141 E AndroidRuntime: FATAL EXCEPTION: main',
+      '12-30 10:34:46.590   300   300 I lowmemorykiller: Kill app.capgo.inappbrowser',
+      '12-30 10:34:46.600  4141  4141 F libc    : Fatal signal 11 (SIGSEGV)',
+      '12-30 10:34:46.610  4200  4200 F DEBUG   : backtrace:',
+    ];
+    const droppedLogcat = [
+      '--------- beginning of main',
+      '12-30 10:34:47.000  4141  4141 D Http    : Authorization: Bearer leak',
+      '12-30 10:34:47.000  4141  4141 D Http    : ActivityManager: leak',
+      '12-30 10:34:47.000  4141  4141 D ActivityManagerHelper: leak',
+      '12-30 10:34:47.000  4000  4000 I Maestro : leak',
+      '12-30 10:34:47.000  4000  4000 D QueryController: leak',
+      'ActivityManager: leak',
+      '',
+    ];
+
+    // FAIL_RUNS lists the Maestro runs that fail, by their number in this workspace.
+    const setupAndroidWorkspace = () => {
+      const workspace = createWorkspace();
+      const { workspaceDir, stubBinDir } = workspace;
+      copyTree(
+        ['scripts/run-android-maestro-with-retry.sh', 'scripts/run-android-maestro-visual-regression.sh'],
+        workspaceDir,
+      );
+      writeFileSync(baselinePath(workspaceDir, 'android'), Buffer.alloc(600, 1));
+      mkdirSync(path.join(workspaceDir, 'tmp'));
+      writeFileSync(path.join(workspaceDir, 'logcat-input'), [...keptLogcat, ...droppedLogcat].join('\n'));
+      const stubs = {
+        maestro: `#!/usr/bin/env sh
+echo run >> "$WORKSPACE/maestro-runs"
+echo maestro >> "$WORKSPACE/events"
+run="$(grep -c run "$WORKSPACE/maestro-runs")"
+echo "maestro run $run"
+case " \${FAIL_RUNS:-} " in *" $run "*) exit 7 ;; esac
+exit 0
+`,
+        adb: `#!/usr/bin/env sh
+if [ -n "\${FAIL_CAPTURE:-}" ]; then
+  case "$1" in exec-out | logcat) exit 42 ;; esac
+fi
+case "$*" in
+  'shell am force-stop app.capgo.inappbrowser')
+    echo force-stop >> "$WORKSPACE/events"
+    echo "\${ACTIVITY_POLLS:-0}" > "$WORKSPACE/polls-left"
+    exit "\${FORCE_STOP_STATUS:-0}"
+    ;;
+  'shell dumpsys activity activities')
+    echo dumpsys >> "$WORKSPACE/events"
+    case "\${ACTIVITY_LIST:-}" in
+      fails) exit 1 ;;
+      unknown) echo 'some other output'; exit 0 ;;
+    esac
+    # A slow answer moves the stubbed clock forward.
+    [ -z "\${LIST_SECONDS:-}" ] || seq "$LIST_SECONDS" >> "$WORKSPACE/slept"
+    echo '${launcherActivity}'
+    # Only a history entry means that the activity still exists.
+    echo '  mLastPausedActivity: ActivityRecord{2 u0 app.capgo.inappbrowser/.MainActivity t12}'
+    left="$(cat "$WORKSPACE/polls-left")"
+    if [ "$left" -gt 0 ]; then
+      echo '        * Hist  #0: ActivityRecord{2 u0 app.capgo.inappbrowser/.MainActivity t12}'
+      echo "$((left - 1))" > "$WORKSPACE/polls-left"
+    fi
+    ;;
+  'exec-out screencap -p') echo capture >> "$WORKSPACE/events"; printf screen ;;
+  'logcat -d -v threadtime') echo capture >> "$WORKSPACE/events"; cat "$WORKSPACE/logcat-input" ;;
+esac
+`,
+        // A clock that only sleep moves forward keeps the bounded wait instant.
+        sleep: '#!/bin/sh\necho "$1" >> "$WORKSPACE/slept"\n',
+        date: '#!/bin/sh\necho "$(($(/bin/date +%s) + $(cat "$WORKSPACE/slept" 2>/dev/null | wc -l)))"\n',
+        // macOS has no timeout command.
+        timeout: `#!/bin/sh
+case "$1" in -k | -s) shift 2 ;; esac
+echo "$1 $4" >> "$WORKSPACE/adb-limits"
+shift
+exec "$@"
+`,
+      };
+      for (const [name, content] of Object.entries(stubs)) {
+        writeFileSync(path.join(stubBinDir, name), content, { mode: 0o755 });
+      }
+      writeFileSync(path.join(workspaceDir, 'scripts', 'wait-android-system-ready.sh'), 'exit 0\n');
+      return workspace;
+    };
+
+    const runAndroid = (
+      { workspaceDir, stubBinDir, emptyHome }: ReturnType<typeof createWorkspace>,
+      extraEnv: Record<string, string>,
+      args = ['run-android-maestro-visual-regression.sh'],
+    ) =>
+      spawnSync('sh', [path.join('scripts', args[0]), ...args.slice(1)], {
+        cwd: workspaceDir,
+        env: {
+          HOME: emptyHome,
+          PATH: `${stubBinDir}:/usr/bin:/bin`,
+          TMPDIR: path.join(workspaceDir, 'tmp'),
+          WORKSPACE: workspaceDir,
+          ...extraEnv,
+        },
+        encoding: 'utf8',
+      });
+    const withRetry = ['run-android-maestro-with-retry.sh', 'run-android-maestro-visual-regression.sh'];
+
+    const withWorkspace = (check: (workspace: ReturnType<typeof createWorkspace>) => void) => {
+      const workspace = setupAndroidWorkspace();
+      try {
+        check(workspace);
+        expect(readdirSync(path.join(workspace.workspaceDir, 'tmp'))).toEqual([]);
+      } finally {
+        rmSync(workspace.workspaceDir, { recursive: true, force: true });
+      }
+    };
+
+    it('saves the screen, the Maestro output and only allowlisted logcat tags of a failed attempt', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+        const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
+        const read = (name: string) => readFileSync(path.join(dir, name), 'utf8');
+        expect(readdirSync(dir).sort()).toEqual(['logcat.txt', 'maestro-output.log', 'screenshot.png']);
+        expect(read('screenshot.png')).toBe('screen');
+        expect(read('maestro-output.log')).toBe('maestro run 1\n');
+        expect(read('logcat.txt')).toBe(`${keptLogcat.join('\n')}\n`);
+      });
+    });
+
+    it('skips the adb captures but keeps the Maestro output and status without a timeout command', () => {
+      withWorkspace((workspace) => {
+        // The system directories can have a timeout command, so link only the tools that the run needs.
+        const toolsDir = path.join(workspace.workspaceDir, 'tools');
+        mkdirSync(toolsDir);
+        for (const tool of 'sh env basename cat cp dirname grep ls mkdir mktemp rm tr wc'.split(' ')) {
+          const dir = ['/usr/bin', '/bin'].find((candidate) => existsSync(path.join(candidate, tool)));
+          symlinkSync(path.join(dir ?? '/bin', tool), path.join(toolsDir, tool));
+        }
+        rmSync(path.join(workspace.stubBinDir, 'timeout'));
+        const result = runAndroid(workspace, { FAIL_RUNS: '1', PATH: `${workspace.stubBinDir}:${toolsDir}` });
+        expect(result.status).toBe(7);
+        expect(result.stdout).toContain('Skipping the screenshot and logcat: no timeout command');
+        expect(result.stderr).not.toContain('not found');
+        const dir = path.join(workspace.workspaceDir, diagnosticsRoot, '1-visual-regression-assert');
+        expect(readdirSync(dir)).toEqual(['maestro-output.log']);
+        expect(readFileSync(path.join(dir, 'maestro-output.log'), 'utf8')).toBe('maestro run 1\n');
+        const events = readFileSync(path.join(workspace.workspaceDir, 'events'), 'utf8');
+        expect(events).not.toContain('capture');
+      });
+    });
+
+    it('has no value redactor', () => {
+      expect(readFileSync('scripts/run-maestro-visual-regression.sh', 'utf8')).not.toMatch(/perl|redact/i);
+    });
+
+    it('keeps the diagnostics of a first attempt that the retry hides', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1' }, withRetry).status).toBe(0);
+        const root = path.join(workspace.workspaceDir, diagnosticsRoot);
+        expect(readdirSync(root)).toEqual(['1-visual-regression-assert']);
+        const log = path.join(root, '1-visual-regression-assert', 'maestro-output.log');
+        expect(readFileSync(log, 'utf8')).toBe('maestro run 1\n');
+      });
+    });
+
+    it('does not overwrite the first attempt when the retry fails too', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1 2' }, withRetry).status).toBe(7);
+        for (const attempt of [1, 2]) {
+          const dir = path.join(workspace.workspaceDir, diagnosticsRoot, `${attempt}-visual-regression-assert`);
+          expect(readFileSync(path.join(dir, 'maestro-output.log'), 'utf8')).toBe(`maestro run ${attempt}\n`);
+        }
+      });
+    });
+
+    it('keeps the Maestro exit status when capture commands fail', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, { FAIL_RUNS: '1', FAIL_CAPTURE: '1' }).status).toBe(7);
+        const log = path.join(
+          workspace.workspaceDir,
+          diagnosticsRoot,
+          '1-visual-regression-assert',
+          'maestro-output.log',
+        );
+        expect(readFileSync(log, 'utf8')).toBe('maestro run 1\n');
+      });
+      withWorkspace((workspace) => {
+        // A file in the way makes the diagnostics directory impossible to create.
+        writeFileSync(path.join(workspace.workspaceDir, 'maestro-artifacts'), '');
+        expect(runAndroid(workspace, { FAIL_RUNS: '1' }).status).toBe(7);
+      });
+    });
+
+    describe('previous app removal before the flow', () => {
+      const events = (workspaceDir: string) =>
+        readFileSync(path.join(workspaceDir, 'events'), 'utf8').trim().split('\n');
+
+      it('stops the app and starts the flow once its activities are gone', () => {
+        withWorkspace((workspace) => {
+          const result = runAndroid(workspace, { ACTIVITY_POLLS: '2' });
+          expect(result.status).toBe(0);
+          expect(result.stdout).toContain('Previous app.capgo.inappbrowser activities are gone');
+          expect(events(workspace.workspaceDir).slice(0, 5)).toEqual([
+            'force-stop',
+            'dumpsys',
+            'dumpsys',
+            'dumpsys',
+            'maestro',
+          ]);
+        });
+      });
+
+      for (const [name, env, error] of [
+        ['activities stay present', { ACTIVITY_POLLS: '999' }, 'within 20s before the Maestro flow: its activities'],
+        ['the activity list cannot be read', { ACTIVITY_LIST: 'fails' }, 'activity list could not be read'],
+        ['the activity list has no entries', { ACTIVITY_LIST: 'unknown' }, 'activity list could not be read'],
+        ['its activities go after the limit', { LIST_SECONDS: '25' }, 'activities were only gone after the limit'],
+        ['the app cannot be stopped', { FORCE_STOP_STATUS: '1' }, 'could not force-stop app.capgo.inappbrowser'],
+      ] as const) {
+        it(`fails without running Maestro when ${name}`, () => {
+          withWorkspace((workspace) => {
+            const result = runAndroid(workspace, env);
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain('ERROR: ');
+            expect(result.stderr).toContain(error);
+            expect(events(workspace.workspaceDir)).not.toContain('maestro');
+            // One poll per second, and one at the limit.
+            expect(events(workspace.workspaceDir).length).toBeLessThanOrEqual(22);
+          });
+        });
+      }
+
+      it('does not sleep after a poll that reaches the limit', () => {
+        withWorkspace((workspace) => {
+          expect(runAndroid(workspace, { ACTIVITY_POLLS: '9', LIST_SECONDS: '20' }).status).toBe(1);
+          // The slow poll adds 20 lines, and every sleep adds one.
+          const slept = readFileSync(path.join(workspace.workspaceDir, 'slept'), 'utf8').trim().split('\n');
+          expect(slept).toHaveLength(20);
+        });
+      });
+
+      it('caps every adb call by the time left', () => {
+        withWorkspace((workspace) => {
+          expect(runAndroid(workspace, { ACTIVITY_POLLS: '3' }).status).toBe(0);
+          const limits = readFileSync(path.join(workspace.workspaceDir, 'adb-limits'), 'utf8').trim().split('\n');
+          expect(limits.slice(0, 5).map((line) => line.split(' ')[1])).toEqual(['am', ...Array(4).fill('dumpsys')]);
+          const seconds = limits.slice(0, 5).map((line) => Number.parseInt(line, 10));
+          expect(seconds[0]).toBeLessThanOrEqual(20);
+          for (const poll of [2, 3, 4]) {
+            expect(seconds[poll]).toBeLessThan(seconds[poll - 1]);
+          }
+        });
+      });
+
+      it('does not touch adb on iOS', () => {
+        withWorkspace((workspace) => {
+          writeFileSync(baselinePath(workspace.workspaceDir, 'ios'), Buffer.alloc(600, 1));
+          const result = runAndroid(workspace, {}, ['run-maestro-visual-regression.sh', 'ios', 'assert']);
+          expect(result.status).toBe(0);
+          expect(events(workspace.workspaceDir)).toEqual(['maestro']);
+        });
+      });
+    });
+
+    it('writes no diagnostics when the run passes', () => {
+      withWorkspace((workspace) => {
+        expect(runAndroid(workspace, {}, withRetry).status).toBe(0);
+        expect(existsSync(path.join(workspace.workspaceDir, diagnosticsRoot))).toBe(false);
+      });
     });
   });
 
