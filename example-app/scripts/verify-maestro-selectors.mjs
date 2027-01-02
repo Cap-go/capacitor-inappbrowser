@@ -116,3 +116,6 @@ async function main() {
 }
 
 await main();
+
+await import("./deep-link-prevented-regression-support.test.mjs");
+await import("./deep-link-prevented-regression.test.mjs");
