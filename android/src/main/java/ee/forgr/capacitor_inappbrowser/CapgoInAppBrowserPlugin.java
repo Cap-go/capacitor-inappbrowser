@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -28,6 +29,7 @@ import androidx.browser.customtabs.CustomTabColorSchemeParams;
 import androidx.browser.customtabs.CustomTabsCallback;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.browser.customtabs.CustomTabsService;
 import androidx.browser.customtabs.CustomTabsServiceConnection;
 import androidx.browser.customtabs.CustomTabsSession;
 import androidx.core.content.ContextCompat;
@@ -106,8 +108,35 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
     private ActivityResultLauncher<String[]> webPermissionLauncher;
     private PluginCall pendingCameraPermissionCall;
 
+    // Guards openSecureWindowSavedCall/openSecureWindowRedirectUri: registration and provider discovery run on the plugin
+    // thread, while the ownership check, the launch and onResume/onNewIntent/onDestroy run on the main thread, so the
+    // pending call must be claimed atomically before it is settled.
+    private final Object openSecureWindowLock = new Object();
     private PluginCall openSecureWindowSavedCall;
     private String openSecureWindowRedirectUri;
+    // Set once by handleOnDestroy under openSecureWindowLock: calls still queued on the plugin thread are rejected.
+    private boolean openSecureWindowDestroyed;
+
+    /**
+     * Atomically removes the pending openSecureWindow call so exactly one path settles it.
+     *
+     * @param expected when non-null, only claim if the pending call is this call; when null, claim whatever is pending.
+     * @param clearRedirectUri also forget the redirect URI of the claimed call.
+     * @return the claimed call, or null if another path already claimed it.
+     */
+    private PluginCall claimOpenSecureWindowCall(PluginCall expected, boolean clearRedirectUri) {
+        synchronized (openSecureWindowLock) {
+            PluginCall pending = openSecureWindowSavedCall;
+            if (pending == null || (expected != null && pending != expected)) {
+                return null;
+            }
+            openSecureWindowSavedCall = null;
+            if (clearRedirectUri) {
+                openSecureWindowRedirectUri = null;
+            }
+            return pending;
+        }
+    }
 
     @Override
     public void load() {
@@ -2057,9 +2086,9 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         customTabsLifecycleSupport.onResume(customTabsBinder);
 
         // If we have a saved call and user returned without callback, reject
-        if (openSecureWindowSavedCall != null) {
-            openSecureWindowSavedCall.reject("OAuth cancelled or no callback received");
-            openSecureWindowSavedCall = null;
+        PluginCall pendingSecureWindowCall = claimOpenSecureWindowCall(null, false);
+        if (pendingSecureWindowCall != null) {
+            pendingSecureWindowCall.reject("OAuth cancelled or no callback received");
         }
     }
 
@@ -2132,7 +2161,17 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
         }
         customTabsClient = null;
         currentSession = null;
-        openSecureWindowSavedCall = null;
+        // Claim atomically (a plugin-thread registration or failure path may race with this main-thread callback) and settle
+        // outside the lock. Marking the plugin destroyed under the same lock makes calls still queued on the plugin thread
+        // reject instead of registering and launching.
+        PluginCall pendingSecureWindowCall;
+        synchronized (openSecureWindowLock) {
+            openSecureWindowDestroyed = true;
+            pendingSecureWindowCall = claimOpenSecureWindowCall(null, true);
+        }
+        if (pendingSecureWindowCall != null) {
+            pendingSecureWindowCall.reject("Plugin destroyed before authentication completed");
+        }
         super.handleOnDestroy();
     }
 
@@ -2246,18 +2285,120 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
 
-        openSecureWindowSavedCall = call;
-        openSecureWindowRedirectUri = redirectUri;
+        boolean destroyed;
+        boolean alreadyInProgress;
+        synchronized (openSecureWindowLock) {
+            // A call queued behind other plugin work can run after handleOnDestroy: nothing could settle it later.
+            destroyed = openSecureWindowDestroyed;
+            // Like iOS, never replace an active session: that would strand the first call without a response.
+            alreadyInProgress = !destroyed && openSecureWindowSavedCall != null;
+            if (!destroyed && !alreadyInProgress) {
+                openSecureWindowSavedCall = call;
+                openSecureWindowRedirectUri = redirectUri;
+            }
+        }
+        if (destroyed) {
+            call.reject("Plugin destroyed before authentication completed");
+            return;
+        }
+        if (alreadyInProgress) {
+            call.reject("An authentication session is already in progress");
+            return;
+        }
 
+        boolean ephemeral = Boolean.TRUE.equals(call.getBoolean("prefersEphemeralWebBrowserSession", false));
+        String ephemeralProvider = null;
+        if (ephemeral) {
+            ephemeralProvider = findEphemeralCustomTabsProvider();
+            if (ephemeralProvider == null) {
+                PluginCall failedCall = claimOpenSecureWindowCall(call, true);
+                if (failedCall != null) {
+                    failedCall.reject("No Custom Tabs browser supporting ephemeral sessions found to open auth endpoint: " + authEndpoint);
+                }
+                return;
+            }
+        }
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
         builder.setUrlBarHidingEnabled(true);
         builder.setShareState(CustomTabsIntent.SHARE_STATE_OFF);
-        builder.setEphemeralBrowsingEnabled(Boolean.TRUE.equals(call.getBoolean("prefersEphemeralWebBrowserSession", false)));
+        builder.setEphemeralBrowsingEnabled(ephemeral);
         CustomTabsIntent customTabsIntent = builder.build();
         customTabsIntent.intent.setFlags(Intent.FLAG_ACTIVITY_NO_HISTORY | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         customTabsIntent.intent.putExtra(CustomTabsIntent.EXTRA_ENABLE_INSTANT_APPS, false);
         customTabsIntent.intent.putExtra(CustomTabsIntent.EXTRA_DISABLE_BACKGROUND_INTERACTION, false);
-        customTabsIntent.launchUrl(getActivity(), Uri.parse(authEndpoint));
+        if (ephemeralProvider != null) {
+            // Target the provider that supports ephemeral browsing so a regular browser can never handle this launch.
+            customTabsIntent.intent.setPackage(ephemeralProvider);
+        }
+        Uri authUri = Uri.parse(authEndpoint);
+        // Registration and provider discovery stay on the plugin thread; the final ownership check and the launch run on the
+        // main thread so they are serialized with handleOnResume/handleOnNewIntent/handleOnDestroy.
+        getActivity().runOnUiThread(() -> launchSecureWindow(call, customTabsIntent, authUri, authEndpoint, ephemeral));
+    }
+
+    /**
+     * Main thread only: launches the auth endpoint unless a lifecycle callback already settled the call.
+     *
+     * <p>The lock is released before the activity starts on purpose: the lifecycle callbacks that could settle the call
+     * also run on the main thread, so they cannot interleave between the ownership check and the launch, and holding the
+     * lock across startActivity would only block plugin-thread claims for no benefit.
+     */
+    private void launchSecureWindow(
+        PluginCall call,
+        CustomTabsIntent customTabsIntent,
+        Uri authUri,
+        String authEndpoint,
+        boolean ephemeral
+    ) {
+        synchronized (openSecureWindowLock) {
+            if (openSecureWindowSavedCall != call) {
+                // Resume, redirect or destroy settled the call while the launch was queued: never open an orphaned browser.
+                return;
+            }
+        }
+        boolean launched = SecureWindowLaunchSupport.launch(
+            () -> customTabsIntent.launchUrl(getActivity(), authUri),
+            (fallback) -> getActivity().startActivity(fallback),
+            authUri,
+            !ephemeral
+        );
+        if (!launched) {
+            // Only reject if no lifecycle callback (e.g. onResume) already settled this call meanwhile.
+            PluginCall failedCall = claimOpenSecureWindowCall(call, true);
+            if (failedCall != null) {
+                failedCall.reject(
+                    ephemeral
+                        ? "No Custom Tabs browser found to open auth endpoint with an ephemeral session: " + authEndpoint
+                        : "No browser found to open auth endpoint: " + authEndpoint
+                );
+            }
+        }
+    }
+
+    /** @return the package of a Custom Tabs provider that supports ephemeral browsing, or null when none is installed. */
+    private String findEphemeralCustomTabsProvider() {
+        Context context = getContext();
+        List<String> providers = new ArrayList<>();
+        try {
+            List<ResolveInfo> services = context
+                .getPackageManager()
+                .queryIntentServices(new Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION), 0);
+            for (ResolveInfo info : services) {
+                if (info.serviceInfo != null && !providers.contains(info.serviceInfo.packageName)) {
+                    providers.add(info.serviceInfo.packageName);
+                }
+            }
+            if (providers.isEmpty()) {
+                return null;
+            }
+            String preferred = CustomTabsClient.getPackageName(context, providers);
+            return SecureWindowLaunchSupport.selectEphemeralProvider(providers, preferred, (pkg) ->
+                CustomTabsClient.isEphemeralBrowsingSupported(context, pkg)
+            );
+        } catch (RuntimeException e) {
+            Log.w("InAppBrowser", "Could not look up Custom Tabs providers: " + e.getMessage());
+            return null;
+        }
     }
 
     @Override
@@ -2273,27 +2414,30 @@ public class CapgoInAppBrowserPlugin extends Plugin implements WebViewDialog.Per
             return;
         }
 
-        if (openSecureWindowRedirectUri == null) {
-            return;
+        PluginCall redirectCall;
+        synchronized (openSecureWindowLock) {
+            if (openSecureWindowRedirectUri == null) {
+                return;
+            }
+
+            if (uri.getHost() == null || !uri.toString().startsWith(openSecureWindowRedirectUri)) {
+                return;
+            }
+
+            redirectCall = claimOpenSecureWindowCall(null, false);
         }
 
-        if (uri.getHost() == null || !uri.toString().startsWith(openSecureWindowRedirectUri)) {
+        if (redirectCall == null) {
             return;
         }
 
         try {
             // Resolve the original call with the callback url
-            if (openSecureWindowSavedCall != null) {
-                final JSObject ret = new JSObject();
-                ret.put("redirectedUri", uri.toString());
-                openSecureWindowSavedCall.resolve(ret);
-                openSecureWindowSavedCall = null;
-            }
+            final JSObject ret = new JSObject();
+            ret.put("redirectedUri", uri.toString());
+            redirectCall.resolve(ret);
         } catch (Exception e) {
-            if (openSecureWindowSavedCall != null) {
-                openSecureWindowSavedCall.reject("Failed to process OAuth callback", e);
-                openSecureWindowSavedCall = null;
-            }
+            redirectCall.reject("Failed to process OAuth callback", e);
         }
     }
 }

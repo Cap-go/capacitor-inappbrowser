@@ -694,6 +694,9 @@ export interface OpenSecureWindowOptions {
    * If true, the browser session will be ephemeral (no cookies or browsing data are shared with the system browser).
    * On iOS, this sets `prefersEphemeralWebBrowserSession = true` on `ASWebAuthenticationSession`.
    * On Android, this enables Custom Tabs ephemeral browsing via `setEphemeralBrowsingEnabled(true)`.
+   * On Android, the session is opened only in a Custom Tabs browser that declares ephemeral browsing support; when
+   * none is installed, the call is rejected instead of opening a regular browser window (which could not keep the
+   * session isolated).
    * @default false
    * @since 6.6.0
    */
@@ -2328,6 +2331,9 @@ export interface InAppBrowserPlugin {
    * On web, the redirect page should post the final URL to a `BroadcastChannel` and close itself.
    * On mobile, register a custom redirect URI scheme (for example `myapp://oauth_callback/`) in Info.plist and AndroidManifest.xml.
    * See the README section "openSecureWindow (OAuth)" for full setup examples.
+   *
+   * Only one session can be active at a time: on iOS and Android, a call made while another is still pending is
+   * rejected with "An authentication session is already in progress" and the first call is left untouched.
    *
    * @param options - the options for the openSecureWindow call
    */
