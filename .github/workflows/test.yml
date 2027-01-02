@@ -110,6 +110,10 @@ jobs:
       - name: Verify packed package in example app (iOS)
         shell: bash
         run: bash ./.github/scripts/verify-packed-example.sh ios
+      - name: Select iOS simulator for plugin tests
+        run: bash ./scripts/select-ios-maestro-simulator-ci.sh
+      - name: Start iOS simulator boot
+        run: bash ./scripts/start-ios-maestro-simulator-boot-ci.sh
       - name: Build iOS example app for Maestro
         run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
       - name: Upload iOS Maestro app artifact
@@ -119,6 +123,8 @@ jobs:
           path: example-app/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app
           retention-days: 1
           compression-level: 1
+      - name: Run iOS plugin tests
+        run: bun run test:ios
   web:
     runs-on: ubuntu-latest
     # Keep this job capped at 10 minutes; never raise it unless explicitly asked.

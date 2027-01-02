@@ -31,7 +31,12 @@ struct BrowserPresentationEnvironment {
         }
     }
     var dismiss: DismissHandler = { navigationController, animated, completion in
-        navigationController.dismiss(animated: animated, completion: completion)
+        // Dismissing from the presenter also removes webviews stacked above this one.
+        guard let presenter = navigationController.presentingViewController else {
+            completion?()
+            return
+        }
+        presenter.dismiss(animated: animated, completion: completion)
     }
 
     func isVisibleFrontmost(
