@@ -1,3 +1,4 @@
+import { which } from 'bun';
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import {
@@ -387,7 +388,7 @@ describe('iOS Maestro installer', () => {
   const mktempBootstatusStub = (targetCmd: string) => `#!/bin/sh
 case "\${1:-}" in
   *bootstatus*) ${targetCmd} ;;
-  *) exec /usr/bin/mktemp "$@" ;;
+  *) exec env PATH=/usr/bin:/bin mktemp "$@" ;;
 esac
 `;
 
@@ -425,13 +426,12 @@ esac
     result: ReturnType<typeof spawnSync>,
     workspaceDir: string,
     installerTmpDir: string,
-    errorClass: string,
+    openError: string,
     forbiddenText: string,
   ) => {
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('bootstatus wait helper failed to open log');
-    expect(result.stderr).toContain('failed to open bootstatus log');
-    expect(result.stderr).toContain(errorClass);
+    expect(result.stderr).toContain('bootstatus wait setup failed: could not open log file');
+    expect(result.stderr).toContain(openError);
     expect(result.stderr).not.toContain('simctl bootstatus failed');
     expect(result.stderr).not.toContain(forbiddenText);
     expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
@@ -440,11 +440,179 @@ esac
     expect(readdirSync(installerTmpDir)).toEqual([]);
   };
 
+  // Resolve before the installer workspace restricts PATH to stubs and system tools.
+  const defaultBash = which('bash');
+  if (!defaultBash) throw new Error('bash is required for installer tests');
+
   // Run the installer from a file, because it finds its boot helper next to itself.
-  const runInstaller = (installer: string, workspaceDir: string, env: Record<string, string>) => {
+  const runInstaller = (
+    installer: string,
+    workspaceDir: string,
+    env: Record<string, string>,
+    bashBin: string = defaultBash,
+  ) => {
     copyTree(['scripts/boot-ios-simulator-if-needed-ci.sh'], workspaceDir);
     writeFileSync(path.join(workspaceDir, 'scripts', 'install.sh'), installer);
-    return spawnSync('bash', ['scripts/install.sh', 'App.app'], { cwd: workspaceDir, env, encoding: 'utf8' });
+    return spawnSync(bashBin, ['scripts/install.sh', 'App.app'], { cwd: workspaceDir, env, encoding: 'utf8' });
+  };
+
+  const isPidTerminated = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+    // On Linux containers whose PID 1 does not promptly reap orphans, killed descendants can stay in state Z.
+    const procStatPath = `/proc/${pid}/stat`;
+    if (existsSync(procStatPath)) {
+      try {
+        const stat = readFileSync(procStatPath, 'utf8');
+        const stateStart = stat.lastIndexOf(')') + 2;
+        const state = stat[stateStart];
+        return state === 'Z' || state === 'X';
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ENOENT';
+      }
+    }
+    const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+    if (ps.status === 0) {
+      return /^(Z.*)?$/.test(ps.stdout.trim());
+    }
+    return false;
+  };
+
+  const waitForPidExit = (pid: number, timeoutMs = 1000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (isPidTerminated(pid)) {
+        return true;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    return isPidTerminated(pid);
+  };
+
+  const withInstallerCase = (
+    options: {
+      deadline?: number;
+      launchedCmd?: string;
+      scriptTransform?: (script: string) => string;
+      bashBin?: string;
+      env?: Record<string, string>;
+      setup?: (ctx: { workspaceDir: string; stubBinDir: string }) => void;
+    },
+    verify: (ctx: {
+      result: ReturnType<typeof spawnSync<string>>;
+      workspaceDir: string;
+      installerTmpDir: string;
+      elapsedMs: number;
+    }) => void,
+  ) => {
+    const { workspaceDir, stubBinDir, installerTmpDir, env } = setupInstallerWorkspace();
+    try {
+      options.setup?.({ workspaceDir, stubBinDir });
+      let installer = readInstallerScript();
+      if (options.scriptTransform) {
+        installer = options.scriptTransform(installer);
+      } else {
+        const launched = '75 xcrun simctl bootstatus';
+        expect(installer).toContain(launched);
+        const deadline = options.deadline ?? 75;
+        const replacement = `${deadline} ${options.launchedCmd ?? 'xcrun simctl bootstatus'}`;
+        installer = installer.replace(launched, replacement);
+      }
+      const startedAt = Date.now();
+      const result = runInstaller(installer, workspaceDir, { ...env, ...options.env }, options.bashBin);
+      const elapsedMs = Date.now() - startedAt;
+      verify({ result, workspaceDir, installerTmpDir, elapsedMs });
+    } finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  };
+
+  const writeBootstatusStub = (
+    stubBinDir: string,
+    options: { stallInstaller?: boolean; termInstaller?: boolean } = {},
+  ) => {
+    const stallSnippet = options.stallInstaller
+      ? `
+    # Stop the installer past the 1s deadline while bootstatus exits before the deadline.
+    sh -c 'sleep 0.05; kill -STOP "$1" 2>/dev/null || true; sleep 1.3; kill -CONT "$1" 2>/dev/null || true' _ "$PPID" </dev/null >/dev/null 2>&1 &
+    sleep 0.2`
+      : '';
+    const termSnippet = options.termInstaller
+      ? `
+      sh -c 'sleep 0.2; kill -TERM "$1" 2>/dev/null || true' _ "$PPID" </dev/null >/dev/null 2>&1 &`
+      : '';
+    writeFileSync(
+      path.join(stubBinDir, 'xcrun'),
+      buildStrictXcrunStub({
+        bootstatus: `    for line in 1 2 3 4 5 6 7 8 9 10 11 12; do
+      message="bootstatus $BOOTSTATUS line $line"
+      if [ "$((line % 2))" -eq 0 ]; then
+        echo "$message" >&2
+      else
+        echo "$message"
+      fi
+    done${stallSnippet}
+    if [ "$BOOTSTATUS" = timeout ] || [ "$BOOTSTATUS" = 137 ] || [ "$BOOTSTATUS" = SIGKILL ]; then
+      echo $$ > bootstatus.pid
+      sleep 5 3>&- 4>&- >/dev/null 2>&1 &
+      echo $! > descendant.pid${termSnippet}
+      if [ "$BOOTSTATUS" = timeout ]; then exec sleep 5; fi
+    fi
+    if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
+    if [ "$BOOTSTATUS" = SIGKILL ]; then kill -KILL $$; fi
+    exit "$BOOTSTATUS"`,
+        install: '    touch installed',
+      }),
+      { mode: 0o755 },
+    );
+  };
+
+  const expectProcessesExited = (workspaceDir: string) => {
+    for (const file of ['bootstatus.pid', 'descendant.pid']) {
+      const pid = Number(readFileSync(path.join(workspaceDir, file), 'utf8').trim());
+      expect(waitForPidExit(pid)).toBe(true);
+    }
+  };
+
+  const expectTimeoutEvidence = (workspaceDir: string, elapsedMs: number) => {
+    expect(elapsedMs).toBeGreaterThanOrEqual(900);
+    expect(elapsedMs).toBeLessThan(3500);
+    expectProcessesExited(workspaceDir);
+  };
+
+  const expectBootstatusOutcome = (
+    result: ReturnType<typeof spawnSync<string>>,
+    workspaceDir: string,
+    installerTmpDir: string,
+    bootstatus: string,
+    expectedStatus: number,
+    elapsedMs: number,
+  ) => {
+    expect(result.status).toBe(expectedStatus);
+    expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
+    expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
+    expect(result.stdout.includes('capped at')).toBe(bootstatus === 'timeout');
+    expect(result.stderr).not.toContain('Broken pipe');
+    expect(result.stderr).not.toContain('Killed');
+    expect(readdirSync(installerTmpDir)).toEqual([]);
+    if (bootstatus === 'timeout') {
+      expectTimeoutEvidence(workspaceDir, elapsedMs);
+    }
+    if (expectedStatus === 137) {
+      expectProcessesExited(workspaceDir);
+    }
+    if (expectedStatus === 0) {
+      // The success summary prints the first and last lines of the log.
+      expect(result.stdout).toContain(`bootstatus ${bootstatus} line 1\nbootstatus ${bootstatus} line 12\n`);
+    } else {
+      expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
+      const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');
+      expect(result.stderr).toContain(logTail);
+      expect(result.stderr).not.toContain(`bootstatus ${bootstatus} line 2\n`);
+    }
   };
 
   it('does not hardcode /tmp/maestro- paths in the Maestro CI scripts', () => {
@@ -463,111 +631,182 @@ esac
     ['23', 23],
     ['142', 142],
     ['SIGALRM', 142],
+    ['137', 137],
+    ['SIGKILL', 137],
     ['0', 0],
   ] as const) {
     it(`handles simctl bootstatus ${bootstatus}`, () => {
-      const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
-        xcrun: buildStrictXcrunStub({
-          bootstatus: `  for line in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    message="bootstatus $BOOTSTATUS line $line"
-    if [ "$((line % 2))" -eq 0 ]; then
-      echo "$message" >&2
-    else
-      echo "$message"
-    fi
-  done
-  if [ "$BOOTSTATUS" = timeout ]; then exec sleep 2; fi
-  if [ "$BOOTSTATUS" = SIGALRM ]; then kill -ALRM $$; fi
-  exit "$BOOTSTATUS"`,
-          install: '  touch installed',
-        }),
-      });
-      try {
-        // Shorten the real 75s deadline so it must interrupt the two-second bootstatus stub. The
-        // other cases keep 75s, so that a slow runner cannot turn them into a timeout.
-        const deadline = bootstatus === 'timeout' ? 1 : 75;
-        const installer = readInstallerScript().replace(
-          '75 xcrun simctl bootstatus',
-          `${deadline} xcrun simctl bootstatus`,
-        );
-        const result = runInstaller(installer, workspaceDir, { ...env, BOOTSTATUS: bootstatus });
-        expect(result.status).toBe(expectedStatus);
-        expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(expectedStatus === 0);
-        expect(result.stdout.includes('capped at 1s')).toBe(bootstatus === 'timeout');
-        expect(result.stdout.includes('capped at')).toBe(bootstatus === 'timeout');
-        expect(readdirSync(installerTmpDir)).toEqual([]);
-        if (expectedStatus === 0) {
-          // The success summary prints the first and last lines of the log.
-          expect(result.stdout).toContain(`bootstatus ${bootstatus} line 1\nbootstatus ${bootstatus} line 12\n`);
-        }
-        if (expectedStatus !== 0) {
-          expect(result.stderr).toContain(`simctl bootstatus failed with status ${expectedStatus}`);
-          const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus ${bootstatus} line ${i + 3}\n`).join('');
-          expect(result.stderr).toContain(logTail);
-          expect(result.stderr).not.toContain(`bootstatus ${bootstatus} line 2\n`);
-        }
-      } finally {
-        rmSync(workspaceDir, { recursive: true, force: true });
-      }
+      withInstallerCase(
+        {
+          // Shorten the real 75s deadline only for the timeout case so it must interrupt the
+          // five-second bootstatus stub without risking false timeouts in the other cases.
+          deadline: bootstatus === 'timeout' ? 1 : 75,
+          env: { BOOTSTATUS: bootstatus },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir);
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus, elapsedMs);
+        },
+      );
     });
   }
 
-  it('reports a python3 startup failure without blaming bootstatus', () => {
-    const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
-      xcrun: '#!/bin/sh\ntouch "called-$2"\n',
-      stubs: { python3: '#!/bin/sh\nexit 127\n' },
+  for (const mode of ['0', 'timeout'] as const) {
+    it(`does not invoke python3, perl, or ps for bootstatus ${mode}`, () => {
+      withInstallerCase(
+        {
+          deadline: mode === 'timeout' ? 1 : 75,
+          env: { BOOTSTATUS: mode },
+          setup: ({ stubBinDir }) => {
+            writeFileSync(path.join(stubBinDir, 'python3'), '#!/bin/sh\ntouch called-external\nexit 99\n', {
+              mode: 0o755,
+            });
+            writeFileSync(path.join(stubBinDir, 'perl'), '#!/bin/sh\ntouch called-external\nexit 99\n', {
+              mode: 0o755,
+            });
+            writeFileSync(path.join(stubBinDir, 'ps'), '#!/bin/sh\ntouch called-external\nsleep 5\nexit 99\n', {
+              mode: 0o755,
+            });
+            writeBootstatusStub(stubBinDir);
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, mode, 0, elapsedMs);
+          expect(existsSync(path.join(workspaceDir, 'called-external'))).toBe(false);
+        },
+      );
     });
-    try {
-      const result = runInstaller(readInstallerScript(), workspaceDir, env);
-      expect(result.status).toBe(127);
-      expect(result.stderr).toContain('python3 failed to start with status 127');
-      expect(result.stderr).not.toContain('simctl bootstatus failed');
-      expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
-      expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
-      expect(readdirSync(installerTmpDir)).toEqual([]);
-    } finally {
-      rmSync(workspaceDir, { recursive: true, force: true });
+  }
+
+  for (const [bootstatus, expectedStatus] of [
+    ['23', 23],
+    ['137', 137],
+    ['SIGKILL', 137],
+  ] as const) {
+    it(`does not swallow bootstatus ${bootstatus} when the installer stalls past the deadline`, () => {
+      withInstallerCase(
+        {
+          deadline: 1,
+          env: { BOOTSTATUS: bootstatus },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir, { stallInstaller: true });
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus, elapsedMs);
+        },
+      );
+    });
+  }
+
+  const findCommaEpochBash = () => {
+    for (const candidate of [
+      process.env.BASH,
+      '/opt/homebrew/bin/bash',
+      '/usr/local/bin/bash',
+      '/usr/bin/bash',
+      '/bin/bash',
+    ]) {
+      if (!candidate || !existsSync(candidate)) {
+        continue;
+      }
+      const probe = spawnSync(candidate, ['-c', 'printf "%s" "${EPOCHREALTIME:-}"'], {
+        env: { ...process.env, LC_ALL: 'fr_FR.UTF-8' },
+        encoding: 'utf8',
+      });
+      if (probe.status === 0 && probe.stdout.includes(',')) {
+        return candidate;
+      }
     }
+    return null;
+  };
+  const commaEpochBash = findCommaEpochBash();
+
+  it.skipIf(!commaEpochBash)('handles simctl bootstatus timeout under a comma decimal locale', () => {
+    withInstallerCase(
+      {
+        deadline: 1,
+        bashBin: commaEpochBash ?? undefined,
+        env: { BOOTSTATUS: 'timeout', LC_ALL: 'fr_FR.UTF-8' },
+        setup: ({ stubBinDir }) => {
+          writeBootstatusStub(stubBinDir);
+        },
+      },
+      ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+        expectBootstatusOutcome(result, workspaceDir, installerTmpDir, 'timeout', 0, elapsedMs);
+      },
+    );
   });
 
-  it('reports a wait helper xcrun launch failure without blaming bootstatus', () => {
-    const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
-      xcrun: '#!/bin/sh\ntouch "called-$2"\n',
+  for (const [failure, expectedStatus] of [
+    ['xcrun launch', 127],
+    ['poll fifo', 1],
+    ['poll dir', 1],
+    ['invalid timeout', 1],
+    ['zero timeout', 1],
+    ['missing command', 1],
+  ] as const) {
+    it(`reports a wait setup ${failure} failure without blaming bootstatus`, () => {
+      const scriptTransform =
+        failure === 'invalid timeout'
+          ? (script: string) => script.replace('75 xcrun simctl bootstatus', '10s xcrun simctl bootstatus')
+          : failure === 'zero timeout'
+            ? (script: string) => script.replace('75 xcrun simctl bootstatus', '0 xcrun simctl bootstatus')
+            : failure === 'missing command'
+              ? (script: string) =>
+                  script.replace(
+                    'run_bootstatus_with_deadline 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b',
+                    'run_bootstatus_with_deadline 75',
+                  )
+              : undefined;
+      withInstallerCase(
+        {
+          // A path without a fallback in PATH keeps the real xcrun out of this test.
+          launchedCmd: failure === 'xcrun launch' ? './missing-xcrun simctl bootstatus' : 'xcrun simctl bootstatus',
+          scriptTransform,
+          setup: ({ stubBinDir }) => {
+            writeFileSync(path.join(stubBinDir, 'xcrun'), '#!/bin/sh\ntouch "called-$2"\n', { mode: 0o755 });
+            if (failure === 'poll dir') {
+              writeFileSync(
+                path.join(stubBinDir, 'mktemp'),
+                '#!/bin/sh\nif [ "${1:-}" = -d ]; then exit 1; fi\nexec env PATH=/usr/bin:/bin mktemp "$@"\n',
+                { mode: 0o755 },
+              );
+            }
+            if (failure === 'poll fifo') {
+              writeFileSync(path.join(stubBinDir, 'mkfifo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+            }
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          expect(result.status).toBe(expectedStatus);
+          expect(result.stderr).not.toContain('simctl bootstatus failed');
+          expect(result.stderr).toContain('bootstatus wait setup failed');
+          expect(readdirSync(installerTmpDir)).toEqual([]);
+          expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
+          expect(existsSync(path.join(workspaceDir, 'called-bootstatus'))).toBe(false);
+          expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
+        },
+      );
     });
-    try {
-      const script = readInstallerScript();
-      const launched = '75 xcrun simctl bootstatus';
-      expect(script).toContain(launched);
-      // A path without a fallback in PATH keeps the real xcrun out of this test.
-      const installer = script.replace(launched, '75 ./missing-xcrun simctl bootstatus');
-      const result = runInstaller(installer, workspaceDir, env);
-      expect(result.status).toBe(1);
-      expect(result.stderr).not.toContain('simctl bootstatus failed');
-      expect(result.stderr).toContain('bootstatus wait helper failed with status 1');
-      expect(result.stderr).toContain('FileNotFoundError');
-      expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
-      expect(existsSync(path.join(workspaceDir, 'called-bootstatus'))).toBe(false);
-      expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
-      expect(readdirSync(installerTmpDir)).toEqual([]);
-    } finally {
-      rmSync(workspaceDir, { recursive: true, force: true });
-    }
-  });
+  }
 
-  it('reports a wait helper log open failure without blaming bootstatus', () => {
+  it('reports a wait setup log open failure without blaming bootstatus', () => {
     const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
       xcrun: '#!/bin/sh\ntouch "called-$2"\n',
       stubs: { mktemp: mktempBootstatusStub('echo ./missing-dir/bootstatus.log') },
     });
     try {
       const result = runInstaller(readInstallerScript(), workspaceDir, env);
-      assertLogOpenFailure(result, workspaceDir, installerTmpDir, 'FileNotFoundError', 'tail:');
+      assertLogOpenFailure(result, workspaceDir, installerTmpDir, 'No such file or directory', 'tail:');
     } finally {
       rmSync(workspaceDir, { recursive: true, force: true });
     }
   });
 
-  it('reports a wait helper log open failure without tailing an existing file', () => {
+  it('reports a wait setup log open failure without tailing an existing file', () => {
     if (typeof process.getuid === 'function' && process.getuid() === 0) {
       return;
     }
@@ -583,11 +822,29 @@ esac
         ...env,
         STALE_BOOTSTATUS_LOG: staleLog,
       });
-      assertLogOpenFailure(result, workspaceDir, installerTmpDir, 'PermissionError', 'stale bootstatus line');
+      assertLogOpenFailure(result, workspaceDir, installerTmpDir, 'Permission denied', 'stale bootstatus line');
     } finally {
       if (existsSync(staleLog)) {
         chmodSync(staleLog, 0o644);
       }
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('waits for the simulator when python3 cannot start', () => {
+    const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
+      xcrun: '#!/bin/sh\ntouch "called-$2"\n',
+      stubs: { python3: '#!/bin/sh\nexit 127\n' },
+    });
+    try {
+      const result = runInstaller(readInstallerScript(), workspaceDir, env);
+      expect(result.status).toBe(0);
+      expect(result.stderr).not.toContain('python3');
+      for (const command of ['boot', 'bootstatus', 'install']) {
+        expect(existsSync(path.join(workspaceDir, `called-${command}`))).toBe(true);
+      }
+      expect(readdirSync(installerTmpDir)).toEqual([]);
+    } finally {
       rmSync(workspaceDir, { recursive: true, force: true });
     }
   });
@@ -604,17 +861,18 @@ esac
     '00',
     '256',
   ]) {
-    it(`reports unexpected wait helper output ${JSON.stringify(output)} as a helper failure`, () => {
+    it(`treats bootstatus output ${JSON.stringify(output)} as log text, not as a status`, () => {
       const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
-        xcrun: '#!/bin/sh\ntouch "called-$2"\n',
-        // The startup check passes two arguments; the wait helper passes more.
-        stubs: { python3: '#!/bin/sh\n[ "$#" -gt 2 ] || exit 0\nprintf "%s\\n" "$HELPER_OUTPUT"\n' },
+        xcrun: buildStrictXcrunStub({
+          bootstatus: '  printf "%s\\n" "$BOOTSTATUS_OUTPUT"\n  exit 23',
+          install: '  touch called-install',
+        }),
       });
       try {
-        const result = runInstaller(readInstallerScript(), workspaceDir, { ...env, HELPER_OUTPUT: output });
-        expect(result.stderr).not.toContain('simctl bootstatus failed');
-        expect(result.stderr).toContain(`bootstatus wait helper failed with unexpected output: ${output}\n`);
-        expect(result.status).toBe(1);
+        const result = runInstaller(readInstallerScript(), workspaceDir, { ...env, BOOTSTATUS_OUTPUT: output });
+        expect(result.stderr).toContain(`simctl bootstatus failed with status 23\n${output}\n`);
+        expect(result.stdout).not.toContain('capped at');
+        expect(result.status).toBe(23);
         expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
         expect(readdirSync(installerTmpDir)).toEqual([]);
       } finally {
@@ -623,29 +881,135 @@ esac
     });
   }
 
-  it('shows the log tail when the wait helper is killed', () => {
+  it('shows the log tail when bootstatus is killed', () => {
     const { workspaceDir, installerTmpDir, env } = setupInstallerWorkspace({
       xcrun: buildStrictXcrunStub({
         boot: '  touch called-boot',
         bootstatus:
-          '  touch called-bootstatus\n  for line in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "bootstatus line $line"; done\n  kill -KILL "$PPID"',
+          '  touch called-bootstatus\n  for line in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "bootstatus line $line"; done\n  kill -KILL "$$"',
         install: '  touch called-install',
       }),
     });
     try {
       const result = runInstaller(readInstallerScript(), workspaceDir, env);
       expect(result.status).toBe(137);
-      expect(result.stderr).toContain('bootstatus wait helper failed with status 137');
-      expect(result.stderr).not.toContain('simctl bootstatus failed');
+      expect(result.stderr).toContain('simctl bootstatus failed with status 137');
+      expect(result.stdout).not.toContain('capped at');
       const logTail = Array.from({ length: 10 }, (_, i) => `bootstatus line ${i + 3}\n`).join('');
       expect(result.stderr).toContain(logTail);
       expect(result.stderr).not.toContain('bootstatus line 2\n');
       expect(readdirSync(installerTmpDir)).toEqual([]);
+      expect(existsSync(path.join(workspaceDir, 'called-boot'))).toBe(true);
+      expect(existsSync(path.join(workspaceDir, 'called-bootstatus'))).toBe(true);
       expect(existsSync(path.join(workspaceDir, 'called-install'))).toBe(false);
     } finally {
       rmSync(workspaceDir, { recursive: true, force: true });
     }
   });
+
+  for (const bashBin of existsSync('/bin/bash') ? [defaultBash, '/bin/bash'] : [defaultBash]) {
+    it(`preserves the failure status and removes temp files on SIGTERM during cleanup with ${bashBin}`, () => {
+      withInstallerCase(
+        {
+          bashBin,
+          env: { BOOTSTATUS: '23' },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir);
+            writeFileSync(
+              path.join(stubBinDir, 'rm'),
+              `#!/bin/sh
+case "$2" in
+  */maestro-ios-bootstatus.*) kill -TERM "$PPID" && touch sent-term ;;
+esac
+exec /bin/rm "$@"
+`,
+              { mode: 0o755 },
+            );
+          },
+        },
+        ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+          expect(existsSync(path.join(workspaceDir, 'sent-term'))).toBe(true);
+          expectBootstatusOutcome(result, workspaceDir, installerTmpDir, '23', 23, elapsedMs);
+        },
+      );
+    });
+
+    it(`stops bootstatus when SIGTERM arrives before its PID is recorded with ${bashBin}`, () => {
+      withInstallerCase(
+        {
+          bashBin,
+          env: { BOOTSTATUS: 'timeout' },
+          setup: ({ stubBinDir }) => {
+            writeBootstatusStub(stubBinDir);
+          },
+          // Cancel deterministically between the launch and the PID assignment.
+          scriptTransform: (script) =>
+            script.replace('  bootstatus_pid=$!', (line) => `  echo "$!" >launched.pid\n  kill -TERM "$$"\n${line}`),
+        },
+        ({ result, workspaceDir, installerTmpDir }) => {
+          const launchedPid = Number(readFileSync(path.join(workspaceDir, 'launched.pid'), 'utf8').trim());
+          expect(launchedPid).toBeGreaterThan(1);
+          expect(waitForPidExit(launchedPid)).toBe(true);
+          expect(result.status === 143 || result.signal === 'SIGTERM').toBe(true);
+          expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(false);
+          expect(readdirSync(installerTmpDir)).toEqual([]);
+        },
+      );
+    });
+
+    for (const bootstatus of ['timeout', '137']) {
+      it(`cleans up temp files and descendants on SIGTERM with ${bashBin} (bootstatus ${bootstatus})`, () => {
+        withInstallerCase(
+          {
+            bashBin,
+            env: { BOOTSTATUS: bootstatus },
+            setup: ({ stubBinDir }) => {
+              writeBootstatusStub(stubBinDir, { termInstaller: bootstatus === 'timeout' });
+            },
+            // Cancel deterministically after polling detects leader exit, before normal failure cleanup.
+            scriptTransform:
+              bootstatus === '137'
+                ? (script) => script.replace('  local bootstatus_status=0', (line) => `  kill -TERM "$$"\n${line}`)
+                : undefined,
+          },
+          ({ result, workspaceDir, installerTmpDir }) => {
+            expect(result.status === 143 || result.signal === 'SIGTERM').toBe(true);
+            expect(existsSync(path.join(workspaceDir, 'installed'))).toBe(false);
+            expect(readdirSync(installerTmpDir)).toEqual([]);
+            expectProcessesExited(workspaceDir);
+          },
+        );
+      });
+    }
+  }
+
+  if (existsSync('/bin/bash')) {
+    for (const [bootstatus, expectedStatus, stallInstaller] of [
+      ['timeout', 0, false],
+      ['23', 23, false],
+      ['23', 23, true],
+      ['137', 137, false],
+      ['137', 137, true],
+      ['SIGKILL', 137, false],
+      ['SIGKILL', 137, true],
+    ] as const) {
+      it(`handles simctl bootstatus ${bootstatus}${stallInstaller ? ' with stalled installer' : ''} with /bin/bash`, () => {
+        withInstallerCase(
+          {
+            deadline: bootstatus === 'timeout' || stallInstaller ? 1 : 75,
+            bashBin: '/bin/bash',
+            env: { BOOTSTATUS: bootstatus },
+            setup: ({ stubBinDir }) => {
+              writeBootstatusStub(stubBinDir, { stallInstaller });
+            },
+          },
+          ({ result, workspaceDir, installerTmpDir, elapsedMs }) => {
+            expectBootstatusOutcome(result, workspaceDir, installerTmpDir, bootstatus, expectedStatus, elapsedMs);
+          },
+        );
+      });
+    }
+  }
 
   it('does not boot the simulator again after the early boot step', () => {
     const { workspaceDir, env } = setupInstallerWorkspace({
